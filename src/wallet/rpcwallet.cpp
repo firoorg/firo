@@ -776,20 +776,7 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
                         "Transaction creation failed: No transactions returned");
                 }
                 
-                // Commit the transaction
-                CValidationState state;
-                CReserveKey reservekey(pwallet);
                 CWalletTx& wtx = wtxAndFee[0].first;
-                
-                LogPrintf("Committing Spark mint transaction with %zu inputs and %zu outputs\n", 
-                          wtx.tx->vin.size(), wtx.tx->vout.size());
-                
-                if (!pwallet->CommitTransaction(wtx, reservekey, g_connman.get(), state)) {
-                    LogPrintf("Failed to commit transaction: %s\n", state.GetRejectReason());
-                    throw JSONRPCError(RPC_WALLET_ERROR, 
-                        std::string("Error committing transaction: ") + state.GetRejectReason());
-                }
-                
                 return wtx.GetHash().GetHex();
             } catch (const WalletLocked&) {
                 LogPrintf("Exception when sending to Spark address (simple format): wallet is locked\n");
@@ -925,6 +912,8 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
                 // Use memo if provided, otherwise use comment as memo for Spark addresses
                 data.memo = memo.empty() ? comment : memo;
                 data.v = nAmount;
+                if (nAmount > MAX_MONEY - totalSparkAmount)
+                    throw JSONRPCError(RPC_TYPE_ERROR, "Total Spark amount out of range");
                 sparkRecipients.push_back(std::make_pair(data, subtractFee));
                 totalSparkAmount += nAmount;
                 continue;
@@ -951,6 +940,8 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
             
             CScript scriptPubKey = GetScriptForDestination(address.Get());
             CRecipient recipient = {scriptPubKey, nAmount, subtractFee, {}, {}};
+            if (nAmount > MAX_MONEY - totalTransparentAmount)
+                throw JSONRPCError(RPC_TYPE_ERROR, "Total transparent amount out of range");
             transparentRecipients.push_back(recipient);
             totalTransparentAmount += nAmount;
         }
@@ -972,6 +963,13 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
             if (sparkBalance < totalSparkAmount) {
                 throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, "Insufficient Spark funds");
             }
+        }
+        // This amount check cannot guarantee that both transactions commit.
+        // Mixed sends are not atomic.
+        if (!transparentRecipients.empty() && !sparkRecipients.empty() &&
+            totalSparkAmount > pwallet->GetBalance() - totalTransparentAmount) {
+            throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS,
+                               "Insufficient transparent funds for combined Spark and transparent payments");
         }
         // ============================================
 
@@ -1293,6 +1291,7 @@ UniValue sendtransparent(const JSONRPCRequest& request)
             "\nResult:\n"
             "\"txid\" or [\"txid1\", \"txid2\", ...] (string or array) Transaction ID(s). Multiple transactions may be created \n"
             "                                    for different address types (transparent, Spark).\n"
+            "For mixed sends, a partial-failure error includes committed_txids. Check these before retrying.\n"
             "\nExamples (Simple format):\n"
             + HelpExampleCli("sendtransparent", "\"TH8UvVbGXZGVjbakCpRjYhJbqKqrJVNtBP\" 0.1")
             + HelpExampleCli("sendtransparent", "\"TH8UvVbGXZGVjbakCpRjYhJbqKqrJVNtBP\" 0.1 \"donation\" \"seans outpost\"")
