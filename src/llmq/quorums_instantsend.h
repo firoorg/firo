@@ -31,6 +31,9 @@ namespace llmq
  *      quorum of the InstantSend type must have been mined for it.
  *   2. sig must be a valid signature of that quorum for SignHash(llmqType, cycleHash, requestId, txid).
  *   3. The quorum must be allowed to sign the request, see CInstantSendManager::IsQuorumResponsible().
+ *
+ * A deterministic lock expires nInstantSendLockLifetime blocks after its cycleHash block. Legacy locks expire as if
+ * they were created at nInstantSendDeterministicStartHeight. See Consensus::Params::IsInstantSendLockExpired().
  */
 class CInstantSendLock
 {
@@ -82,11 +85,20 @@ private:
     unordered_lru_cache<uint256, uint256, StaticSaltedHasher, 10000> txidCache;
     unordered_lru_cache<COutPoint, uint256, SaltedOutpointHasher, 10000> outpointCache;
 
+    void WriteInstantSendLockHeight(CDBBatch& batch, const uint256& hash, int nLockHeight);
+
 public:
     CInstantSendDb(CDBWrapper& _db) : db(_db) {}
 
-    void WriteNewInstantSendLock(const uint256& hash, const CInstantSendLock& islock);
+    /** Store islock, recording nLockHeight as the height its lifetime is counted from. */
+    void WriteNewInstantSendLock(const uint256& hash, const CInstantSendLock& islock, int nLockHeight);
     void RemoveInstantSendLock(CDBBatch& batch, const uint256& hash, CInstantSendLockPtr islock);
+
+    /** Record nLockHeight for stored locks that have no lock height yet (written by older versions). */
+    void WriteMissingLockHeights(int nLockHeight);
+    bool GetInstantSendLockHeight(const uint256& hash, int& nLockHeightRet);
+    /** Remove (and archive at nArchiveHeight) all locks whose lock height is at most nUntilLockHeight. */
+    std::unordered_map<uint256, CInstantSendLockPtr> RemoveExpiredInstantSendLocks(int nUntilLockHeight, int nArchiveHeight);
 
     void WriteInstantSendLockMined(const uint256& hash, int nHeight);
     void RemoveInstantSendLockMined(const uint256& hash, int nHeight);
@@ -168,7 +180,11 @@ public:
     bool IsLocked(const uint256& txHash);
     bool GetInstantSendLockByHash(const uint256& hash, CInstantSendLock& ret);
 
-    CInstantSendLockPtr GetConflictingLock(const CTransaction& tx);
+    /**
+     * Returns a lock on any input of tx that is held by a different TX.
+     * @param[in] nHeight  if not negative, locks that are expired for a block at this height are ignored
+     */
+    CInstantSendLockPtr GetConflictingLock(const CTransaction& tx, int nHeight = -1);
     void RemoveChainLockConflictingLock(const uint256& islockHash, const CInstantSendLock& islock);
     bool RemoveISLockByTxId(const uint256& txid);
 
@@ -195,6 +211,12 @@ private:
 
     void ProcessMessageInstantSendLock(CNode* pfrom, const CInstantSendLock& islock, CConnman& connman);
     bool PreVerifyInstantSendLock(NodeId nodeId, const CInstantSendLock& islock, bool& retBan);
+    /**
+     * Determine the height the lock's lifetime is counted from: the height of cycleHash for deterministic locks, the
+     * deterministic lock activation height for legacy locks. Fails if the cycle block is unknown or if the lock is
+     * already expired for the next block.
+     */
+    bool GetLockHeight(const CInstantSendLock& islock, int& nLockHeightRet);
     bool ProcessPendingInstantSendLocks();
     void ProcessPendingDeterministicInstantSendLocks(const std::unordered_map<uint256, std::pair<NodeId, CInstantSendLock>, StaticSaltedHasher>& pend);
     bool IsQuorumResponsible(Consensus::LLMQType llmqType, const CQuorumCPtr& quorum, const uint256& id);
@@ -207,6 +229,8 @@ private:
     void RemoveConflictedTx(const CTransaction& tx);
 
     void HandleFullyConfirmedBlock(const CBlockIndex* pindex);
+    void HandleExpiredLocks(const CBlockIndex* pindexNew);
+    void ForgetRemovedLock(const CInstantSendLock& islock);
 
     void RemoveMempoolConflictsForLock(const uint256& hash, const CInstantSendLock& islock);
     void ResolveBlockConflicts(const uint256& islockHash, const CInstantSendLock& islock);

@@ -34,6 +34,19 @@ but severe issues with the libc++ version on 10.7.x keep it from running reliabl
 Notable changes
 ===============
 
+InstantSend lock expiry (hard fork)
+-----------------------------------
+
+- From the deterministic InstantSend lock (`isdlock`, DIP-0022) activation
+  height, InstantSend locks expire a fixed number of blocks after their cycle
+  block, the first block of the DKG cycle of the quorum that signed them:
+  about two months on mainnet (17280 blocks), one week on testnet, one day on
+  devnet and 400 blocks on regtest. An expired lock no longer blocks
+  conflicting spends of its inputs, neither in the mempool nor in blocks, and
+  is dropped from the lock database.
+- Locks created before activation (`islock`) are treated as if they were
+  created at the activation height and expire together a lifetime later.
+
 Wallet GUI
 ----------
 

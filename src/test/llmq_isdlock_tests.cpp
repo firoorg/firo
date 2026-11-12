@@ -129,8 +129,8 @@ BOOST_AUTO_TEST_CASE(db_reads_both_formats)
 
     {
         llmq::CInstantSendDb writer(db);
-        writer.WriteNewInstantSendLock(legacyHash, legacy);
-        writer.WriteNewInstantSendLock(deterministicHash, deterministic);
+        writer.WriteNewInstantSendLock(legacyHash, legacy, 0);
+        writer.WriteNewInstantSendLock(deterministicHash, deterministic, 0);
     }
 
     // a new instance has empty caches, so everything is read from disk

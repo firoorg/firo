@@ -29,6 +29,11 @@ namespace llmq
 static const std::string INPUTLOCK_REQUESTID_PREFIX = "inlock";
 static const std::string ISLOCK_REQUESTID_PREFIX = "islock";
 
+// hash -> height the lock's lifetime is counted from
+static const std::string DB_LOCK_HEIGHT_BY_HASH = "is_lh";
+// (inversed lock height, hash) -> true, to find expired locks
+static const std::string DB_HASH_BY_LOCK_HEIGHT = "is_h";
+
 CInstantSendManager* quorumInstantSendManager;
 
 uint256 CInstantSendLock::GetRequestId() const
@@ -85,7 +90,23 @@ CTransaction AdaptPrivateTx(CTransaction const & tx);
 
 ////////////////
 
-void CInstantSendDb::WriteNewInstantSendLock(const uint256& hash, const CInstantSendLock& islock)
+static std::tuple<std::string, uint32_t, uint256> BuildInversedISLockKey(const std::string& k, int nHeight, const uint256& islockHash)
+{
+    return std::make_tuple(k, htobe32(std::numeric_limits<uint32_t>::max() - nHeight), islockHash);
+}
+
+void CInstantSendDb::WriteInstantSendLockHeight(CDBBatch& batch, const uint256& hash, int nLockHeight)
+{
+    batch.Write(std::make_tuple(DB_LOCK_HEIGHT_BY_HASH, hash), nLockHeight);
+    batch.Write(BuildInversedISLockKey(DB_HASH_BY_LOCK_HEIGHT, nLockHeight, hash), true);
+}
+
+bool CInstantSendDb::GetInstantSendLockHeight(const uint256& hash, int& nLockHeightRet)
+{
+    return db.Read(std::make_tuple(DB_LOCK_HEIGHT_BY_HASH, hash), nLockHeightRet);
+}
+
+void CInstantSendDb::WriteNewInstantSendLock(const uint256& hash, const CInstantSendLock& islock, int nLockHeight)
 {
     CDBBatch batch(db);
     // Deterministic locks get their own prefix. A version of the software that only knows legacy locks would otherwise
@@ -95,6 +116,7 @@ void CInstantSendDb::WriteNewInstantSendLock(const uint256& hash, const CInstant
     for (auto& in : islock.inputs) {
         batch.Write(std::make_tuple(std::string("is_in"), in), hash);
     }
+    WriteInstantSendLockHeight(batch, hash, nLockHeight);
     db.WriteBatch(batch);
 
     auto p = std::make_shared<CInstantSendLock>(islock);
@@ -115,21 +137,98 @@ void CInstantSendDb::RemoveInstantSendLock(CDBBatch& batch, const uint256& hash,
     }
 
     batch.Erase(std::make_tuple(std::string(islock->IsDeterministic() ? "is_d" : "is_i"), hash));
-    batch.Erase(std::make_tuple(std::string("is_tx"), islock->txid));
+    // Leave the txid and input entries alone if they already point to another lock for the same TX
+    if (GetInstantSendLockHashByTxid(islock->txid) == hash) {
+        batch.Erase(std::make_tuple(std::string("is_tx"), islock->txid));
+        txidCache.erase(islock->txid);
+    }
     for (auto& in : islock->inputs) {
-        batch.Erase(std::make_tuple(std::string("is_in"), in));
+        uint256 inputLockHash;
+        if (!outpointCache.get(in, inputLockHash) && !db.Read(std::make_tuple(std::string("is_in"), in), inputLockHash)) {
+            continue;
+        }
+        if (inputLockHash == hash) {
+            batch.Erase(std::make_tuple(std::string("is_in"), in));
+            outpointCache.erase(in);
+        }
+    }
+
+    int nLockHeight;
+    if (GetInstantSendLockHeight(hash, nLockHeight)) {
+        batch.Erase(std::make_tuple(DB_LOCK_HEIGHT_BY_HASH, hash));
+        batch.Erase(BuildInversedISLockKey(DB_HASH_BY_LOCK_HEIGHT, nLockHeight, hash));
     }
 
     islockCache.erase(hash);
-    txidCache.erase(islock->txid);
-    for (auto& in : islock->inputs) {
-        outpointCache.erase(in);
+}
+
+void CInstantSendDb::WriteMissingLockHeights(int nLockHeight)
+{
+    auto it = std::unique_ptr<CDBIterator>(db.NewIterator());
+    auto firstKey = std::make_tuple(std::string("is_i"), uint256());
+    it->Seek(firstKey);
+
+    CDBBatch batch(db);
+    size_t cnt = 0;
+    while (it->Valid()) {
+        decltype(firstKey) curKey;
+        if (!it->GetKey(curKey) || std::get<0>(curKey) != "is_i") {
+            break;
+        }
+        auto& islockHash = std::get<1>(curKey);
+        if (!db.Exists(std::make_tuple(DB_LOCK_HEIGHT_BY_HASH, islockHash))) {
+            WriteInstantSendLockHeight(batch, islockHash, nLockHeight);
+            cnt++;
+        }
+        it->Next();
+    }
+
+    if (cnt != 0) {
+        db.WriteBatch(batch);
+        LogPrintf("CInstantSendDb::%s -- recorded lock height %d for %d legacy islocks\n", __func__, nLockHeight, cnt);
     }
 }
 
-static std::tuple<std::string, uint32_t, uint256> BuildInversedISLockKey(const std::string& k, int nHeight, const uint256& islockHash)
+std::unordered_map<uint256, CInstantSendLockPtr> CInstantSendDb::RemoveExpiredInstantSendLocks(int nUntilLockHeight, int nArchiveHeight)
 {
-    return std::make_tuple(k, htobe32(std::numeric_limits<uint32_t>::max() - nHeight), islockHash);
+    if (nUntilLockHeight < 0) {
+        return {};
+    }
+
+    auto it = std::unique_ptr<CDBIterator>(db.NewIterator());
+    auto firstKey = BuildInversedISLockKey(DB_HASH_BY_LOCK_HEIGHT, nUntilLockHeight, uint256());
+    it->Seek(firstKey);
+
+    CDBBatch batch(db);
+    std::unordered_map<uint256, CInstantSendLockPtr> ret;
+    while (it->Valid()) {
+        decltype(firstKey) curKey;
+        if (!it->GetKey(curKey) || std::get<0>(curKey) != DB_HASH_BY_LOCK_HEIGHT) {
+            break;
+        }
+        uint32_t nLockHeight = std::numeric_limits<uint32_t>::max() - be32toh(std::get<1>(curKey));
+        if (cmp::greater(nLockHeight, nUntilLockHeight)) {
+            break;
+        }
+
+        auto& islockHash = std::get<2>(curKey);
+        auto islock = GetInstantSendLockByHash(islockHash);
+        if (islock) {
+            RemoveInstantSendLock(batch, islockHash, islock);
+            // archive the islock hash, so that we don't request it again
+            WriteInstantSendLockArchived(batch, islockHash, nArchiveHeight);
+            ret.emplace(islockHash, islock);
+        }
+
+        batch.Erase(curKey);
+        batch.Erase(std::make_tuple(DB_LOCK_HEIGHT_BY_HASH, islockHash));
+
+        it->Next();
+    }
+
+    db.WriteBatch(batch);
+
+    return ret;
 }
 
 void CInstantSendDb::WriteInstantSendLockMined(const uint256& hash, int nHeight)
@@ -386,6 +485,11 @@ CInstantSendManager::CInstantSendManager(CDBWrapper& _llmqDb) :
     db(_llmqDb)
 {
     workInterrupt.reset();
+
+    // Locks stored before expiry was introduced carry no height. Treat them as created when deterministic locks
+    // activate.
+    LOCK(cs);
+    db.WriteMissingLockHeights(Params().GetConsensus().nInstantSendDeterministicStartHeight);
 }
 
 CInstantSendManager::~CInstantSendManager()
@@ -737,7 +841,7 @@ void CInstantSendManager::HandleNewInstantSendLockRecoveredSig(const llmq::CReco
     }
 
     if (islock.txid != recoveredSig.msgHash) {
-        LogPrintf("CInstantSendManager::%s -- txid=%s: islock conflicts with %s, dropping own version", __func__,
+        LogPrintf("CInstantSendManager::%s -- txid=%s: islock conflicts with %s, dropping own version\n", __func__,
                 islock.txid.ToString(), recoveredSig.msgHash.ToString());
         return;
     }
@@ -834,23 +938,55 @@ bool CInstantSendManager::PreVerifyInstantSendLock(NodeId nodeId, const llmq::CI
 
     LOCK(cs_main);
     if (!islock.IsDeterministic()) {
-        return IsLegacyInstantSendLockAccepted(chainActive.Height());
-    }
-    if (!IsDeterministicInstantSendLockAccepted(chainActive.Height())) {
-        return false;
+        if (!IsLegacyInstantSendLockAccepted(chainActive.Height())) {
+            return false;
+        }
+    } else {
+        if (!IsDeterministicInstantSendLockAccepted(chainActive.Height())) {
+            return false;
+        }
+
+        auto it = mapBlockIndex.find(islock.cycleHash);
+        if (it == mapBlockIndex.end() || !chainActive.Contains(it->second)) {
+            // We might be behind or on another chain, so this is not necessarily the peer's fault
+            return false;
+        }
+        if (it->second->nHeight % consensus.llmqs.at(consensus.llmqForInstantSend).dkgInterval != 0) {
+            // not the first block of a DKG cycle, so no quorum can ever be identified by it
+            retBan = true;
+            return false;
+        }
     }
 
-    auto it = mapBlockIndex.find(islock.cycleHash);
-    if (it == mapBlockIndex.end() || !chainActive.Contains(it->second)) {
-        // We might be behind or on another chain, so this is not necessarily the peer's fault
-        return false;
-    }
-    if (it->second->nHeight % consensus.llmqs.at(consensus.llmqForInstantSend).dkgInterval != 0) {
-        // not the first block of a DKG cycle, so no quorum can ever be identified by it
-        retBan = true;
-        return false;
+    int nLockHeight;
+    return GetLockHeight(islock, nLockHeight);
+}
+
+bool CInstantSendManager::GetLockHeight(const CInstantSendLock& islock, int& nLockHeightRet)
+{
+    const auto& consensus = Params().GetConsensus();
+
+    LOCK(cs_main);
+    const int nTipHeight = chainActive.Height();
+
+    if (!islock.IsDeterministic()) {
+        nLockHeightRet = consensus.nInstantSendDeterministicStartHeight;
+    } else {
+        auto it = mapBlockIndex.find(islock.cycleHash);
+        if (it == mapBlockIndex.end()) {
+            // We might not have the block yet
+            LogPrint("instantsend", "CInstantSendManager::%s -- txid=%s: unknown cycle block %s\n", __func__,
+                     islock.txid.ToString(), islock.cycleHash.ToString());
+            return false;
+        }
+        nLockHeightRet = it->second->nHeight;
     }
 
+    if (consensus.IsInstantSendLockExpired(nLockHeightRet, nTipHeight + 1)) {
+        LogPrint("instantsend", "CInstantSendManager::%s -- txid=%s: islock with lock height %d is expired\n", __func__,
+                 islock.txid.ToString(), nLockHeightRet);
+        return false;
+    }
     return true;
 }
 
@@ -1194,6 +1330,13 @@ void CInstantSendManager::ProcessInstantSendLock(NodeId from, const uint256& has
         g_connman->RemoveAskFor(hash);
     }
 
+    int nLockHeight;
+    if (!GetLockHeight(islock, nLockHeight)) {
+        LogPrint("instantsend", "CInstantSendManager::%s -- txid=%s, islock=%s: can't determine a valid lock height, dropping islock, peer=%d\n", __func__,
+                 islock.txid.ToString(), hash.ToString(), from);
+        return;
+    }
+
     CTransactionRef tx;
     uint256 hashBlock;
     const CBlockIndex* pindexMined = nullptr;
@@ -1245,7 +1388,7 @@ void CInstantSendManager::ProcessInstantSendLock(NodeId from, const uint256& has
             }
         }
 
-        db.WriteNewInstantSendLock(hash, islock);
+        db.WriteNewInstantSendLock(hash, islock, nLockHeight);
         if (pindexMined) {
             db.WriteInstantSendLockMined(hash, pindexMined->nHeight);
         }
@@ -1450,6 +1593,8 @@ void CInstantSendManager::NotifyChainLock(const CBlockIndex* pindexChainLock)
 
 void CInstantSendManager::UpdatedBlockTip(const CBlockIndex* pindexNew)
 {
+    HandleExpiredLocks(pindexNew);
+
     bool fDIP0008Active = pindexNew->pprev && pindexNew->pprev->nHeight >= Params().GetConsensus().DIP0008Height;
 
     if (fDIP0008Active && IsChainlocksEnabled()) {
@@ -1465,10 +1610,51 @@ void CInstantSendManager::UpdatedBlockTip(const CBlockIndex* pindexNew)
     }
 }
 
+void CInstantSendManager::ForgetRemovedLock(const CInstantSendLock& islock)
+{
+    AssertLockHeld(cs);
+    auto llmqType = Params().GetConsensus().llmqForInstantSend;
+
+    for (auto& in : islock.inputs) {
+        auto inputRequestId = ::SerializeHash(std::make_pair(INPUTLOCK_REQUESTID_PREFIX, in));
+        inputRequestIds.erase(inputRequestId);
+        quorumSigningManager->RemoveRecoveredSig(llmqType, inputRequestId);
+    }
+    quorumSigningManager->RemoveRecoveredSig(llmqType, islock.GetRequestId());
+}
+
+void CInstantSendManager::HandleExpiredLocks(const CBlockIndex* pindexNew)
+{
+    const auto& consensus = Params().GetConsensus();
+
+    // Drop the locks that are expired for the next block. Votes for the locked inputs are kept, so the quorum won't
+    // lock a conflicting TX until they are cleaned up, but such a TX may be mined.
+    const int nUntilLockHeight = pindexNew->nHeight + 1 - consensus.nInstantSendLockLifetime;
+
+    std::vector<uint256> expiredTxids;
+    {
+        LOCK(cs);
+        auto removedISLocks = db.RemoveExpiredInstantSendLocks(nUntilLockHeight, pindexNew->nHeight);
+        for (auto& p : removedISLocks) {
+            auto& islock = p.second;
+            LogPrint("instantsend", "CInstantSendManager::%s -- txid=%s, islock=%s: removed expired islock\n", __func__,
+                     islock->txid.ToString(), p.first.ToString());
+            ForgetRemovedLock(*islock);
+            expiredTxids.emplace_back(islock->txid);
+        }
+    }
+
+#ifdef ENABLE_WALLET
+    if (pwalletMain) {
+        for (const auto& txid : expiredTxids) {
+            pwalletMain->UpdatedTransaction(txid);
+        }
+    }
+#endif
+}
+
 void CInstantSendManager::HandleFullyConfirmedBlock(const CBlockIndex* pindex)
 {
-    auto& consensusParams = Params().GetConsensus();
-
     std::unordered_map<uint256, CInstantSendLockPtr> removeISLocks;
     {
         LOCK(cs);
@@ -1483,17 +1669,9 @@ void CInstantSendManager::HandleFullyConfirmedBlock(const CBlockIndex* pindex)
             LogPrint("instantsend", "CInstantSendManager::%s -- txid=%s, islock=%s: removed islock as it got fully confirmed\n", __func__,
                      islock->txid.ToString(), islockHash.ToString());
 
-            for (auto& in : islock->inputs) {
-                auto inputRequestId = ::SerializeHash(std::make_pair(INPUTLOCK_REQUESTID_PREFIX, in));
-                inputRequestIds.erase(inputRequestId);
-
-                // no need to keep recovered sigs for fully confirmed IS locks, as there is no chance for conflicts
-                // from now on. All inputs are spent now and can't be spend in any other TX.
-                quorumSigningManager->RemoveRecoveredSig(consensusParams.llmqForInstantSend, inputRequestId);
-            }
-
-            // same as in the loop
-            quorumSigningManager->RemoveRecoveredSig(consensusParams.llmqForInstantSend, islock->GetRequestId());
+            // no need to keep recovered sigs for fully confirmed IS locks, as there is no chance for conflicts
+            // from now on. All inputs are spent now and can't be spend in any other TX.
+            ForgetRemovedLock(*islock);
         }
 
         // Find all previously unlocked TXs that got locked by this fully confirmed (ChainLock) block and remove them
@@ -1817,7 +1995,7 @@ bool CInstantSendManager::IsConflicted(const CTransaction& tx)
     return GetConflictingLock(tx) != nullptr;
 }
 
-CInstantSendLockPtr CInstantSendManager::GetConflictingLock(const CTransaction& tx_)
+CInstantSendLockPtr CInstantSendManager::GetConflictingLock(const CTransaction& tx_, int nHeight)
 {
     if (!IsNewInstantSendEnabled()) {
         return nullptr;
@@ -1832,9 +2010,17 @@ CInstantSendLockPtr CInstantSendManager::GetConflictingLock(const CTransaction& 
             continue;
         }
 
-        if (otherIsLock->txid != tx.GetHash()) {
-            return otherIsLock;
+        if (otherIsLock->txid == tx.GetHash()) {
+            continue;
         }
+
+        int nLockHeight;
+        if (nHeight >= 0 && db.GetInstantSendLockHeight(::SerializeHash(*otherIsLock), nLockHeight) &&
+            Params().GetConsensus().IsInstantSendLockExpired(nLockHeight, nHeight)) {
+            // not removed yet, but it no longer applies at nHeight
+            continue;
+        }
+        return otherIsLock;
     }
     return nullptr;
 }

@@ -304,6 +304,7 @@ public:
         consensus.nInstantSendKeepLock = 24;
         consensus.nInstantSendBlockFilteringStartHeight = 421150;   // Approx Nov 2 2021 06:00:00 GMT+0000
         consensus.nInstantSendDeterministicStartHeight = INT_MAX; // not scheduled yet
+        consensus.nInstantSendLockLifetime = 60 * 24 * 12; // ~2 months of 5 minute blocks
 
         consensus.nMTPSwitchTime = SWITCH_TO_MTP_BLOCK_HEADER;
         consensus.nMTPStartBlock = 117564;
@@ -643,6 +644,7 @@ public:
         consensus.nInstantSendKeepLock = 6;
         consensus.nInstantSendBlockFilteringStartHeight = 48136;
         consensus.nInstantSendDeterministicStartHeight = INT_MAX; // not scheduled yet
+        consensus.nInstantSendLockLifetime = 7 * 24 * 12; // ~1 week
 
         consensus.nMTPSwitchTime = 1539172800;
         consensus.nMTPStartBlock = 1;
@@ -927,6 +929,7 @@ public:
         consensus.nInstantSendKeepLock = 6;
         consensus.nInstantSendBlockFilteringStartHeight = 1000;
         consensus.nInstantSendDeterministicStartHeight = INT_MAX; // not scheduled yet
+        consensus.nInstantSendLockLifetime = 24 * 12; // ~1 day
 
         consensus.nMTPSwitchTime = 0;
         consensus.nMTPStartBlock = 1;
@@ -1175,6 +1178,7 @@ public:
         consensus.nInstantSendKeepLock = 6;
         consensus.nInstantSendBlockFilteringStartHeight = 500;
         consensus.nInstantSendDeterministicStartHeight = INT_MAX; // off by default, see -isdlockheight
+        consensus.nInstantSendLockLifetime = 400; // longer than the age of the quorums the RPC tests sign with
 
         consensus.nMTPSwitchTime = INT_MAX;
         consensus.nMTPStartBlock = 0;
