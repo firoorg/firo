@@ -129,6 +129,18 @@ protected:
     }
 };
 
+// A participant that proves knowledge of its constant coefficient without a nonce
+class ZeroNonceKeygen : public MultisigKeygen {
+public:
+    using MultisigKeygen::MultisigKeygen;
+
+protected:
+    Scalar derive(const std::string& purpose, uint64_t i, const std::vector<unsigned char>& data) const override
+    {
+        return purpose == "nonce" ? Scalar() : MultisigKeygen::derive(purpose, i, data);
+    }
+};
+
 } // namespace
 
 BOOST_FIXTURE_TEST_SUITE(spark_multisig_tests, BasicTestingSetup)
@@ -372,6 +384,12 @@ BOOST_AUTO_TEST_CASE(keygen_rejects_bad_messages)
     std::swap(bad[1].key, bad[2].key);
     BOOST_CHECK_THROW(keygens[0].round2(bad), std::invalid_argument);
 
+    // A proof without a nonce satisfies the equation, and is no proof to accept
+    bad = round1;
+    bad[1] = ZeroNonceKeygen(params, 2, keys, secrets[1]).round1();
+    BOOST_REQUIRE(bad[1].R.isInfinity());
+    BOOST_CHECK_THROW(keygens[0].round2(bad), std::invalid_argument);
+
     // A forged message under the participant's own key
     bad = round1;
     bad[0] = round1[1];
@@ -513,6 +531,13 @@ BOOST_AUTO_TEST_CASE(threshold_proof_rejects_misuse)
     bad[1].E[0] = GroupElement();
     BOOST_CHECK_THROW(session(1, bad), std::invalid_argument);
 
+    // and a statement made of points
+    for (const bool fTag : {false, true}) {
+        Statement degenerate = statement;
+        (fTag ? degenerate.T : degenerate.S)[0] = GroupElement();
+        BOOST_CHECK_THROW(MultisigSession(params, group[0].key, degenerate.mu, degenerate.context, degenerate.S, degenerate.T, commitments), std::invalid_argument);
+    }
+
     const MultisigSession first = session(1, commitments);
     const MultisigSession third = session(3, commitments);
     const MultisigShare share1 = first.sign(group[0].secret, nonces[0]);
@@ -610,6 +635,8 @@ BOOST_AUTO_TEST_CASE(nonces_are_fresh)
     MultisigNonce first, second;
     const MultisigCommitment commitment = MultisigSession::commit(params, 1, 3, secret, statement, first);
     MultisigSession::commit(params, 1, 3, secret, statement, second);
+    BOOST_CHECK_THROW(MultisigSession::commit(params, 1, 0, secret, statement, second), std::invalid_argument);
+    BOOST_CHECK_THROW(MultisigSession::commit(params, 1, MAX_CHAUM_V2_INPUTS + 1, secret, statement, second), std::invalid_argument);
     BOOST_REQUIRE_EQUAL(first.d.size(), 3);
     BOOST_REQUIRE_EQUAL(first.e.size(), 3);
     for (std::size_t u = 0; u < 3; ++u) {

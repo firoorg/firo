@@ -287,7 +287,7 @@ std::vector<MultisigKeygenMessage> MultisigKeygen::check(const std::vector<Multi
 
         if (message.C.size() != threshold ||
             !std::all_of(message.C.begin(), message.C.end(), IsValidPoint) ||
-            !message.R.isMember() ||
+            !IsValidPoint(message.R) ||
             (!message.shares.empty() && message.shares.size() != participants.size())) {
             throw std::invalid_argument("Malformed multisig message from " + sender);
         }
@@ -459,6 +459,10 @@ Scalar MultisigSession::statement_hash(
 
 MultisigCommitment MultisigSession::commit(const Params* params, std::size_t index, std::size_t inputs, const Scalar& secret, const Scalar& statement, MultisigNonce& nonce)
 {
+    if (inputs == 0 || inputs > MAX_CHAUM_V2_INPUTS) {
+        throw std::invalid_argument("Bad multisig statement");
+    }
+
     uint64_t counter = 0;
     const auto sample = [&secret, &statement, &counter]() {
         Scalar result;
@@ -498,7 +502,8 @@ MultisigSession::MultisigSession(
     : params(params_), key(key_), mu(mu_), context(context_), S(S_), T(T_), commitments(commitments_)
 {
     const std::size_t w = S.size();
-    if (w == 0 || w > MAX_CHAUM_V2_INPUTS || T.size() != w) {
+    if (w == 0 || w > MAX_CHAUM_V2_INPUTS || T.size() != w ||
+        !std::all_of(S.begin(), S.end(), IsValidPoint) || !std::all_of(T.begin(), T.end(), IsValidPoint)) {
         throw std::invalid_argument("Bad multisig statement");
     }
     if (key.threshold == 0 || commitments.size() != key.threshold) {
