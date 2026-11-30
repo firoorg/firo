@@ -912,27 +912,25 @@ UniValue combinesparkmultisigspend(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Expected at least one spend");
     }
 
+    // A signer has one commitment and one signature share for a spend
+    const auto merge = [](auto& known, const auto& entries, const char* did) {
+        for (const auto& entry : entries) {
+            const auto same = std::find_if(known.begin(), known.end(), [&entry](const auto& seen) { return seen.index == entry.index; });
+            if (same == known.end()) {
+                known.emplace_back(entry);
+            } else if (SerializeHash(*same) != SerializeHash(entry)) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Participant %u %s differently in two of the spends", entry.index, did));
+            }
+        }
+    };
     CSparkMultisigSpend spend = DecodeSpend(key, txs[0]);
     for (std::size_t i = 1; i < txs.size(); ++i) {
         const CSparkMultisigSpend other = DecodeSpend(key, txs[i]);
         if (other.GetBodyHash() != spend.GetBodyHash()) {
             throw JSONRPCError(RPC_INVALID_PARAMETER, "The spends are not copies of one transaction");
         }
-        for (const spark::MultisigCommitment& commitment : other.commitments) {
-            const auto known = std::find_if(spend.commitments.begin(), spend.commitments.end(), [&commitment](const spark::MultisigCommitment& entry) {
-                return entry.index == commitment.index;
-            });
-            if (known == spend.commitments.end()) {
-                spend.commitments.emplace_back(commitment);
-            } else if (SerializeHash(*known) != SerializeHash(commitment)) {
-                throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Participant %u committed differently in two of the spends", commitment.index));
-            }
-        }
-        for (const spark::MultisigShare& share : other.shares) {
-            if (!HasIndex(spend.shares, share.index)) {
-                spend.shares.emplace_back(share);
-            }
-        }
+        merge(spend.commitments, other.commitments, "committed");
+        merge(spend.shares, other.shares, "signed");
     }
     SortByIndex(spend.commitments);
     SortByIndex(spend.shares);
