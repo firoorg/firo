@@ -108,8 +108,8 @@ wallet's transaction history shows the recipients from this record. The chain do
 not carry them: a participant that took no part in a spend sees the transaction
 and its total, but for an output to someone else the entry in `listtransactions`
 and `gettransaction` has no address and an amount of 0. For a complete history,
-pass that participant the spend, at any stage of signing, and have it call
-`combinesparkmultisigspend` with it.
+pass that participant the spend, at any stage of signing or after the transaction
+is confirmed, and have it call `combinesparkmultisigspend` with it.
 
 ## What travels between the participants
 

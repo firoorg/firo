@@ -301,6 +301,9 @@ class SparkMultisigTest(BitcoinTestFramework):
         done = n[0].combinesparkmultisigspend([b1['hex'], b2['hex']])
         assert done['complete'] is True
         self.finish(done['hex'])
+        # Node 0 signed nothing. It completes the spend again once it is in a block,
+        # as a participant does that is given the signed copies only then.
+        assert_equal(n[0].combinesparkmultisigspend([b1['hex'], b2['hex']]), done)
         deadline = time.time() + 60
         while n[3].getsparkbalance()['availableBalance'] != spark3_before + COIN and time.time() < deadline:
             time.sleep(0.5)

@@ -441,11 +441,14 @@ UniValue AdvanceSpend(CWallet* pwallet, const spark::MultisigKey& key, CSparkMul
     }
 
     if (fComplete) {
-        // The check of the Spark proofs that the mempool makes, so that complete
-        // means authorized. Whether its coins are still unspent, the mempool decides.
+        // The check of the Spark proofs that the next block would make, so that
+        // complete means authorized. Whether its coins are still unspent, the mempool
+        // decides. Its own check (INT_MAX) is not used here: it refuses a spend that
+        // is in a block already, which a participant still completes to record where
+        // it went, and it remembers as verified a transaction that may never be sent.
         LOCK(cs_main);
         CValidationState state;
-        if (!spark::CheckSparkTransaction(*signedTx, state, signedTx->GetHash(), false, INT_MAX, false, true, nullptr)) {
+        if (!spark::CheckSparkTransaction(*signedTx, state, signedTx->GetHash(), false, chainActive.Height() + 1, false, true, nullptr)) {
             throw JSONRPCError(RPC_VERIFY_REJECTED, "The signed transaction is not valid: " + state.GetRejectReason());
         }
     }
