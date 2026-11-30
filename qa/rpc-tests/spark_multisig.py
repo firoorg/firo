@@ -209,8 +209,8 @@ class SparkMultisigTest(BitcoinTestFramework):
             self.nodes[3].mintspark({self.group_addr: {"amount": 5, "memo": ""}})
         self.mine(211)  # well past the Chaum V2 activation height of 700
         assert self.nodes[0].getblockcount() >= 710
-        self.total = self.balances()
-        assert_equal(self.total, 20 * COIN)
+        # the wallets identify their coins in the background, after the blocks arrive
+        self.total = self.balances(20 * COIN)
         # the wallet no longer spends or signs with its Spark addresses on its own
         for spend in (self.nodes[0].spendspark, self.nodes[0].spendsparksplit):
             msg = self.fails(spend, {self.spark3: {"amount": 1, "subtractFee": False}})
