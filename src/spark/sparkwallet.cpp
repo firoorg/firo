@@ -978,6 +978,9 @@ void CSparkWallet::UpdateMintStateFromBlock(const CBlock& block) {
         // Unknown outputs are still identified by the worker below.
         CWalletDB walletdb(strWalletFile);
         for (const auto& tx : block.vtx) {
+            // Coinbase mint scripts are not added to the anonymity set.
+            if (tx->IsCoinBase())
+                continue;
             for (const auto& coin : spark::GetSparkMintCoins(*tx)) {
                 const auto* known = findMintMeta(coin);
                 if (!known)
@@ -994,6 +997,8 @@ void CSparkWallet::UpdateMintStateFromBlock(const CBlock& block) {
     ((ParallelOpThreadPool<void>*)threadPool)->PostTask([=, this]() mutable {
         std::vector<IdentifiedMint> mints;
         for (const auto& tx : vtxCopy) {
+            if (tx->IsCoinBase())
+                continue;
             if (tx->IsSparkTransaction()) {
                 auto coins = spark::GetSparkMintCoins(*tx);
                 for (auto& coin : coins) {
@@ -1092,8 +1097,9 @@ std::vector<CRecipient> CSparkWallet::CreateSparkMintRecipients(
     const spark::Params* params = spark::Params::get_default();
 
     // Type 2 is the Spats encoding. Until that height an ordinary mint is type 0.
+    // Fee estimation uses the same type, so the dummy scripts match the coins that will be signed.
     char coinType = spark::COIN_TYPE_MINT_V2;
-    if (generate) {
+    {
         LOCK(cs_main);
         if (chainActive.Height() + 1 < ::Params().GetConsensus().nSpatsStartBlock)
             coinType = spark::COIN_TYPE_MINT;
@@ -2229,6 +2235,10 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
             output.address = privOutputs[i].address.encode(network);
             output.amount = privOutputs[i].v;
             output.memo = privOutputs[i].memo;
+            if (const auto type = spark::GetSpatsScalarAsUint64(privOutputs[i].a))
+                output.assetType = *type;
+            if (const auto identifier = spark::GetSpatsScalarAsUint64(privOutputs[i].iota))
+                output.identifier = *identifier;
             outputRecords.emplace_back(script, output);
             tx.vout.push_back(CTxOut(0, script));
             ++i;
@@ -3015,7 +3025,7 @@ std::pair<CAmount, std::vector<CSparkMintMeta>> CSparkWallet::SelectSparkCoinsNe
     int64_t changeToMint = 0; // this value can be negative, that means we need to spend remaining part of required value with another transaction (nMaxInputPerTransaction exceeded)
 
     std::vector<CSparkMintMeta> spendCoins;
-    for (fee = payTxFee.GetFeePerK();;) {
+    for (fee = 0;;) {
         CAmount currentRequired = required;
 
         if (!subtractFeeFromAmount)
@@ -3032,7 +3042,7 @@ std::pair<CAmount, std::vector<CSparkMintMeta>> CSparkWallet::SelectSparkCoinsNe
         // larger than the base Spark output the 322-byte term covers.
         const std::size_t spatsOutputs = mintNum + (sChangeToMint > 0 ? 1 : 0);
         size = 1571 + 1803*(spendCoins.size() + spatsSpendCoins.size()) + 322*(mintNum + 1 + (sChangeToMint > 0)) + 80*spatsOutputs + 34*utxoNum + additionalTxSize;
-        CAmount feeNeeded = CWallet::GetMinimumFee(size, nTxConfirmTarget, mempool);
+        CAmount feeNeeded = CWallet::GetMinimumFee(size, coinControl, mempool);
         if (fee >= feeNeeded) {
             break;
         }
@@ -3064,6 +3074,8 @@ CAmount CSparkWallet::GetAvailableSparkBalance(const std::pair<Scalar, Scalar>& 
 
 std::list<CSparkMintMeta> CSparkWallet::GetAvailableSparkCoins(const std::pair<Scalar, Scalar>& identifier, const CCoinControl *coinControl) const
 {
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+
     std::list<CSparkMintMeta> coins;
     // get all unused coins from spark wallet
     VisitUnusedCoinMetasWhere([&] (const CSparkMintMeta& meta) {

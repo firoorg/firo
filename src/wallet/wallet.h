@@ -1000,10 +1000,13 @@ public:
                            std::string& strFailReason, const CCoinControl *coinControl = nullptr, bool sign = true, int nExtraPayloadSize = 0, bool fUseInstantSend=false,
                            const std::vector<uint8_t>& vExtraPayload = {} , const spark::MintedCoinData* pSpatsMintTransparent = nullptr);
 
-    /** Transparent inputs pay the fee; one OP_SPATSMINT vout with nValue 0. Spending an admin UTXO authorizes the mint. */
+    /** Transparent inputs pay the fee; one OP_SPATSMINT vout with nValue 0. Spending an admin UTXO authorizes the mint.
+     *  Any change key stays in \p reservekey until the caller commits or destroys it.
+     */
     CWalletTx CreateSpatsMintTransparentTransaction(
             const spark::MintedCoinData& mintData,
             CAmount& feeRet,
+            CReserveKey& reservekey,
             const CCoinControl* coinControl = nullptr);
 
     /** Prepare one size-limited self-transfer, optionally returning its fresh plan. Does not commit. */
@@ -1140,9 +1143,13 @@ public:
      */
     bool CommitTransaction(CWalletTx& wtxNew, CReserveKey& reservekey, CConnman* connman, CValidationState& state, bool fCheckTransaction = false);
 
-    /** Commit and broadcast. On failure, throws with the specific reason if there is one, otherwise \p rejectMessage. */
+    /** Commit and broadcast. On failure, throws with the specific reason if there is one, otherwise \p rejectMessage.
+     *  Pass the \p reserveKey from construction so its change address is kept.
+     */
     void CommitWalletTransaction(CWalletTx& wtx);
+    void CommitWalletTransaction(CWalletTx& wtx, CReserveKey& reserveKey);
     void CommitWalletTransaction(CWalletTx& wtx, const std::string& rejectMessage);
+    void CommitWalletTransaction(CWalletTx& wtx, CReserveKey& reserveKey, const std::string& rejectMessage);
 
     /**
      * Testing-only hook for Spark output persistence in CommitTransaction.

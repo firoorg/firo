@@ -15,6 +15,7 @@
 #include "../sync.h"
 
 #include <limits>
+#include <utility>
 #include "primitives.h"
 #include "sparkname.h"
 
@@ -144,6 +145,17 @@ bool CheckSparkAssetTransaction(
 /** Track the registry effects of a transaction entering or leaving the mempool. */
 void AddSparkAssetTxToMempool(CTxMemPool& pool, const uint256& hash, const CSparkAssetTxEffects& effects);
 void RemoveSparkAssetTxFromMempool(CTxMemPool& pool, const uint256& hash);
+
+/**
+ * Drop pending asset transactions that no longer match the registry.
+ * Call after confirmed parents have already been removed from the pool.
+ */
+void RecheckSparkAssetMempool(
+        CTxMemPool& pool,
+        const std::set<std::string>& symbols,
+        const std::set<std::uint64_t>& assetTypes,
+        int nextHeight,
+        const std::vector<CTransactionRef>& preferFirst = {});
 
 /** True when the first input is an OP_SPATSSPEND. */
 inline bool IsSpatsSpendTransaction(const CTransaction& tx)
@@ -419,8 +431,19 @@ private:
     // Set of all minted coins
     mutable CCriticalSection cs_minted_coins;
     std::unordered_map<spark::Coin, CMintedCoinInfo, spark::CoinHash> mintedCoins GUARDED_BY(cs_minted_coins);
-    // Serial commitment S to value commitment C, kept beside mintedCoins.
-    std::unordered_map<secp_primitives::GroupElement, secp_primitives::GroupElement, spark::CLTagHash> mintedSerialCommitments GUARDED_BY(cs_minted_coins);
+    struct SerialCommitmentHash
+    {
+        std::size_t operator()(const std::pair<secp_primitives::GroupElement, secp_primitives::GroupElement>& key) const noexcept
+        {
+            const CLTagHash hash;
+            return hash(key.first) ^ (hash(key.second) << 1);
+        }
+    };
+    // Occurrence count of each minted (S, C) pair.
+    std::unordered_map<
+        std::pair<secp_primitives::GroupElement, secp_primitives::GroupElement>,
+        std::size_t,
+        SerialCommitmentHash> mintedSerialCommitments GUARDED_BY(cs_minted_coins);
     // Set of all used coin linking tags.
     std::unordered_map<GroupElement, int, spark::CLTagHash> usedLTags;
     // Set of all used linking tags, used only when -mobile=true
@@ -450,7 +473,7 @@ public:
     CSparkVerifyDBContext(const CSparkVerifyDBContext&) = delete;
     CSparkVerifyDBContext& operator=(const CSparkVerifyDBContext&) = delete;
 
-    void AddBlock(CBlockIndex* index);
+    bool AddBlock(CBlockIndex* index);
 
     CSparkState& GetSparkState() { return state; }
     CSparkNameManager& GetSparkNameManager() { return sparkNameManager; }

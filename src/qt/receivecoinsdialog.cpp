@@ -32,7 +32,6 @@
 #include <QPushButton>
 #include <QButtonGroup>
 #include <QScreen>
-#include <QGraphicsDropShadowEffect>
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <QVector>
@@ -412,16 +411,6 @@ void ReceiveCoinsDialog::updateRequestFormScrollHeight()
     requestFormContents->layout()->activate();
     requestFormScroll->setMaximumHeight(requestFormContents->sizeHint().height());
 }
-
-void ReceiveCoinsDialog::addShadow(QWidget* w)
-{
-    auto *shadow = new QGraphicsDropShadowEffect(this);
-    shadow->setBlurRadius(18);
-    shadow->setOffset(0, 4);
-    shadow->setColor(QColor(0, 0, 0, 60));
-    w->setGraphicsEffect(shadow);
-}
-
 
 void ReceiveCoinsDialog::setModel(WalletModel *_model)
 {

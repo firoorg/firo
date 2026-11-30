@@ -1762,6 +1762,17 @@ BOOST_AUTO_TEST_CASE(spats_asset_rpcs)
     spendParams.push_back(spend);
     expectError(::spendspark, spendParams, "subtractFee cannot be taken from a SPATS asset amount");
 
+    UniValue transparentSpend(UniValue::VOBJ);
+    UniValue transparentOutput(UniValue::VOBJ);
+    transparentOutput.pushKV("amount", "0.10");
+    transparentOutput.pushKV("a", rpcxType);
+    transparentOutput.pushKV("iota", int64_t(0));
+    transparentOutput.pushKV("subtractFee", UniValue(false));
+    transparentSpend.pushKV(::Params().GetConsensus().stage3CommunityFundAddress, transparentOutput);
+    UniValue transparentParams(UniValue::VARR);
+    transparentParams.push_back(transparentSpend);
+    expectError(::spendspark, transparentParams, "Asset outputs require a Spark address");
+
     expectError(::mintspats, mintParams("2", nftType, 7), "NFT mint value must be 1");
     rejectMint(call(::mintspats, mintParams("1.00", rpcxType, 1)).get_str(), "spats-mint-wrong-identifier");
     rejectMint(call(::mintspats, mintParams("1", nftType, 0)).get_str(), "spats-mint-wrong-identifier");

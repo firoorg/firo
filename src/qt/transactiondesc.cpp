@@ -18,9 +18,40 @@
 #include "wallet/wallet.h"
 #include "bip47/bip47utils.h"
 #include "../spark/sparkwallet.h"
+#include "../spark/state.h"
 
 #include <stdint.h>
 #include <string>
+
+static QString FormatSparkAmount(const CSparkOutputTx& output, CAmount shown, int unit)
+{
+    if (output.assetType == 0 && output.identifier == 0)
+        return BitcoinUnits::formatHtmlWithUnit(unit, shown);
+
+    int precision = 0;
+    if (output.assetType != 0) {
+        const auto entry = spark::CSparkState::GetState()->GetAssetState().Get(output.assetType);
+        if (entry && entry->precision <= 8)
+            precision = entry->precision;
+    }
+
+    const bool negative = shown < 0;
+    const std::uint64_t raw = static_cast<std::uint64_t>(negative ? -shown : shown);
+    QString text;
+    if (precision <= 0) {
+        text = QString::number(static_cast<qulonglong>(raw));
+    } else {
+        std::uint64_t scale = 1;
+        for (int i = 0; i < precision; ++i)
+            scale *= 10;
+        text = QString::number(static_cast<qulonglong>(raw / scale)) +
+            QLatin1Char('.') +
+            QString::number(static_cast<qulonglong>(raw % scale)).rightJustified(precision, QLatin1Char('0'));
+    }
+    if (negative)
+        text.prepend(QLatin1Char('-'));
+    return text;
+}
 
 QString TransactionDesc::FormatTxStatus(const CWalletTx& wtx)
 {
@@ -237,14 +268,14 @@ QString TransactionDesc::toHTML(CWallet *wallet, CWalletTx &wtx, TransactionReco
                     strHTML += "<br>";
                 }
                 if(wtx.tx->IsSparkSpend() && wallet->validateSparkAddress(sparkOutput.address)) {
-                    strHTML += "<b>" + tr("Debit") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, -sparkOutput.amount) + "<br>";
+                    strHTML += "<b>" + tr("Debit") + ":</b> " + FormatSparkAmount(sparkOutput, -sparkOutput.amount, unit) + "<br>";
                 } else {
                     strHTML += "<b>" + tr("Debit") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, -txout.nValue) + "<br>";
                 }
 
                 if(toSelf) {
                     if(wtx.tx->IsSparkSpend() && wallet->validateSparkAddress(sparkOutput.address)) {
-                        strHTML += "<b>" + tr("Credit") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, sparkOutput.amount) + "<br>";
+                        strHTML += "<b>" + tr("Credit") + ":</b> " + FormatSparkAmount(sparkOutput, sparkOutput.amount, unit) + "<br>";
                     } else {
                         strHTML += "<b>" + tr("Credit") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, txout.nValue) + "<br>";
                     }

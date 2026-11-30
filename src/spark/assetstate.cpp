@@ -6,7 +6,6 @@
 
 #include "../util.h"
 
-#include <algorithm>
 #include <limits>
 
 namespace spark {
@@ -24,54 +23,7 @@ std::string NormalizeSymbol(const std::string& symbol)
     return out;
 }
 
-Scalar GetSpatsRegistreM(const CSparkAssetTxData& assetData)
-{
-    // The ownership proof is of this scalar, so the message must not include the proof.
-    CSparkAssetTxData message = assetData;
-    message.setOwnershipProof(std::vector<unsigned char>{});
-    spark::Hash hash("SpatsRegistreM");
-    CDataStream serialized(SER_NETWORK, PROTOCOL_VERSION);
-    serialized << message;
-    hash.include(serialized);
-    return hash.finalize_scalar();
-}
-
-void CAssetState::RebuildSymbolIndex()
-{
-    symbolToAssetType_.clear();
-    for (const auto& [assetType, entries] : entries_) {
-        if (entries.empty())
-            continue;
-        symbolToAssetType_[NormalizeSymbol(entries.front().symbol)] = assetType;
-    }
-}
-
-void CAssetState::EnsureCounterPastMaxKey()
-{
-    std::uint64_t maxKey = 0;
-    for (const auto& [k, unused] : entries_) {
-        (void)unused;
-        if (k > maxKey)
-            maxKey = k;
-    }
-    if (nextAssetType_ <= maxKey)
-        nextAssetType_ = maxKey + 1;
-    if (nextAssetType_ == 0)
-        nextAssetType_ = 1;
-}
-
 namespace {
-
-std::optional<std::uint64_t> FindAssetByRegisteringTxid(
-    const std::map<std::uint64_t, std::vector<CSparkAssetDBEntry>>& entries,
-    const uint256& registeringTxid)
-{
-    for (const auto& [assetType, list] : entries) {
-        if (!list.empty() && list.front().registeringTxid == registeringTxid)
-            return assetType;
-    }
-    return std::nullopt;
-}
 
 bool AdminMatches(const CSparkAssetDBEntry& entry, const CSparkAssetTxData& assetData)
 {
@@ -79,55 +31,6 @@ bool AdminMatches(const CSparkAssetDBEntry& entry, const CSparkAssetTxData& asse
 }
 
 } // namespace
-
-std::optional<std::uint64_t> CAssetState::Put(
-    CSparkAssetTxData data,
-    const uint256& registeringTxid,
-    int nHeight)
-{
-    if (data.isRegister()) {
-        if (const auto existing = FindAssetByRegisteringTxid(entries_, registeringTxid))
-            return *existing;
-
-        const std::string normSym = NormalizeSymbol(data.getSymbol());
-        if (symbolToAssetType_.find(normSym) != symbolToAssetType_.end())
-            return std::nullopt;
-
-        EnsureCounterPastMaxKey();
-        const std::uint64_t assetType = nextAssetType_++;
-        CSparkAssetDBEntry entry(data);
-        entry.registeringTxid = registeringTxid;
-        entry.nHeight = nHeight;
-        entries_[assetType] = {std::move(entry)};
-        symbolToAssetType_[normSym] = assetType;
-        if (data.getAssetKind() == AssetKind::NonFungible && data.getIdentifier() != 0)
-            nftIdentifiers_[assetType].insert(data.getIdentifier());
-        return assetType;
-    }
-
-    const auto assetType = GetAssetTypeBySymbol(data.getSymbol());
-    if (!assetType || entries_[*assetType].empty())
-        return std::nullopt;
-
-    CSparkAssetDBEntry& current = entries_[*assetType].front();
-    if (!AdminMatches(current, data))
-        return std::nullopt;
-
-    if (data.isNameModify())
-        current.name = data.getName();
-    else if (data.isDescriptionModify())
-        current.description = data.getDescription();
-    else if (data.isMetadataModify())
-        current.metadata = data.getMetadata();
-    else if (data.isTransfer()) {
-        if (data.getTransferAddress().empty())
-            return std::nullopt;
-        current.adminPublicAddress = data.getTransferAddress();
-    } else
-        return std::nullopt;
-
-    return *assetType;
-}
 
 bool CAssetState::Erase(std::uint64_t assetType)
 {

@@ -104,7 +104,7 @@ public:
    bool operator==( const Coin &other ) const;
    bool operator!=( const Coin &other ) const;
 
-   // type and v are not included in hash
+   // Hash of the serialized coin. Fields omitted on the wire are not included.
    uint256 getHash() const;
 
    bool isMint() const;

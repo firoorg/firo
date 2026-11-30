@@ -814,6 +814,7 @@ template<typename Stream, typename T> void Unserialize(Stream& os, std::unique_p
 template<typename Stream, typename T> void Serialize(Stream& os, const boost::optional<T>& p);
 template<typename Stream, typename T> void Unserialize(Stream& os, boost::optional<T>& p);
 
+
 /**
  * If none of the specialized versions above matched, default to calling member function.
  */
@@ -1119,8 +1120,8 @@ void Unserialize(Stream& is, std::unique_ptr<const T>& p)
 /**
  * shared_ptr
  */
-template<typename Stream, typename T>
-void Serialize(Stream& os, const std::shared_ptr<const T>& p)
+template<typename Stream, typename T> void
+Serialize(Stream& os, const std::shared_ptr<const T>& p)
 {
     Serialize(os, *p);
 }
@@ -1136,8 +1137,8 @@ void Unserialize(Stream& is, std::shared_ptr<const T>& p)
 /**
  * optional
  */
-template<typename Stream, typename T>
-void Serialize(Stream& os, const boost::optional<T>& p)
+template<typename Stream, typename T> void
+Serialize(Stream& os, const boost::optional<T>& p)
 {
     bool exists(p);
     Serialize(os, exists);
@@ -1153,6 +1154,8 @@ void Unserialize(Stream& is, boost::optional<T>& p)
     if (exists)
         p.emplace(deserialize, is);
 }
+
+
 
 /**
  * Support for ADD_SERIALIZE_METHODS and READWRITE macro

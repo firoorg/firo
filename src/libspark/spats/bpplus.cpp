@@ -68,7 +68,11 @@ void BPPlus::prove(
 
     // Define the original and padded sizes
     std::size_t unpadded_M = unpadded_C.size();
-    if (unpadded_M == 0) {
+    if (unpadded_M == 0 ||
+            unpadded_a.size() != unpadded_M ||
+            unpadded_iota.size() != unpadded_M ||
+            unpadded_v.size() != unpadded_M ||
+            unpadded_r.size() != unpadded_M) {
         throw std::invalid_argument("Bad BPPlus statement!1");
     }
     std::size_t M = unpadded_M;

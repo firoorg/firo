@@ -92,10 +92,17 @@ CSparkVerifyDBContext::~CSparkVerifyDBContext()
     activeVerifyDBContext = previous;
 }
 
-void CSparkVerifyDBContext::AddBlock(CBlockIndex* index)
+bool CSparkVerifyDBContext::AddBlock(CBlockIndex* index)
 {
-    state.AddBlock(index);
+    if (!state.AddBlock(index)) {
+        return error(
+            "VerifyDB: failed to replay Spark asset state at height %d (%s). "
+            "Restart with -reindex or -reindex-chainstate to recover.",
+            index->nHeight,
+            index->GetBlockHash().ToString());
+    }
     sparkNameManager.AddBlock(index, false, false);
+    return true;
 }
 
 CSparkVerifyDBContext* CSparkVerifyDBContext::GetActive()
@@ -151,7 +158,13 @@ static bool CheckLTag(
 bool BuildSparkStateFromIndex(CChain *chain) {
     for (CBlockIndex *blockIndex = chain->Genesis(); blockIndex; blockIndex=chain->Next(blockIndex))
     {
-        sparkState.AddBlock(blockIndex);
+        if (!sparkState.AddBlock(blockIndex)) {
+            return error(
+                "BuildSparkStateFromIndex: failed to apply Spark asset state at height %d (%s). "
+                "Restart with -reindex or -reindex-chainstate to recover.",
+                blockIndex->nHeight,
+                blockIndex->GetBlockHash().ToString());
+        }
         CSparkNameManager::GetInstance()->AddBlock(blockIndex);
     }
     // DEBUG
@@ -842,35 +855,137 @@ bool HasPendingMint(const CSparkAssetPending& pending, std::uint64_t assetType)
     return it != pending.minted.end() && it->first.first == assetType;
 }
 
-void RemoveSparkAssetConflictsFromMempool(
+} // namespace
+
+void RecheckSparkAssetMempool(
         CTxMemPool& pool,
         const std::set<std::string>& symbols,
-        const std::set<std::uint64_t>& assetTypes)
+        const std::set<std::uint64_t>& assetTypes,
+        int nextHeight,
+        const std::vector<CTransactionRef>& preferFirst)
 {
     if (symbols.empty() && assetTypes.empty())
         return;
     LOCK2(cs_main, pool.cs);
-    std::vector<CTransaction> conflicting;
-    for (const auto& [hash, effects] : pool.sparkAssetTxs) {
-        bool touches = (effects.op && symbols.count(NormalizeSymbol(effects.op->getSymbol()))) ||
-            (effects.opAssetType && assetTypes.count(*effects.opAssetType));
-        for (const auto& minted : effects.minted)
-            touches = touches || assetTypes.count(minted.first.first);
-        for (const auto& burned : effects.burned)
-            touches = touches || assetTypes.count(burned.first.first);
-        if (!touches)
+
+    const auto touches = [&](const CSparkAssetTxEffects& effects) {
+        if ((effects.op && symbols.count(NormalizeSymbol(effects.op->getSymbol()))) ||
+            (effects.opAssetType && assetTypes.count(*effects.opAssetType)))
+            return true;
+        for (const auto& minted : effects.minted) {
+            if (assetTypes.count(minted.first.first))
+                return true;
+        }
+        for (const auto& burned : effects.burned) {
+            if (assetTypes.count(burned.first.first))
+                return true;
+        }
+        return false;
+    };
+
+    struct Candidate {
+        bool preferred;
+        int preferredOrder;
+        int64_t time;
+        uint256 hash;
+        CTransactionRef tx;
+        CSparkAssetTxEffects effects;
+        bool inPool;
+    };
+    std::vector<Candidate> candidates;
+    std::set<uint256> seen;
+    for (const CTransactionRef& tx : preferFirst) {
+        if (tx->IsCoinBase() || !seen.insert(tx->GetHash()).second)
             continue;
-        auto it = pool.mapTx.find(hash);
-        if (it != pool.mapTx.end())
-            conflicting.push_back(it->GetTx());
+        Candidate candidate;
+        candidate.preferred = true;
+        candidate.preferredOrder = static_cast<int>(candidates.size());
+        candidate.time = 0;
+        candidate.hash = tx->GetHash();
+        candidate.tx = tx;
+        candidate.inPool = false;
+        candidates.push_back(std::move(candidate));
     }
-    for (const CTransaction& tx : conflicting) {
-        pool.removeRecursive(tx);
-        LogPrintf("RemoveSparkAssetConflictsFromMempool: removed %s after a registry change\n", tx.GetHash().ToString());
+    for (const auto& [hash, effects] : pool.sparkAssetTxs) {
+        if (!touches(effects) || seen.count(hash))
+            continue;
+        const auto entry = pool.mapTx.find(hash);
+        if (entry == pool.mapTx.end())
+            continue;
+        Candidate candidate;
+        candidate.preferred = false;
+        candidate.preferredOrder = 0;
+        candidate.time = entry->GetTime();
+        candidate.hash = hash;
+        candidate.tx = entry->GetSharedTx();
+        candidate.effects = effects;
+        candidate.inPool = true;
+        candidates.push_back(std::move(candidate));
+        seen.insert(hash);
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        if (a.preferred != b.preferred)
+            return a.preferred;
+        if (a.preferred && a.preferredOrder != b.preferredOrder)
+            return a.preferredOrder < b.preferredOrder;
+        if (a.time != b.time)
+            return a.time < b.time;
+        return a.hash < b.hash;
+    });
+
+    CSparkAssetPending pending = pool.sparkAssetPending;
+    for (const Candidate& candidate : candidates) {
+        if (candidate.inPool)
+            RemoveSparkAssetEffects(pending, candidate.effects);
+    }
+
+    const bool spatsActive = nextHeight >= ::Params().GetConsensus().nSpatsStartBlock;
+    CCoinsViewMemPool viewMemPool(pcoinsTip, pool, spatsActive);
+    CCoinsViewCache inputs(&viewMemPool);
+
+    std::set<uint256> done;
+    std::set<uint256> dropped;
+    std::vector<CTransactionRef> conflicting;
+    bool progressed = true;
+    while (progressed) {
+        progressed = false;
+        for (const Candidate& candidate : candidates) {
+            if (done.count(candidate.hash))
+                continue;
+            bool waiting = false;
+            for (const CTxIn& input : candidate.tx->vin) {
+                if (input.prevout.hash != candidate.hash &&
+                    seen.count(input.prevout.hash) && !done.count(input.prevout.hash))
+                    waiting = true;
+            }
+            if (waiting)
+                continue;
+            done.insert(candidate.hash);
+            progressed = true;
+
+            bool ancestorDropped = false;
+            for (const CTxIn& input : candidate.tx->vin) {
+                if (dropped.count(input.prevout.hash))
+                    ancestorDropped = true;
+            }
+            CValidationState state;
+            CSparkAssetTxEffects checked;
+            const bool ok = !ancestorDropped && CheckSparkAssetTransaction(
+                    *candidate.tx, inputs, state, nextHeight, false, true, pending, checked);
+            if (!ok) {
+                dropped.insert(candidate.hash);
+                if (candidate.inPool)
+                    conflicting.push_back(candidate.tx);
+                continue;
+            }
+            AddSparkAssetEffects(pending, candidate.inPool ? candidate.effects : checked);
+        }
+    }
+    for (const CTransactionRef& tx : conflicting) {
+        pool.removeRecursive(*tx);
+        LogPrintf("RecheckSparkAssetMempool: removed %s after a registry change\n", tx->GetHash().ToString());
     }
 }
-
-} // namespace
 
 bool CheckSparkAssetTransaction(
         const CTransaction& tx,
@@ -1218,9 +1333,8 @@ bool ConnectBlockSpark(
         }
 
         if (fJustCheck) {
-            if (isVerifyDB && activeVerifyDBContext) {
-                activeVerifyDBContext->AddBlock(pindexNew);
-            }
+            if (isVerifyDB && activeVerifyDBContext && !activeVerifyDBContext->AddBlock(pindexNew))
+                return false;
             return true;
         }
 
@@ -1422,20 +1536,6 @@ bool ConnectBlockSpark(
         if (!info.assetOps.empty() || !info.assetPending.minted.empty() || !info.assetPending.burned.empty()) {
             if (!sparkState.ConnectAssetBlock(pindexNew, info))
                 return state.DoS(100, error("ConnectBlockSpark: failed to apply spark asset registry"));
-
-            // Pending asset transactions were checked against the registry before this block.
-            std::set<std::string> symbols;
-            std::set<std::uint64_t> assetTypes;
-            for (const auto& op : pindexNew->privacyData().sparkAssetOps) {
-                symbols.insert(NormalizeSymbol(op.after.symbol));
-                assetTypes.insert(op.assetType);
-            }
-            for (const auto& minted : info.assetPending.minted)
-                assetTypes.insert(minted.first.first);
-            for (const auto& burned : info.assetPending.burned)
-                assetTypes.insert(burned.first.first);
-            RemoveSparkAssetConflictsFromMempool(mempool, symbols, assetTypes);
-            RemoveSparkAssetConflictsFromMempool(txpools.getStemTxPool(), symbols, assetTypes);
         }
     }
     else if (!fJustCheck) {
@@ -1517,8 +1617,8 @@ bool DisconnectTipSpark(CBlock& block, CBlockIndex *pindexDelete) {
             assetTypes.insert(minted.first.first);
         for (const auto& burned : pd.sparkAssetBurned)
             assetTypes.insert(burned.first.first);
-        RemoveSparkAssetConflictsFromMempool(mempool, symbols, assetTypes);
-        RemoveSparkAssetConflictsFromMempool(txpools.getStemTxPool(), symbols, assetTypes);
+        RecheckSparkAssetMempool(mempool, symbols, assetTypes, pindexDelete->nHeight, block.vtx);
+        RecheckSparkAssetMempool(txpools.getStemTxPool(), symbols, assetTypes, pindexDelete->nHeight, block.vtx);
     }
 
     // Spark verification depends on active-chain cover-set data. Refresh all
@@ -2279,13 +2379,11 @@ bool CheckSparkSpendTransaction(
     } else {
         try {
             if (spend->isSpats()) {
-                std::unordered_map<uint64_t, std::vector<Coin>> cover_sets;
-                for (uint64_t id : ids) {
-                    cover_sets.emplace(id, coverSetProvider(id));
-                }
+                // Bound inputs before loading, and load each group once.
+                // Mempool admission and unbatched verification both use this path.
                 passVerify = spats::SpendTransaction::verify(
                     *static_cast<spats::SpendTransaction*>(spend.get()),
-                    cover_sets);
+                    coverSetProvider);
             } else if (isMempoolAcceptance) {
                 passVerify = spark::SpendTransaction::verify(
                     spark::Params::get_default(),
@@ -2670,7 +2768,7 @@ void CSparkState::CopyFrom(const CSparkState& other)
     mintedCoins = std::move(coins);
     mintedSerialCommitments.clear();
     for (const auto& minted : mintedCoins)
-        mintedSerialCommitments.emplace(minted.first.S, minted.first.C);
+        ++mintedSerialCommitments[std::make_pair(minted.first.S, minted.first.C)];
     usedLTags = other.usedLTags;
     mobileUsedLTags = other.mobileUsedLTags;
     ltagTxhash = other.ltagTxhash;
@@ -2717,8 +2815,7 @@ bool CSparkState::HasCoin(const spark::Coin& coin) {
 
 bool CSparkState::HasCoinSerialAndCommitment(const secp_primitives::GroupElement& serial, const secp_primitives::GroupElement& commitment) const {
     LOCK(cs_minted_coins);
-    const auto it = mintedSerialCommitments.find(serial);
-    return it != mintedSerialCommitments.end() && it->second == commitment;
+    return mintedSerialCommitments.find(std::make_pair(serial, commitment)) != mintedSerialCommitments.end();
 }
 
 bool CSparkState::HasCoinHash(spark::Coin& coin, const uint256& coinHash) {
@@ -2778,7 +2875,7 @@ bool CSparkState::AddMint(
     LOCK(cs_minted_coins);
     const auto inserted = mintedCoins.emplace(coin, coinInfo).second;
     if (inserted) {
-        mintedSerialCommitments.emplace(coin.S, coin.C);
+        ++mintedSerialCommitments[std::make_pair(coin.S, coin.C)];
         mintMetaInfo[coinInfo.coinGroupId] += 1;
     }
     return inserted;
@@ -2803,9 +2900,13 @@ bool CSparkState::RemoveMint(
     }
 
     mintedCoins.erase(iter);
-    const auto serial = mintedSerialCommitments.find(coin.S);
-    if (serial != mintedSerialCommitments.end() && serial->second == coin.C)
-        mintedSerialCommitments.erase(serial);
+    const auto serial = mintedSerialCommitments.find(std::make_pair(coin.S, coin.C));
+    if (serial != mintedSerialCommitments.end()) {
+        if (serial->second <= 1)
+            mintedSerialCommitments.erase(serial);
+        else
+            --serial->second;
+    }
     return true;
 }
 

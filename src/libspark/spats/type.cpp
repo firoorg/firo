@@ -38,7 +38,7 @@ void TypeEquality::prove(const std::vector<GroupElement>& C, const Scalar& w, co
     const std::size_t n = y.size();
 
     // Check statement validity
-    if (y.size() != z.size()) {
+    if (C.size() != y.size() || y.size() != z.size()) {
         throw std::invalid_argument("Bad Type statement!1");
     }
 

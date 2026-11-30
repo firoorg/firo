@@ -233,6 +233,9 @@ std::size_t Coin::memoryRequiredSpats()
 
 bool Coin::operator==( const Coin &other ) const
 {
+   if ( this->type != other.type )
+      return false;
+
    if ( this->S != other.S )
       return false;
 
@@ -251,10 +254,10 @@ bool Coin::operator==( const Coin &other ) const
    if ( this->r_.tag != other.r_.tag )
       return false;
 
-   if ( this->a != other.a )
+   // Same fields SerializationOp writes. Spend V2 resets a and iota on read.
+   if ( isMint() && this->v != other.v )
       return false;
-
-   if ( this->iota != other.iota )
+   if ( type == COIN_TYPE_MINT_V2 && ( this->a != other.a || this->iota != other.iota ) )
       return false;
 
    return true;

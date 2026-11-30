@@ -68,6 +68,12 @@ bool IsValidAssetAdminAddress(const std::string& address);
 
 static const CAmount MAX_ASSET_MONEY = 90000000000 * COIN;
 
+/**
+ * Parse a decimal asset amount with \p precision fractional digits into raw units.
+ * Values from 0 through MAX_ASSET_MONEY are accepted. Extra fractional digits must be 0.
+ */
+bool ParseAssetAmount(const std::string& value, int precision, CAmount& amount);
+
 
 enum AssetKind : std::uint8_t
 {

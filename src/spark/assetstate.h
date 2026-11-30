@@ -14,13 +14,10 @@
 #include <vector>
 
 #include "serialize.h"
-#include "uint256.h"
 
 #include "sparkasset.h"
 
 namespace spark {
-
-Scalar GetSpatsRegistreM(const CSparkAssetTxData& assetData);
 
 std::string NormalizeSymbol(const std::string& symbol);
 
@@ -28,7 +25,6 @@ std::string NormalizeSymbol(const std::string& symbol);
  * In-memory registry of Spark asset definitions (payload from asset-registration
  * transactions). Each new registration gets the next uint64 asset type id (counter),
  * starting at 1 (0 reserved for the native/base asset in Spats).
- * Re-processing the same registeringTxid is idempotent (same id, entry refreshed).
  * Asset symbols are unique in this state (case-insensitive ASCII A–Z / a–z).
  * Callers that hold shared state should synchronize externally (e.g. wallet cs).
  */
@@ -40,12 +36,6 @@ public:
 
     CAssetState() = default;
 
-    /**
-     * Registers a new asset (next counter value) or refreshes an existing one
-     * if registeringTxid already present. Returns nullopt if the symbol is taken
-     * by another asset.
-     */
-    std::optional<std::uint64_t> Put(CSparkAssetTxData data, const uint256& registeringTxid, int nHeight);
     bool Erase(std::uint64_t assetType);
 
     /** Insert or replace the entry for assetType, keeping the indexes and the counter in sync. */
@@ -70,7 +60,7 @@ public:
     /** True if symbol is already mapped (case-insensitive ASCII). */
     bool IsSymbolTaken(const std::string& symbol) const;
 
-    /** Next id that will be assigned on Put (1 + last issued, never reused after Erase). */
+    /** Next id assigned when a registration is connected. */
     std::uint64_t GetNextAssetTypeCounter() const { return nextAssetType_; }
 
     const std::map<std::uint64_t, std::vector<CSparkAssetDBEntry>>& Entries() const { return entries_; }
@@ -101,8 +91,6 @@ public:
     bool HasNFTIdentifier(const std::string& symbol, std::uint64_t identifier) const;
 
 private:
-    void RebuildSymbolIndex();
-    void EnsureCounterPastMaxKey();
 
     std::map<std::uint64_t, std::vector<CSparkAssetDBEntry>> entries_;
     /** Normalized symbol (uppercase ASCII) -> asset type id. */

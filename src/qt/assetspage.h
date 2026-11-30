@@ -3,6 +3,10 @@
 
 #include <QWidget>
 
+#include <cstdint>
+#include <map>
+#include <utility>
+
 class ClientModel;
 class PlatformStyle;
 class WalletModel;
@@ -46,7 +50,7 @@ private Q_SLOTS:
     void updateTransferButton();
     void updateReceiveAssetButton();
     void refreshActivity();
-    void refreshPortfolio();
+    void refreshPortfolio(const std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t>& balances);
     void applyPortfolioFilter();
     void applyCreatedFilter(bool refreshSelectionActivity = false);
     void updatePortfolioDetails();

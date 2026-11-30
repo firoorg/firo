@@ -60,8 +60,22 @@ public:
      */
     std::size_t getCoverSetSize(uint64_t cover_set_id) const;
 
-    static bool verify(const spark::Params* params, const std::vector<SpendTransaction>& transactions, const std::unordered_map<uint64_t, std::vector<spark::Coin> >& cover_sets);
-    static bool verify(const SpendTransaction& transaction, const std::unordered_map<uint64_t, std::vector<spark::Coin> >& cover_sets);
+    using CoverSetProvider = spark::SpendTransaction::CoverSetProvider;
+
+    static bool verify(
+        const spark::Params* params,
+        const std::vector<SpendTransaction>& transactions,
+        const std::unordered_map<uint64_t, std::vector<spark::Coin> >& cover_sets);
+    static bool verify(
+        const spark::Params* params,
+        const std::vector<SpendTransaction>& transactions,
+        const CoverSetProvider& cover_set_provider);
+    static bool verify(
+        const SpendTransaction& transaction,
+        const std::unordered_map<uint64_t, std::vector<spark::Coin> >& cover_sets);
+    static bool verify(
+        const SpendTransaction& transaction,
+        const CoverSetProvider& cover_set_provider);
 
     static std::vector<unsigned char> hash_bind_inner(
         const std::map<uint64_t, std::vector<unsigned char> >& cover_set_representations,
@@ -88,6 +102,83 @@ public:
     template <typename Stream, typename Operation>
     void SerializationOp(Stream& s, Operation ser_action)
     {
+        if (ser_action.ForRead()) {
+            ReadVector(s, ser_action, cover_set_ids, spark::MAX_CHAUM_V2_INPUTS);
+            const std::size_t input_count = cover_set_ids.size();
+
+            const uint64_t hash_count = ReadCompactSize(s);
+            if (hash_count > input_count) {
+                throw std::ios_base::failure("bad SPATS dimensions");
+            }
+            set_id_blockHash.clear();
+            auto hint = set_id_blockHash.begin();
+            for (uint64_t i = 0; i < hash_count; ++i) {
+                std::pair<uint64_t, uint256> item;
+                READWRITE(item);
+                hint = set_id_blockHash.insert(hint, item);
+            }
+
+            READWRITE(f);
+            ReadVector(s, ser_action, S1, input_count);
+            ReadVector(s, ser_action, C1, input_count);
+            ReadVector(s, ser_action, T, input_count);
+
+            const uint64_t proof_count = ReadCompactSize(s);
+            if (proof_count > input_count) {
+                throw std::ios_base::failure("bad SPATS dimensions");
+            }
+            const std::size_t m = params->get_m_grootle();
+            const std::size_t f_size = m * (params->get_n_grootle() - 1);
+            grootle_proofs.clear();
+            grootle_proofs.resize(static_cast<std::size_t>(proof_count));
+            for (auto& proof : grootle_proofs) {
+                READWRITE(proof.A);
+                READWRITE(proof.B);
+                ReadVector(s, ser_action, proof.X, m);
+                ReadVector(s, ser_action, proof.X1, m);
+                ReadVector(s, ser_action, proof.f, f_size);
+                READWRITE(proof.z);
+                READWRITE(proof.zS);
+                READWRITE(proof.zV);
+            }
+
+            ReadVector(s, ser_action, chaum_proof_v2.A1, input_count);
+            ReadVector(s, ser_action, chaum_proof_v2.A2, input_count);
+            ReadVector(s, ser_action, chaum_proof_v2.t1, input_count);
+            ReadVector(s, ser_action, chaum_proof_v2.t2, input_count);
+            ReadVector(s, ser_action, chaum_proof_v2.t3, input_count);
+
+            READWRITE(range_proof.A);
+            READWRITE(range_proof.A1);
+            READWRITE(range_proof.B);
+            READWRITE(range_proof.r1);
+            READWRITE(range_proof.s1);
+            READWRITE(range_proof.d1);
+            READWRITE(range_proof.d2);
+            READWRITE(range_proof.d3);
+            std::size_t padded_outputs = 1;
+            while (padded_outputs < params->get_max_M_range()) {
+                padded_outputs <<= 1;
+            }
+            std::size_t max_rounds = 0;
+            for (std::size_t inner = 64 * padded_outputs; inner > 1; inner >>= 1) {
+                ++max_rounds;
+            }
+            ReadVector(s, ser_action, range_proof.L, max_rounds);
+            ReadVector(s, ser_action, range_proof.R, max_rounds);
+
+            READWRITE(rep_proof);
+            READWRITE(inputBase);
+            READWRITE(outBase);
+            READWRITE(base_proof);
+            const bool has_asset_inputs = (inputBase < C1.size());
+            if (has_asset_inputs) {
+                READWRITE(type_proof);
+                READWRITE(balance_proof);
+            }
+            return;
+        }
+
         READWRITE(cover_set_ids);
         READWRITE(set_id_blockHash);
         READWRITE(f);
@@ -152,6 +243,24 @@ public:
     void setExtraDataHash(const uint256& extraDataHash_) override;
 
 private:
+    template <typename Stream, typename Operation, typename T>
+    void ReadVector(
+        Stream& s,
+        Operation ser_action,
+        std::vector<T>& values,
+        std::size_t limit)
+    {
+        const uint64_t count = ReadCompactSize(s);
+        if (count > limit) {
+            throw std::ios_base::failure("bad SPATS dimensions");
+        }
+        values.clear();
+        values.resize(static_cast<std::size_t>(count));
+        for (auto& value : values) {
+            READWRITE(value);
+        }
+    }
+
     const spark::Params* params;
     // We need to construct and pass this data before running verification
     std::unordered_map<uint64_t, std::size_t> cover_set_sizes;

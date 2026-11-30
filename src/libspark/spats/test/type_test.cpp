@@ -382,6 +382,18 @@ BOOST_AUTO_TEST_CASE(proof_not_reusable)
     BOOST_CHECK(!type.verify(C2, proof));
 }
 
+BOOST_AUTO_TEST_CASE(prove_rejects_mismatched_inputs)
+{
+    GroupElement E, F, G, H;
+    TypeEquality type(E, F, G, H);
+    TypeProof proof;
+    const std::vector<GroupElement> commitments(1);
+    const std::vector<Scalar> one(1), two(2);
+    Scalar w, x;
+    BOOST_CHECK_THROW(type.prove(commitments, w, x, two, one, proof), std::invalid_argument);
+    BOOST_CHECK_THROW(type.prove(commitments, w, x, one, two, proof), std::invalid_argument);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 } // namespace spats

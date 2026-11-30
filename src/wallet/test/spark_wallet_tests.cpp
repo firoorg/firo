@@ -201,6 +201,41 @@ BOOST_AUTO_TEST_CASE(create_mint_recipient)
     BOOST_CHECK_EQUAL(recipients[0].nAmount, v);
 }
 
+BOOST_AUTO_TEST_CASE(coinbase_mint_is_not_a_wallet_coin)
+{
+    CMutableTransaction coinbase;
+    coinbase.vin.resize(1);
+    coinbase.vin[0].prevout.SetNull();
+    coinbase.vin[0].scriptSig = CScript() << 1 << OP_0;
+
+    CDataStream serialContext(SER_NETWORK, PROTOCOL_VERSION);
+    for (auto input : coinbase.vin) {
+        input.scriptSig.clear();
+        serialContext << input;
+    }
+    spark::MintedCoinData output;
+    output.address = pwalletMain->sparkWallet->getDefaultAddress();
+    output.v = COIN;
+    output.memo = "coinbase";
+    const std::vector<CRecipient> recipients = CSparkWallet::CreateSparkMintRecipients(
+        {output},
+        std::vector<unsigned char>(serialContext.begin(), serialContext.end()),
+        true);
+    BOOST_REQUIRE_EQUAL(recipients.size(), 1);
+    coinbase.vout.emplace_back(recipients[0].nAmount, recipients[0].scriptPubKey);
+    BOOST_REQUIRE(CTransaction(coinbase).IsCoinBase());
+    BOOST_REQUIRE_EQUAL(spark::GetSparkMintCoins(CTransaction(coinbase)).size(), 1U);
+
+    const CAmount unconfirmedBefore = pwalletMain->sparkWallet->getUnconfirmedBalance();
+    const std::size_t mintsBefore = pwalletMain->sparkWallet->getMintMap().size();
+    CWalletTx wtx;
+    wtx.tx = MakeTransactionRef(CTransaction(coinbase));
+    wtx.BindWallet(pwalletMain);
+    pwalletMain->HandleSparkTransaction(wtx);
+    BOOST_CHECK_EQUAL(pwalletMain->sparkWallet->getUnconfirmedBalance(), unconfirmedBefore);
+    BOOST_CHECK_EQUAL(pwalletMain->sparkWallet->getMintMap().size(), mintsBefore);
+}
+
 BOOST_AUTO_TEST_CASE(reject_out_of_range_mint_amounts)
 {
     spark::MintedCoinData data;

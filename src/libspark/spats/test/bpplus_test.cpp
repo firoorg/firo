@@ -334,6 +334,18 @@ BOOST_AUTO_TEST_CASE(invalid_batch)
     BOOST_CHECK(!check);
 }
 
+BOOST_AUTO_TEST_CASE(prove_rejects_mismatched_inputs)
+{
+    GroupElement E, F, G, H;
+    std::vector<GroupElement> Gi(1), Hi(1);
+    BPPlus bpplus(E, F, G, H, Gi, Hi, 1);
+    BPPlusProof proof;
+    const std::vector<Scalar> one(1), two(2);
+    const std::vector<GroupElement> commitments(1);
+    BOOST_CHECK_THROW(bpplus.prove(two, one, one, one, commitments, proof), std::invalid_argument);
+    BOOST_CHECK_THROW(bpplus.prove(one, one, one, two, commitments, proof), std::invalid_argument);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 } // namespace spats

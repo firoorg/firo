@@ -35,7 +35,7 @@ struct pooled_secure_allocator : public std::allocator<T> {
     pooled_secure_allocator(const size_type nrequested_size = 32,
                             const size_type nnext_size = 32,
                             const size_type nmax_size = 0) throw() :
-            pool(nrequested_size, nnext_size, nmax_size){}
+                            pool(nrequested_size, nnext_size, nmax_size){}
     ~pooled_secure_allocator() throw() {}
 
     T* allocate(std::size_t n, const void* hint = 0)

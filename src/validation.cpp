@@ -3742,6 +3742,25 @@ bool static ConnectTip(CValidationState& state, const CChainParams& chainparams,
 
     // Remove conflicting transactions from the mempool.;
     txpools.removeForBlock(blockConnecting.vtx, pindexNew->nHeight);
+    // Confirmed asset transactions are already gone. Recheck what remains.
+    if (blockConnecting.sparkTxInfo) {
+        const spark::CSparkTxInfo& info = *blockConnecting.sparkTxInfo;
+        if (!info.assetOps.empty() || !info.assetPending.minted.empty() || !info.assetPending.burned.empty()) {
+            std::set<std::string> symbols;
+            std::set<std::uint64_t> assetTypes;
+            for (const auto& op : pindexNew->privacyData().sparkAssetOps) {
+                symbols.insert(spark::NormalizeSymbol(op.after.symbol));
+                assetTypes.insert(op.assetType);
+            }
+            for (const auto& minted : info.assetPending.minted)
+                assetTypes.insert(minted.first.first);
+            for (const auto& burned : info.assetPending.burned)
+                assetTypes.insert(burned.first.first);
+            const int nextHeight = pindexNew->nHeight + 1;
+            spark::RecheckSparkAssetMempool(mempool, symbols, assetTypes, nextHeight);
+            spark::RecheckSparkAssetMempool(txpools.getStemTxPool(), symbols, assetTypes, nextHeight);
+        }
+    }
 
     // Update chainActive & related variables.
     UpdateTip(pindexNew, chainparams);
@@ -5404,7 +5423,8 @@ bool static LoadBlockIndexDB(const CChainParams& chainparams)
 
     PruneBlockIndexCandidates();
 
-    spark::BuildSparkStateFromIndex(&chainActive);
+    if (!spark::BuildSparkStateFromIndex(&chainActive))
+        return false;
 
     // Initialize MTP state
     MTPState::GetMTPState()->InitializeFromChain(&chainActive, chainparams.GetConsensus());

@@ -16,6 +16,7 @@
 #include "../utilstrencodings.h"
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -49,6 +50,97 @@ bool SymbolIsAsciiLatinLettersOnly(const std::string& s)
 } // namespace
 
 namespace spark {
+
+bool ParseAssetAmount(const std::string& value, int precision, CAmount& amount)
+{
+    if (precision < 0 || precision > 8 || value.empty())
+        return false;
+
+    std::string::size_type pos = 0;
+    if (value[pos] == '0') {
+        ++pos;
+    } else if (value[pos] >= '1' && value[pos] <= '9') {
+        while (pos < value.size() && value[pos] >= '0' && value[pos] <= '9')
+            ++pos;
+    } else {
+        return false;
+    }
+
+    const std::string::size_type wholeEnd = pos;
+    std::string::size_type fracBegin = pos;
+    std::string::size_type fracEnd = pos;
+    if (pos < value.size() && value[pos] == '.') {
+        ++pos;
+        fracBegin = pos;
+        if (pos >= value.size() || value[pos] < '0' || value[pos] > '9')
+            return false;
+        while (pos < value.size() && value[pos] >= '0' && value[pos] <= '9')
+            ++pos;
+        fracEnd = pos;
+    }
+
+    int exponent = 0;
+    if (pos < value.size() && (value[pos] == 'e' || value[pos] == 'E')) {
+        ++pos;
+        bool negative = false;
+        if (pos < value.size() && (value[pos] == '+' || value[pos] == '-')) {
+            negative = value[pos] == '-';
+            ++pos;
+        }
+        if (pos >= value.size() || value[pos] < '0' || value[pos] > '9')
+            return false;
+        while (pos < value.size() && value[pos] >= '0' && value[pos] <= '9') {
+            if (exponent > 18)
+                return false;
+            exponent = exponent * 10 + (value[pos] - '0');
+            ++pos;
+        }
+        if (exponent > 18)
+            return false;
+        if (negative)
+            exponent = -exponent;
+    }
+    if (pos != value.size())
+        return false;
+
+    const std::string::size_type fracLen = fracEnd - fracBegin;
+    const std::uint64_t limit = static_cast<std::uint64_t>(MAX_ASSET_MONEY);
+    std::uint64_t raw = 0;
+    const auto addDigit = [&](unsigned digit) {
+        if (raw > std::numeric_limits<std::uint64_t>::max() / 10)
+            return false;
+        raw = raw * 10 + digit;
+        return true;
+    };
+    for (std::string::size_type i = 0; i < wholeEnd; ++i) {
+        if (!addDigit(static_cast<unsigned>(value[i] - '0')))
+            return false;
+    }
+    for (std::string::size_type i = fracBegin; i < fracEnd; ++i) {
+        if (!addDigit(static_cast<unsigned>(value[i] - '0')))
+            return false;
+    }
+
+    const int shift = exponent - static_cast<int>(fracLen) + precision;
+    if (shift > 0) {
+        for (int i = 0; i < shift; ++i) {
+            if (raw > limit / 10)
+                return false;
+            raw *= 10;
+        }
+    } else if (shift < 0) {
+        for (int i = 0; i < -shift; ++i) {
+            if (raw % 10 != 0)
+                return false;
+            raw /= 10;
+        }
+    }
+    if (raw > limit)
+        return false;
+
+    amount = static_cast<CAmount>(raw);
+    return true;
+}
 
 namespace {
 

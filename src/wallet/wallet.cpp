@@ -4168,7 +4168,13 @@ static std::string CommitFailureMessage(const CValidationState& state, const std
 
 void CWallet::CommitWalletTransaction(CWalletTx& wtx)
 {
-    CommitWalletTransaction(wtx,
+    CReserveKey reserveKey(this);
+    CommitWalletTransaction(wtx, reserveKey);
+}
+
+void CWallet::CommitWalletTransaction(CWalletTx& wtx, CReserveKey& reserveKey)
+{
+    CommitWalletTransaction(wtx, reserveKey,
             std::string(_("Error: The transaction was rejected! This might happen if some of "
                     "the coins in your wallet were already spent, such as if you used "
                     "a copy of wallet.dat and coins were spent in the copy but not "
@@ -4177,9 +4183,14 @@ void CWallet::CommitWalletTransaction(CWalletTx& wtx)
 
 void CWallet::CommitWalletTransaction(CWalletTx& wtx, const std::string& rejectMessage)
 {
+    CReserveKey reserveKey(this);
+    CommitWalletTransaction(wtx, reserveKey, rejectMessage);
+}
+
+void CWallet::CommitWalletTransaction(CWalletTx& wtx, CReserveKey& reserveKey, const std::string& rejectMessage)
+{
     CValidationState state;
     try {
-        CReserveKey reserveKey(this);
         // Broadcast requires mempool acceptance. -walletbroadcast=0 still stores the tx.
         if (!CommitTransaction(wtx, reserveKey, g_connman.get(), state, fBroadcastTransactions))
             throw std::runtime_error("CommitTransaction returned false");
@@ -4351,14 +4362,16 @@ CWalletTx CWallet::MintAndStoreSpats(
         throw std::runtime_error(_("Asset admin address has no available output"));
 
     CAmount fee;
-    CWalletTx wtx = CreateSpatsMintTransparentTransaction(mintData, fee, &control);
-    CommitWalletTransaction(wtx);
+    CReserveKey reservekey(this);
+    CWalletTx wtx = CreateSpatsMintTransparentTransaction(mintData, fee, reservekey, &control);
+    CommitWalletTransaction(wtx, reservekey);
     return wtx;
 }
 
 CWalletTx CWallet::CreateSpatsMintTransparentTransaction(
         const spark::MintedCoinData& mintData,
         CAmount& feeRet,
+        CReserveKey& reservekey,
         const CCoinControl* coinControl)
 {
     if (IsLocked())
@@ -4377,7 +4390,6 @@ CWalletTx CWallet::CreateSpatsMintTransparentTransaction(
         throw std::runtime_error(_("NFT mint value must be 1"));
 
     CWalletTx wtxNew;
-    CReserveKey reservekey(this);
     int nChangePosInOut = -1;
     std::string strFailReason;
     std::vector<CRecipient> vecSend(1);
@@ -6215,7 +6227,9 @@ notifTxExit:
 }
 
 void CWallet::HandleSparkTransaction(CWalletTx const & wtx) {
-    if (!wtx.tx->IsSparkTransaction() || !sparkWallet)
+    // Pending Spark transactions are recorded by the mempool path. A confirmed
+    // coinbase is not indexed, so its mint scripts must not become wallet coins.
+    if (!wtx.tx->IsSparkTransaction() || wtx.tx->IsCoinBase() || !sparkWallet)
         return;
 
     uint256 txHash = wtx.GetHash();

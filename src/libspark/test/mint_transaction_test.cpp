@@ -53,6 +53,16 @@ BOOST_AUTO_TEST_CASE(generate_verify)
 
     // Verify
     BOOST_CHECK(mint.verify());
+
+    MintTransaction oldDummy(params, outputs, {}, false, COIN_TYPE_MINT);
+    MintTransaction v2Dummy(params, outputs, {}, false, COIN_TYPE_MINT_V2);
+    const auto oldCoins = oldDummy.getMintedCoinsSerialized();
+    const auto v2Coins = v2Dummy.getMintedCoinsSerialized();
+    BOOST_REQUIRE_EQUAL(oldCoins.size(), outputs.size());
+    BOOST_REQUIRE_EQUAL(v2Coins.size(), outputs.size());
+    for (std::size_t j = 0; j < outputs.size(); ++j) {
+        BOOST_CHECK_EQUAL(v2Coins[j].size(), oldCoins[j].size() + 2 * SCALAR_ENCODING);
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -722,6 +722,66 @@ BOOST_AUTO_TEST_CASE(copy_from_isolates_minted_coins)
     BOOST_CHECK(!sparkState->HasCoin(extra));
 }
 
+BOOST_AUTO_TEST_CASE(spark_output_tx_reads_old_records)
+{
+    CSparkOutputTx modern;
+    modern.address = "spr1";
+    modern.memo = "m";
+    modern.amount = 150;
+    modern.assetType = 3;
+    modern.identifier = 7;
+    CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+    stream << modern;
+    CSparkOutputTx read;
+    stream >> read;
+    BOOST_CHECK(stream.empty());
+    BOOST_CHECK_EQUAL(read.amount, 150);
+    BOOST_CHECK_EQUAL(read.assetType, 3u);
+    BOOST_CHECK_EQUAL(read.identifier, 7u);
+
+    CDataStream oldStream(SER_NETWORK, PROTOCOL_VERSION);
+    oldStream << std::string("spr1");
+    oldStream << int64_t(100000000);
+    oldStream << std::string("memo");
+    CSparkOutputTx oldRead;
+    oldStream >> oldRead;
+    BOOST_CHECK(oldStream.empty());
+    BOOST_CHECK_EQUAL(oldRead.amount, 100000000);
+    BOOST_CHECK_EQUAL(oldRead.memo, "memo");
+    BOOST_CHECK_EQUAL(oldRead.assetType, 0u);
+    BOOST_CHECK_EQUAL(oldRead.identifier, 0u);
+}
+
+BOOST_AUTO_TEST_CASE(serial_commitment_index_keeps_distinct_pairs)
+{
+    spark::Coin first = CreateCoin(spark::COIN_TYPE_MINT, 1 * COIN);
+    spark::Coin second = CreateCoin(spark::COIN_TYPE_MINT, 2 * COIN);
+    second.S = first.S;
+    BOOST_REQUIRE(first.C != second.C);
+    BOOST_REQUIRE(sparkState->AddMint(first, spark::CMintedCoinInfo::make(1, 1)));
+    BOOST_REQUIRE(sparkState->AddMint(second, spark::CMintedCoinInfo::make(1, 2)));
+    BOOST_CHECK(sparkState->HasCoinSerialAndCommitment(first.S, first.C));
+    BOOST_CHECK(sparkState->HasCoinSerialAndCommitment(second.S, second.C));
+
+    spark::CSparkState snapshot;
+    snapshot.CopyFrom(*sparkState);
+    BOOST_CHECK(snapshot.HasCoinSerialAndCommitment(first.S, first.C));
+    BOOST_CHECK(snapshot.HasCoinSerialAndCommitment(second.S, second.C));
+
+    BOOST_CHECK(sparkState->RemoveMint(first, 1, 1));
+    BOOST_CHECK(!sparkState->HasCoinSerialAndCommitment(first.S, first.C));
+    BOOST_CHECK(sparkState->HasCoinSerialAndCommitment(second.S, second.C));
+
+    spark::Coin samePair = second;
+    samePair.K = first.K;
+    BOOST_REQUIRE(samePair != second);
+    BOOST_REQUIRE(sparkState->AddMint(samePair, spark::CMintedCoinInfo::make(1, 3)));
+    BOOST_CHECK(sparkState->RemoveMint(second, 1, 2));
+    BOOST_CHECK(sparkState->HasCoinSerialAndCommitment(samePair.S, samePair.C));
+    BOOST_CHECK(sparkState->RemoveMint(samePair, 1, 3));
+    BOOST_CHECK(!sparkState->HasCoinSerialAndCommitment(samePair.S, samePair.C));
+}
+
 BOOST_AUTO_TEST_CASE(duplicate_mint_legacy_disconnect)
 {
     const spark::Coin mint = CreateCoin(spark::COIN_TYPE_MINT, 1 * COIN);

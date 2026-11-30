@@ -549,9 +549,7 @@ static CAmount AmountFromAssetValue(const UniValue& value, int precision)
     if (!value.isNum() && !value.isStr())
         throw JSONRPCError(RPC_TYPE_ERROR, "Amount is not a number or string");
     CAmount amount = 0;
-    if (!ParseFixedPoint(value.getValStr(), precision, &amount) ||
-        amount <= 0 ||
-        amount > spark::MAX_ASSET_MONEY)
+    if (!spark::ParseAssetAmount(value.getValStr(), precision, amount) || amount <= 0)
         throw JSONRPCError(RPC_TYPE_ERROR, "Invalid asset amount");
     return amount;
 }
@@ -2490,7 +2488,18 @@ void ListTransactions(CWallet * const pwallet, const CWalletTx& wtx, const std::
                 entry.push_back(Pair("category", "send"));
             }
 
-            if (!output.address.empty())
+            if (!output.address.empty() && (output.assetType != 0 || output.identifier != 0)) {
+                int precision = 0;
+                {
+                    LOCK(cs_main);
+                    const auto asset = spark::CSparkState::GetState()->GetAssetState().Get(output.assetType);
+                    if (asset && asset->precision <= 8)
+                        precision = asset->precision;
+                }
+                entry.push_back(Pair("amount", "-" + FormatAssetAmount(static_cast<std::uint64_t>(output.amount), precision)));
+                entry.push_back(Pair("assetType", output.assetType));
+                entry.push_back(Pair("identifier", output.identifier));
+            } else if (!output.address.empty())
                 entry.push_back(Pair("amount", ValueFromAmount(-output.amount)));
             else
                 entry.push_back(Pair("amount", ValueFromAmount(-s.amount)));
@@ -2614,9 +2623,11 @@ UniValue listtransactions(const JSONRPCRequest& request)
             "                                                transaction between accounts, and not associated with an address,\n"
             "                                                transaction id or block. 'send' and 'receive' transactions are \n"
             "                                                associated with an address, transaction id and block details\n"
-            "    \"amount\": x.xxx,          (numeric) The amount in " + CURRENCY_UNIT + ". This is negative for the 'send' category, and for the\n"
+            "    \"amount\": x.xxx,          (numeric or string) The amount in " + CURRENCY_UNIT + ". This is negative for the 'send' category, and for the\n"
             "                                         'move' category for moves outbound. It is positive for the 'receive' category,\n"
-            "                                         and for the 'move' category for inbound funds.\n"
+            "                                         and for the 'move' category for inbound funds. A Spark asset output is a string in that asset's precision.\n"
+            "    \"assetType\": n,           (numeric) Spark asset type. Present for an asset output.\n"
+            "    \"identifier\": n,          (numeric) Spark asset identifier. 0 for a fungible asset.\n"
             "    \"label\": \"label\",       (string) A comment for the address/transaction, if any\n"
             "    \"vout\": n,                (numeric) the vout value\n"
             "    \"fee\": x.xxx,             (numeric) The amount of the fee in " + CURRENCY_UNIT + ". This is negative and only available for the \n"
@@ -3941,6 +3952,37 @@ UniValue fundrawtransaction(const JSONRPCRequest& request)
     return result;
 }
 
+static CScript SparkMintOutputScript(const CWallet* pwallet, const CSparkMintMeta& meta)
+{
+    const spark::Coin expected = pwallet->sparkWallet->getCoinFromMeta(meta);
+    CTransactionRef tx;
+    {
+        LOCK2(cs_main, pwallet->cs_wallet);
+        if (const CWalletTx* wtx = pwallet->GetWalletTx(meta.txid))
+            tx = wtx->tx;
+    }
+    if (!tx) {
+        uint256 hashBlock;
+        if (!GetTransaction(meta.txid, tx, Params().GetConsensus(), hashBlock))
+            return CScript();
+    }
+    for (const CTxOut& txout : tx->vout) {
+        if (!txout.scriptPubKey.IsSparkMintType())
+            continue;
+        spark::Coin parsed(spark::Params::get_default());
+        try {
+            spark::ParseSparkMintCoin(txout.scriptPubKey, parsed);
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::exception&) {
+            continue;
+        }
+        if (parsed == expected)
+            return txout.scriptPubKey;
+    }
+    return CScript();
+}
+
 UniValue listunspentsparkmints(const std::pair<Scalar, Scalar>& identifier, const CWallet* pwallet, std::optional<int> assetPrecision = std::nullopt)
 {
     UniValue results(UniValue::VARR);
@@ -3953,13 +3995,7 @@ UniValue listunspentsparkmints(const std::pair<Scalar, Scalar>& identifier, cons
         entry.push_back(Pair("nHeight", coin.nHeight));
         entry.push_back(Pair("memo", coin.memo));
 
-        CDataStream serialized(SER_NETWORK, PROTOCOL_VERSION);
-        serialized << coin.coin;
-        CScript script;
-        // opcode is inserted as 1 byte according to file script/script.h
-        // Asset id may be stored only on the coin, so meta.a alone is not the kind.
-        script << (coin.IsSpats() ? OP_SPATSMINT : OP_SPARKMINT);
-        script.insert(script.end(), serialized.begin(), serialized.end());
+        const CScript script = SparkMintOutputScript(pwallet, coin);
         entry.push_back(Pair("scriptPubKey", HexStr(script.begin(), script.end())));
         if (assetPrecision)
             entry.push_back(Pair("amount", FormatAssetAmount(coin.v, *assetPrecision)));
@@ -4103,13 +4139,7 @@ UniValue listsparkmints(const std::pair<Scalar, Scalar>& identifier, const CWall
         entry.push_back(Pair("lTagHash", coin.first.GetHex()));
         entry.push_back(Pair("memo", SanitizeString(coin.second.memo)));
 
-        CDataStream serialized(SER_NETWORK, PROTOCOL_VERSION);
-        serialized << pwallet->sparkWallet->getCoinFromMeta(coin.second);
-        CScript script;
-        // opcode is inserted as 1 byte according to file script/script.h
-        // Asset id may be stored only on the coin, so the query identifier is not the kind.
-        script << (coin.second.IsSpats() ? OP_SPATSMINT : OP_SPARKMINT);
-        script.insert(script.end(), serialized.begin(), serialized.end());
+        const CScript script = SparkMintOutputScript(pwallet, coin.second);
         entry.push_back(Pair("scriptPubKey", HexStr(script.begin(), script.end())));
         if (assetPrecision)
             entry.push_back(Pair("amount", FormatAssetAmount(coin.second.v, *assetPrecision)));
@@ -5731,7 +5761,6 @@ UniValue spendspark(const JSONRPCRequest& request)
             if (nAmount <= 0)
                 throw JSONRPCError(RPC_TYPE_ERROR, "Invalid amount for send");
             ValidateFeeSubtractionAmount(nAmount, subtractFee, name_);
-            LogPrintf("rpcWallet.sendSpark() nAmount = %d \n", nAmount);
 
             if (isAssetOutput)
                 spatsRecipients.push_back(data);
@@ -5750,6 +5779,11 @@ UniValue spendspark(const JSONRPCRequest& request)
             CScript scriptPubKey = GetScriptForDestination(address.Get());
 
             UniValue amountObj = sendTo[name_].get_obj();
+            if ((amountObj.exists("a") && amountObj["a"].get_uint64() != 0) ||
+                (amountObj.exists("iota") && amountObj["iota"].get_uint64() != 0))
+                throw JSONRPCError(RPC_INVALID_PARAMETER,
+                    std::string("Asset outputs require a Spark address: ") + name_);
+
             CAmount nAmount(0);
             if (amountObj.exists("amount"))
                 nAmount = AmountFromValue(amountObj["amount"]);
@@ -6472,7 +6506,7 @@ UniValue identifysparkcoins(const JSONRPCRequest& request)
     results.push_back(Pair("Old unconfirmedBalance",pwallet->sparkWallet->getUnconfirmedBalance()));
     results.push_back(Pair("Old fullBalance",pwallet->sparkWallet->getFullBalance()));
 
-    if (tx->IsSparkTransaction()) {
+    if (tx->IsSparkTransaction() && !tx->IsCoinBase()) {
         auto coins =  spark::GetSparkMintCoins(*tx);
         uint256 txHash = tx->GetHash();
         pwallet->sparkWallet->UpdateMintState(coins, txHash, walletdb);

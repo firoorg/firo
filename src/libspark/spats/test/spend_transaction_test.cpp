@@ -226,6 +226,16 @@ BOOST_AUTO_TEST_CASE(generate_verify)
 
     std::unordered_map<uint64_t, std::vector<spark::Coin>> absent;
     BOOST_CHECK(!SpendTransaction::verify(transaction, absent));
+
+    std::size_t providerCalls = 0;
+    const SpendTransaction::CoverSetProvider repeatedIds =
+        [&cover_sets, &providerCalls](uint64_t id) -> const std::vector<spark::Coin>& {
+            ++providerCalls;
+            return cover_sets.at(id);
+        };
+    BOOST_REQUIRE_GT(transaction.getCoinGroupIds().size(), cover_sets.size());
+    BOOST_CHECK(SpendTransaction::verify(transaction, repeatedIds));
+    BOOST_CHECK_EQUAL(providerCalls, cover_sets.size());
 }
 
 // Test base-only transaction (no asset coins, only base currency)
@@ -927,6 +937,29 @@ BOOST_AUTO_TEST_CASE(max_value_boundary)
 
     transaction.setCoverSets(cover_set_data);
     BOOST_CHECK(SpendTransaction::verify(transaction, cover_sets));
+}
+
+BOOST_AUTO_TEST_CASE(serialized_dimensions_reject_before_allocation)
+{
+    const spark::Params* params = spark::Params::get_test();
+
+    CDataStream tooManyInputs(SER_NETWORK, PROTOCOL_VERSION);
+    WriteCompactSize(tooManyInputs, spark::MAX_CHAUM_V2_INPUTS + 1);
+    tooManyInputs << uint64_t(1);
+    SpendTransaction parsedInputs(params);
+    BOOST_CHECK_THROW(tooManyInputs >> parsedInputs, std::ios_base::failure);
+    BOOST_CHECK_EQUAL(tooManyInputs.size(), 8u);
+
+    CDataStream tooManyS1(SER_NETWORK, PROTOCOL_VERSION);
+    WriteCompactSize(tooManyS1, 1);
+    tooManyS1 << uint64_t(7);
+    WriteCompactSize(tooManyS1, 0);
+    tooManyS1 << uint64_t(0);
+    WriteCompactSize(tooManyS1, spark::MAX_CHAUM_V2_INPUTS + 1);
+    tooManyS1 << uint8_t(0xab);
+    SpendTransaction parsedS1(params);
+    BOOST_CHECK_THROW(tooManyS1 >> parsedS1, std::ios_base::failure);
+    BOOST_CHECK_EQUAL(tooManyS1.size(), 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

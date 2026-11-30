@@ -407,13 +407,37 @@ bool SpendTransaction::verify(
     return verify(transaction.params, transactions, cover_sets);
 }
 
+bool SpendTransaction::verify(
+    const SpendTransaction& transaction,
+    const SpendTransaction::CoverSetProvider& cover_set_provider)
+{
+    std::vector<SpendTransaction> transactions = {transaction};
+    return verify(transaction.params, transactions, cover_set_provider);
+}
+
+bool SpendTransaction::verify(
+    const spark::Params* params,
+    const std::vector<SpendTransaction>& transactions,
+    const std::unordered_map<uint64_t, std::vector<spark::Coin> >& cover_sets)
+{
+    const SpendTransaction::CoverSetProvider provider =
+        [&cover_sets](uint64_t id) -> const std::vector<spark::Coin>& {
+            const auto cover_set = cover_sets.find(id);
+            if (cover_set == cover_sets.end()) {
+                throw std::invalid_argument("Cover set missing");
+            }
+            return cover_set->second;
+        };
+    return verify(params, transactions, provider);
+}
+
 // Determine if a set of spend transactions is collectively valid
 // NOTE: This assumes that the relationship between a `cover_set_id` and the provided `cover_set` is already valid and canonical!
 // NOTE: This assumes that validity criteria relating to chain context have been externally checked!
 bool SpendTransaction::verify(
     const spark::Params* params,
     const std::vector<SpendTransaction>& transactions,
-    const std::unordered_map<uint64_t, std::vector<spark::Coin> >& cover_sets)
+    const SpendTransaction::CoverSetProvider& cover_set_provider)
 {
     // The idea here is to perform batching as broadly as possible
     // - Grootle proofs can be batched if they share a (partial) cover set
@@ -431,22 +455,18 @@ bool SpendTransaction::verify(
 
     // Process each transaction
     for (std::size_t i = 0; i < transactions.size(); i++) {
-        SpendTransaction tx = transactions[i];
-
         // Assert common parameters
-        if (params != tx.params) {
+        if (params != transactions[i].params) {
             return false;
         }
 
-
-        // Size parameters for this transaction
-        const std::size_t w = tx.cover_set_ids.size();                                                 // number of consumed coins
-        const std::size_t t = tx.out_coins.size();                                                     // number of generated coins
-        const std::size_t N = (std::size_t)std::pow(params->get_n_grootle(), params->get_m_grootle()); // size of cover sets
-
+        const std::size_t w = transactions[i].cover_set_ids.size();
         if (w == 0 || w > spark::MAX_CHAUM_V2_INPUTS) {
             return false;
         }
+
+        SpendTransaction tx = transactions[i];
+        const std::size_t t = tx.out_coins.size(); // number of generated coins
 
         // Consumed coin semantics
         if (tx.S1.size() != w ||
@@ -455,13 +475,6 @@ bool SpendTransaction::verify(
                 tx.grootle_proofs.size() != w ||
                 tx.cover_set_sizes.size() != tx.cover_set_representations.size()) {
             throw std::invalid_argument("Bad spend transaction semantics");
-        }
-
-        // Cover set semantics
-        for (const auto& set : cover_sets) {
-            if (set.second.size() > N) {
-                throw std::invalid_argument("Bad spend transaction semantics");
-            }
         }
 
         // Store range proof with commitments
@@ -649,8 +662,10 @@ bool SpendTransaction::verify(
         params->get_H_grootle(),
         params->get_n_grootle(),
         params->get_m_grootle());
+    const std::size_t N = (std::size_t)std::pow(
+        params->get_n_grootle(), params->get_m_grootle());
     for (auto grootle_bucket : grootle_buckets) {
-        std::size_t cover_set_id = grootle_bucket.first;
+        const uint64_t cover_set_id = grootle_bucket.first;
         std::vector<std::pair<std::size_t, std::size_t> > proof_indexes = grootle_bucket.second;
 
         // Build the proof statement and metadata vectors from these proofs
@@ -659,13 +674,20 @@ bool SpendTransaction::verify(
         std::vector<std::size_t> sizes;
         std::vector<spark::GrootleProof> proofs;
 
-        const auto coverSet = cover_sets.find(cover_set_id);
-        if (coverSet == cover_sets.end())
+        const std::vector<spark::Coin>* loaded_cover_set = nullptr;
+        try {
+            loaded_cover_set = &cover_set_provider(cover_set_id);
+        } catch (const std::invalid_argument&) {
             return false;
-        const std::size_t full_cover_set_size = coverSet->second.size();
-        for (std::size_t i = 0; i < full_cover_set_size; i++) {
-            S.emplace_back(coverSet->second[i].S);
-            V.emplace_back(coverSet->second[i].C);
+        }
+        if (loaded_cover_set->size() > N) {
+            throw std::invalid_argument("Bad spend transaction semantics");
+        }
+        const std::vector<spark::Coin>& cover_set = *loaded_cover_set;
+        const std::size_t full_cover_set_size = cover_set.size();
+        for (std::size_t j = 0; j < full_cover_set_size; ++j) {
+            S.emplace_back(cover_set[j].S);
+            V.emplace_back(cover_set[j].C);
         }
 
         for (auto proof_index : proof_indexes) {

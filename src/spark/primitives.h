@@ -182,6 +182,8 @@ public:
     std::string address;
     std::string memo;
     int64_t amount;
+    std::uint64_t assetType;
+    std::uint64_t identifier;
 
     CSparkOutputTx()
     {
@@ -193,6 +195,8 @@ public:
         address = "";
         memo = "";
         amount = 0;
+        assetType = 0;
+        identifier = 0;
     }
 
     ADD_SERIALIZE_METHODS;
@@ -201,13 +205,20 @@ public:
         READWRITE(address);
         READWRITE(amount);
         if (ser_action.ForRead()) {
-            if (!s.empty()) {
+            memo = "";
+            assetType = 0;
+            identifier = 0;
+            if (!s.empty())
                 READWRITE(memo);
-            } else {
-                memo = "";
+            // Older records end after the memo. New records also store the denomination.
+            if (!s.empty()) {
+                READWRITE(assetType);
+                READWRITE(identifier);
             }
         } else {
             READWRITE(memo);
+            READWRITE(assetType);
+            READWRITE(identifier);
         }
     }
 };

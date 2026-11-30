@@ -384,20 +384,27 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const CWallet *
                 }
 
                 CAmount nValue = 0;
+                const bool assetOutput = output.assetType != 0 || output.identifier != 0;
                 if(wtx.tx->IsSparkSpend() && wallet->validateSparkAddress(output.address))
                 {
                     nValue = output.amount;
                 } else {
                     nValue = txout.nValue;
                 }
-                /* Add fee to first output */
-                if (nTxFee > 0)
+                // The fee is FIRO. Do not add it to a raw asset amount.
+                if (nTxFee > 0 && !assetOutput)
                 {
                     nValue += nTxFee;
                     nTxFee = 0;
                 }
                 sub.debit = -nValue;
                 parts.append(sub);
+            }
+            if (nTxFee > 0) {
+                TransactionRecord feeRecord(hash, nTime, TransactionRecord::Other, "", -nTxFee, 0);
+                feeRecord.idx = static_cast<int>(wtx.tx->vout.size());
+                feeRecord.involvesWatchAddress = involvesWatchAddress;
+                parts.append(feeRecord);
             }
         }
         else

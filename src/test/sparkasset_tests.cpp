@@ -329,7 +329,7 @@ BOOST_AUTO_TEST_CASE(unknown_asset_kind_is_rejected)
     BOOST_CHECK_EQUAL(error, "Unknown asset kind");
 }
 
-BOOST_AUTO_TEST_CASE(ownership_proof_is_stored_and_excluded_from_registre_message)
+BOOST_AUTO_TEST_CASE(ownership_proof_is_stored_and_excluded_from_message)
 {
     spark::CSparkAssetTxData asset;
     asset.setOperationType(spark::CSparkAssetTxData::opRegister);
@@ -337,7 +337,6 @@ BOOST_AUTO_TEST_CASE(ownership_proof_is_stored_and_excluded_from_registre_messag
     asset.setName("Firo");
     asset.setAdminPublicAddress(kTransparentAdmin);
 
-    const secp_primitives::Scalar message = spark::GetSpatsRegistreM(asset);
     const std::vector<unsigned char> rawBefore = SerializeAsset(asset);
     const uint256 bindBefore = spark::GetSpatsAssetBindHash(asset);
 
@@ -348,7 +347,22 @@ BOOST_AUTO_TEST_CASE(ownership_proof_is_stored_and_excluded_from_registre_messag
     const std::vector<unsigned char> rawAfter = SerializeAsset(asset);
     BOOST_CHECK(rawBefore != rawAfter);
     BOOST_CHECK(spark::GetSpatsAssetBindHash(asset) == bindBefore);
-    BOOST_CHECK(spark::GetSpatsRegistreM(asset) == message);
+
+    CMutableTransaction tx;
+    tx.nVersion = 3;
+    tx.nType = TRANSACTION_SPARK_V2;
+    CDataStream payload(SER_NETWORK, PROTOCOL_VERSION);
+    payload << asset;
+    tx.vExtraPayload.assign(payload.begin(), payload.end());
+    const secp_primitives::Scalar message = spark::GetSpatsAssetOwnershipM(CTransaction(tx), asset);
+
+    spark::CSparkAssetTxData cleared = asset;
+    cleared.setOwnershipProof(std::vector<unsigned char>{});
+    CMutableTransaction clearedTx = tx;
+    CDataStream clearedPayload(SER_NETWORK, PROTOCOL_VERSION);
+    clearedPayload << cleared;
+    clearedTx.vExtraPayload.assign(clearedPayload.begin(), clearedPayload.end());
+    BOOST_CHECK(spark::GetSpatsAssetOwnershipM(CTransaction(clearedTx), cleared) == message);
 
     asset.setName("Other");
     BOOST_CHECK(spark::GetSpatsAssetBindHash(asset) != bindBefore);
@@ -356,7 +370,11 @@ BOOST_AUTO_TEST_CASE(ownership_proof_is_stored_and_excluded_from_registre_messag
 
     const spark::CSparkAssetTxData out = RoundTrip(asset);
     BOOST_CHECK(SerializeAsset(out) == rawAfter);
-    BOOST_CHECK(spark::GetSpatsRegistreM(out) == message);
+    CMutableTransaction roundTx = tx;
+    CDataStream roundPayload(SER_NETWORK, PROTOCOL_VERSION);
+    roundPayload << out;
+    roundTx.vExtraPayload.assign(roundPayload.begin(), roundPayload.end());
+    BOOST_CHECK(spark::GetSpatsAssetOwnershipM(CTransaction(roundTx), out) == message);
 }
 
 BOOST_AUTO_TEST_CASE(unsupported_version_and_operation_fail)
@@ -405,24 +423,19 @@ BOOST_AUTO_TEST_CASE(asset_registry_tracks_symbol_admin_and_nft_ids)
     registered.setAdminPublicAddress("admin1");
     registered.setMaxSupply(100);
 
-    uint256 registerTx;
-    registerTx.SetHex("11");
     BOOST_CHECK(state.CanRegister(registered));
-    const auto assetType = state.Put(registered, registerTx, 10);
-    BOOST_REQUIRE(assetType);
-    BOOST_CHECK_EQUAL(*assetType, 1);
+    spark::CSparkAssetDBEntry entry(registered);
+    entry.registeringTxid.SetHex("11");
+    entry.nHeight = 10;
+    state.SetEntry(1, entry);
+    BOOST_CHECK(state.Contains(1));
+    BOOST_CHECK_EQUAL(state.GetNextAssetTypeCounter(), 2u);
     BOOST_CHECK(state.IsSymbolTaken("firox"));
     BOOST_CHECK(!state.CanRegister(registered));
 
     spark::CSparkAssetTxData duplicate = registered;
     duplicate.setSymbol("FIROX");
-    uint256 otherTx;
-    otherTx.SetHex("22");
-    BOOST_CHECK(!state.Put(duplicate, otherTx, 11));
-
-    const auto replay = state.Put(registered, registerTx, 99);
-    BOOST_REQUIRE(replay);
-    BOOST_CHECK_EQUAL(*replay, *assetType);
+    BOOST_CHECK(!state.CanRegister(duplicate));
 
     spark::CSparkAssetTxData rename;
     rename.setOperationType(spark::CSparkAssetTxData::opModifyName);
@@ -430,14 +443,13 @@ BOOST_AUTO_TEST_CASE(asset_registry_tracks_symbol_admin_and_nft_ids)
     rename.setName("Renamed");
     rename.setAdminPublicAddress("someone-else");
     BOOST_CHECK(!state.CanModify(rename));
-    BOOST_CHECK(!state.Put(rename, otherTx, 12));
 
     rename.setAdminPublicAddress("admin1");
     BOOST_CHECK(state.CanModify(rename));
-    uint256 renameTx;
-    renameTx.SetHex("33");
-    BOOST_REQUIRE(state.Put(rename, renameTx, 12));
-    const auto afterRename = state.Get(*assetType);
+    entry = *state.Get(1);
+    entry.name = rename.getName();
+    state.SetEntry(1, entry);
+    const auto afterRename = state.Get(1);
     BOOST_REQUIRE(afterRename);
     BOOST_CHECK_EQUAL(afterRename->name, "Renamed");
     BOOST_CHECK_EQUAL(afterRename->adminPublicAddress, "admin1");
@@ -449,10 +461,10 @@ BOOST_AUTO_TEST_CASE(asset_registry_tracks_symbol_admin_and_nft_ids)
     BOOST_CHECK(!state.CanTransfer(transfer));
     transfer.setTransferAddress("admin2");
     BOOST_CHECK(state.CanTransfer(transfer));
-    uint256 transferTx;
-    transferTx.SetHex("44");
-    BOOST_REQUIRE(state.Put(transfer, transferTx, 13));
-    const auto afterTransfer = state.Get(*assetType);
+    entry = *state.Get(1);
+    entry.adminPublicAddress = transfer.getTransferAddress();
+    state.SetEntry(1, entry);
+    const auto afterTransfer = state.Get(1);
     BOOST_REQUIRE(afterTransfer);
     BOOST_CHECK_EQUAL(afterTransfer->adminPublicAddress, "admin2");
     BOOST_CHECK(!state.CanModify(rename));
@@ -468,9 +480,9 @@ BOOST_AUTO_TEST_CASE(asset_registry_tracks_symbol_admin_and_nft_ids)
     nft.setAssetKind(spark::AssetKind::NonFungible);
     nft.setIdentifier(4);
     nft.setAdminPublicAddress("admin1");
-    uint256 nftTx;
-    nftTx.SetHex("55");
-    BOOST_REQUIRE(nfts.Put(nft, nftTx, 1));
+    spark::CSparkAssetDBEntry nftEntry(nft);
+    nftEntry.nHeight = 1;
+    nfts.SetEntry(1, nftEntry);
     BOOST_CHECK(nfts.HasNFTIdentifier("art", 4));
     BOOST_CHECK(!nfts.HasNFTIdentifier("art", 1));
     BOOST_CHECK_EQUAL(nfts.NextNFTIdentifier("ART"), 5);
@@ -855,14 +867,46 @@ BOOST_AUTO_TEST_CASE(mint_list_uses_asset_id_stored_on_the_coin)
     BOOST_CHECK(!onCoinNft.MatchesMintList(asset, firo));
     BOOST_CHECK(onCoinNft.EffectiveAssetType() == asset);
     BOOST_CHECK(onCoinNft.EffectiveIdentifier() == nft);
+}
 
-    // Both mint-list RPCs choose the mint opcode from IsSpats().
-    CScript spatsScript;
-    spatsScript << (onCoin.IsSpats() ? OP_SPATSMINT : OP_SPARKMINT);
-    BOOST_CHECK(spatsScript.IsSpatsMint());
-    CScript firoScript;
-    firoScript << (plain.IsSpats() ? OP_SPATSMINT : OP_SPARKMINT);
-    BOOST_CHECK(firoScript.IsSparkMint());
+BOOST_AUTO_TEST_CASE(parse_asset_amount_accepts_consensus_maximum)
+{
+    CAmount amount = -1;
+    BOOST_CHECK(spark::ParseAssetAmount("90000000000", 8, amount));
+    BOOST_CHECK_EQUAL(amount, spark::MAX_ASSET_MONEY);
+    BOOST_CHECK(spark::ParseAssetAmount("90000000000.00000000", 8, amount));
+    BOOST_CHECK_EQUAL(amount, spark::MAX_ASSET_MONEY);
+    BOOST_CHECK(spark::ParseAssetAmount("9000000000000000000", 0, amount));
+    BOOST_CHECK_EQUAL(amount, spark::MAX_ASSET_MONEY);
+    BOOST_CHECK(spark::ParseAssetAmount("10000000000.00000000", 8, amount));
+    BOOST_CHECK_EQUAL(amount, 10000000000LL * COIN);
+
+    BOOST_CHECK(spark::ParseAssetAmount("1.50", 2, amount));
+    BOOST_CHECK_EQUAL(amount, 150);
+    BOOST_CHECK(spark::ParseAssetAmount("0.10", 2, amount));
+    BOOST_CHECK_EQUAL(amount, 10);
+    BOOST_CHECK(spark::ParseAssetAmount("1.1000", 2, amount));
+    BOOST_CHECK_EQUAL(amount, 110);
+    BOOST_CHECK(spark::ParseAssetAmount("0", 8, amount));
+    BOOST_CHECK_EQUAL(amount, 0);
+    BOOST_CHECK(spark::ParseAssetAmount("1E-8", 8, amount));
+    BOOST_CHECK_EQUAL(amount, 1);
+    BOOST_CHECK(spark::ParseAssetAmount("1e2", 0, amount));
+    BOOST_CHECK_EQUAL(amount, 100);
+    BOOST_CHECK(spark::ParseAssetAmount("1.5e1", 2, amount));
+    BOOST_CHECK_EQUAL(amount, 1500);
+
+    BOOST_CHECK(!spark::ParseAssetAmount("90000000000.00000001", 8, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("9000000000000000001", 0, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("1.555", 2, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("1.555e0", 2, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("12.5", 0, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("0.000000001", 8, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("", 8, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("-1", 0, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("01", 0, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("1.", 0, amount));
+    BOOST_CHECK_EQUAL(amount, 0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

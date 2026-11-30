@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <list>
 #include <map>
 #include <set>
 #include <exception>
@@ -59,6 +60,42 @@
 
 namespace
 {
+std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> availableAssetBalances(CSparkWallet* sparkWallet)
+{
+    std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> balances;
+    if (!sparkWallet || !pwalletMain)
+        return balances;
+
+    std::list<CSparkMintMeta> coins;
+    {
+        LOCK2(cs_main, pwalletMain->cs_wallet);
+        sparkWallet->VisitUnusedCoinMetasWhere(
+            [](const CSparkMintMeta& meta) {
+                return meta.IsConfirmed() && meta.v != 0 && meta.IsSpats();
+            },
+            [&coins](const CSparkMintMeta& meta) { coins.push_back(meta); });
+        const std::set<COutPoint> lockedCoins = pwalletMain->setLockedCoins;
+        coins.remove_if([&lockedCoins](const CSparkMintMeta& coin) {
+            COutPoint outPoint;
+            if (!spark::GetOutPoint(outPoint, coin.coin))
+                return true;
+            return lockedCoins.contains(outPoint);
+        });
+    }
+    for (const CSparkMintMeta& coin : coins) {
+        const auto type = coin.GetAssetType();
+        const auto identifier = coin.GetIdentifier();
+        if (!type || !identifier)
+            continue;
+        std::uint64_t& total = balances[std::make_pair(*type, *identifier)];
+        if (coin.v > std::numeric_limits<std::uint64_t>::max() - total)
+            total = std::numeric_limits<std::uint64_t>::max();
+        else
+            total += coin.v;
+    }
+    return balances;
+}
+
 QString FormatAssetUnits(std::uint64_t amount, int precision)
 {
     if (precision < 0)
@@ -876,15 +913,14 @@ void AssetsPage::refreshAssets()
     std::sort(copied.begin(), copied.end(), [](const ListedAsset& a, const ListedAsset& b) {
         return a.symbol < b.symbol;
     });
-    if (model && model->getWallet() && model->getWallet()->sparkWallet) {
-        CSparkWallet* sparkWallet = model->getWallet()->sparkWallet.get();
-        for (ListedAsset& row : copied) {
-            if (row.pending || row.assetType == 0 || row.kind == static_cast<std::uint8_t>(spark::AssetKind::NonFungible))
-                continue;
-            const CAmount available = sparkWallet->GetAvailableSparkBalance(
-                std::make_pair(Scalar(row.assetType), Scalar(uint64_t(0))));
-            row.balance = available > 0 ? static_cast<std::uint64_t>(available) : 0;
-        }
+    std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> balances;
+    if (model && model->getWallet() && model->getWallet()->sparkWallet)
+        balances = availableAssetBalances(model->getWallet()->sparkWallet.get());
+    for (ListedAsset& row : copied) {
+        if (row.pending || row.assetType == 0 || row.kind == static_cast<std::uint8_t>(spark::AssetKind::NonFungible))
+            continue;
+        const auto available = balances.find(std::make_pair(row.assetType, std::uint64_t(0)));
+        row.balance = available == balances.end() ? 0 : available->second;
     }
 
     QString selectedSymbol;
@@ -972,7 +1008,7 @@ void AssetsPage::refreshAssets()
     }
 
     applyCreatedFilter(true);
-    refreshPortfolio();
+    refreshPortfolio(balances);
 }
 
 void AssetsPage::applyCreatedFilter(bool refreshSelectionActivity)
@@ -1036,7 +1072,7 @@ void AssetsPage::applyCreatedFilter(bool refreshSelectionActivity)
         refreshActivity();
 }
 
-void AssetsPage::refreshPortfolio()
+void AssetsPage::refreshPortfolio(const std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t>& balances)
 {
     if (!portfolioTable || !portfolioEmpty || !portfolioCount)
         return;
@@ -1078,13 +1114,11 @@ void AssetsPage::refreshPortfolio()
                 registryRows.push_back(std::move(row));
             }
         }
-        CSparkWallet* sparkWallet = model->getWallet()->sparkWallet.get();
         for (HeldAsset& row : registryRows) {
-            const CAmount available = sparkWallet->GetAvailableSparkBalance(
-                std::make_pair(Scalar(row.assetType), Scalar(row.identifier)));
-            if (available <= 0)
+            const auto available = balances.find(std::make_pair(row.assetType, row.identifier));
+            if (available == balances.end() || available->second == 0)
                 continue;
-            row.balance = static_cast<std::uint64_t>(available);
+            row.balance = available->second;
             held.push_back(std::move(row));
         }
     }
@@ -1491,7 +1525,7 @@ void AssetsPage::mintSelectedAsset()
         CAmount parsed = 0;
         const QString amountText = amountEdit->text().trimmed();
         if (amountText.isEmpty() ||
-                !ParseFixedPoint(amountText.toStdString(), precision, &parsed) ||
+                !spark::ParseAssetAmount(amountText.toStdString(), precision, parsed) ||
                 parsed <= 0) {
             QMessageBox::warning(this, tr("Mint"), tr("Enter an amount in the asset's decimal places."));
             return;
@@ -1515,6 +1549,7 @@ void AssetsPage::mintSelectedAsset()
 
     CWalletTx wtx;
     CAmount txFee = 0;
+    CReserveKey reserveKey(wallet);
     try {
         GUIUtil::runWalletOperation([&] {
             spark::Address sparkAdmin(spark::Params::get_default());
@@ -1556,7 +1591,7 @@ void AssetsPage::mintSelectedAsset()
             }
             if (!foundAdminInput)
                 throw std::runtime_error("Asset admin address has no available output");
-            wtx = wallet->CreateSpatsMintTransparentTransaction(mintData, txFee, &control);
+            wtx = wallet->CreateSpatsMintTransparentTransaction(mintData, txFee, reserveKey, &control);
         });
     } catch (const std::exception& e) {
         QMessageBox::warning(this, tr("Mint"), QString::fromStdString(e.what()));
@@ -1594,7 +1629,7 @@ void AssetsPage::mintSelectedAsset()
 
     try {
         GUIUtil::runWalletOperation([&] {
-            wallet->CommitWalletTransaction(wtx);
+            wallet->CommitWalletTransaction(wtx, reserveKey);
         });
         scheduleRefreshAssets();
         QMessageBox::information(this, tr("Mint"),
@@ -1660,7 +1695,7 @@ void AssetsPage::sendSelectedAsset()
         CAmount parsed = 0;
         const QString amountText = amountEdit->text().trimmed();
         if (amountText.isEmpty() ||
-                !ParseFixedPoint(amountText.toStdString(), precision, &parsed) ||
+                !spark::ParseAssetAmount(amountText.toStdString(), precision, parsed) ||
                 parsed <= 0) {
             QMessageBox::warning(this, tr("Send"), tr("Enter an amount in the asset's decimal places."));
             return;
@@ -1990,7 +2025,7 @@ void AssetsPage::burnSelectedAsset()
     CAmount parsed = 0;
     const QString amountText = amountEdit->text().trimmed();
     if (amountText.isEmpty() ||
-            !ParseFixedPoint(amountText.toStdString(), precision, &parsed) ||
+            !spark::ParseAssetAmount(amountText.toStdString(), precision, parsed) ||
             parsed <= 0) {
         QMessageBox::warning(this, tr("Burn"), tr("Enter an amount in the asset's decimal places."));
         return;
@@ -2081,7 +2116,7 @@ void AssetsPage::editSelectedAsset()
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Edit Asset"));
     auto *layout = new QVBoxLayout(&dialog);
-    auto *symbolLabel = new QLabel(tr("Symbol: %1. The symbol, decimal places, and supply cap stay as they are. Each changed field is submitted as its own transaction.").arg(symbolText), &dialog);
+    auto *symbolLabel = new QLabel(tr("Symbol: %1. The symbol, decimal places, and supply cap stay as they are. Change one field at a time.").arg(symbolText), &dialog);
     symbolLabel->setWordWrap(true);
     layout->addWidget(symbolLabel);
     auto *form = new QFormLayout();
@@ -2118,26 +2153,28 @@ void AssetsPage::editSelectedAsset()
         }
     }
 
-    struct EditChange {
-        spark::CSparkAssetTxData::OperationType operation;
-        QString label;
-        std::string value;
-    };
-    std::vector<EditChange> edits;
-    if (newName != currentName)
-        edits.push_back({spark::CSparkAssetTxData::opModifyName, tr("Name"), newName.toStdString()});
-    if (newDescription != currentDescription)
-        edits.push_back({spark::CSparkAssetTxData::opModifyDescription, tr("Description"), newDescription.toStdString()});
-    if (newMetadata != currentMetadata)
-        edits.push_back({spark::CSparkAssetTxData::opModifyMetadata, tr("Metadata"), newMetadata.toStdString()});
-    if (edits.empty()) {
+    const int changes = (newName != currentName) + (newDescription != currentDescription) + (newMetadata != currentMetadata);
+    if (changes == 0) {
         QMessageBox::information(this, tr("Edit Asset"), tr("Nothing was changed."));
         return;
     }
-    if (edits.size() > 1) {
+    if (changes > 1) {
         QMessageBox::warning(this, tr("Edit Asset"),
             tr("Change one field at a time. Name, description, and metadata are separate transactions, and the next change has to wait until the previous one is confirmed."));
         return;
+    }
+
+    spark::CSparkAssetTxData::OperationType operation = spark::CSparkAssetTxData::opModifyName;
+    QString label = tr("Name");
+    std::string value = newName.toStdString();
+    if (newDescription != currentDescription) {
+        operation = spark::CSparkAssetTxData::opModifyDescription;
+        label = tr("Description");
+        value = newDescription.toStdString();
+    } else if (newMetadata != currentMetadata) {
+        operation = spark::CSparkAssetTxData::opModifyMetadata;
+        label = tr("Metadata");
+        value = newMetadata.toStdString();
     }
 
     const std::string symbol = symbolText.toStdString();
@@ -2146,46 +2183,37 @@ void AssetsPage::editSelectedAsset()
     if (!unlockContext.isValid())
         return;
 
-    struct BuiltEdit {
-        QString label;
-        CWalletTx wtx;
-        CAmount fee = 0;
-    };
-    std::vector<BuiltEdit> built;
+    CWalletTx wtx;
+    CAmount fee = 0;
     try {
         GUIUtil::runWalletOperation([&] {
-            for (const EditChange& edit : edits) {
-                spark::CSparkAssetTxData assetData;
-                assetData.setSymbol(symbol);
-                assetData.setOperationType(edit.operation);
-                if (edit.operation == spark::CSparkAssetTxData::opModifyName)
-                    assetData.setName(edit.value);
-                else if (edit.operation == spark::CSparkAssetTxData::opModifyDescription)
-                    assetData.setDescription(edit.value);
-                else
-                    assetData.setMetadata(edit.value);
+            spark::CSparkAssetTxData assetData;
+            assetData.setSymbol(symbol);
+            assetData.setOperationType(operation);
+            if (operation == spark::CSparkAssetTxData::opModifyName)
+                assetData.setName(value);
+            else if (operation == spark::CSparkAssetTxData::opModifyDescription)
+                assetData.setDescription(value);
+            else
+                assetData.setMetadata(value);
 
-                std::optional<spark::CSparkAssetDBEntry> entry;
-                {
-                    LOCK(cs_main);
-                    spark::CSparkState* sparkState = spark::CSparkState::GetState();
-                    const std::optional<std::uint64_t> assetType = sparkState->GetAssetState().GetAssetTypeBySymbol(symbol);
-                    if (!assetType)
-                        throw std::runtime_error("Asset by this symbol does not exist");
-                    entry = sparkState->GetAssetState().Get(*assetType);
-                }
-                if (!entry)
+            std::optional<spark::CSparkAssetDBEntry> entry;
+            {
+                LOCK(cs_main);
+                spark::CSparkState* sparkState = spark::CSparkState::GetState();
+                const std::optional<std::uint64_t> assetType = sparkState->GetAssetState().GetAssetTypeBySymbol(symbol);
+                if (!assetType)
                     throw std::runtime_error("Asset by this symbol does not exist");
-                assetData.setDataFromDBentry(*entry);
-                std::string verifyError;
-                if (!assetData.Verify(verifyError))
-                    throw std::runtime_error(verifyError);
-
-                BuiltEdit ready;
-                ready.label = edit.label;
-                ready.wtx = wallet->CreateOrModifyAsset(assetData, ready.fee);
-                built.push_back(std::move(ready));
+                entry = sparkState->GetAssetState().Get(*assetType);
             }
+            if (!entry)
+                throw std::runtime_error("Asset by this symbol does not exist");
+            assetData.setDataFromDBentry(*entry);
+            std::string verifyError;
+            if (!assetData.Verify(verifyError))
+                throw std::runtime_error(verifyError);
+
+            wtx = wallet->CreateOrModifyAsset(assetData, fee);
         });
     } catch (const std::exception& e) {
         QMessageBox::warning(this, tr("Edit Asset"), QString::fromStdString(e.what()));
@@ -2195,53 +2223,31 @@ void AssetsPage::editSelectedAsset()
     const int unit = model->getOptionsModel()
         ? model->getOptionsModel()->getDisplayUnit()
         : BitcoinUnits::BTC;
-    CAmount totalFee = 0;
     QString question = tr("Are you sure you want to edit this asset?");
     question.append("<br /><br />");
     question.append(tr("Symbol: %1").arg("<b>" + GUIUtil::HtmlEscape(symbolText) + "</b>"));
-    for (const BuiltEdit& edit : built) {
-        question.append("<br />");
-        question.append(tr("%1: %2").arg(edit.label, BitcoinUnits::formatHtmlWithUnit(unit, edit.fee)));
-        totalFee += edit.fee;
-    }
-    question.append("<hr />");
-    question.append(tr("Total fee %1").arg(BitcoinUnits::formatHtmlWithUnit(unit, totalFee)));
-    if (built.size() > 1)
-        question.append("<br />" + tr("Each change is a separate transaction."));
+    question.append("<br />");
+    question.append(tr("%1: %2").arg(label, BitcoinUnits::formatHtmlWithUnit(unit, fee)));
 
     SendConfirmationDialog confirmationDialog(tr("Confirm asset edit"), question, SEND_CONFIRM_DELAY, this);
     confirmationDialog.exec();
     if (static_cast<QMessageBox::StandardButton>(confirmationDialog.result()) != QMessageBox::Yes)
         return;
 
-    std::vector<std::string> submitted;
     try {
         GUIUtil::runWalletOperation([&] {
-            for (BuiltEdit& edit : built) {
-                wallet->CommitWalletTransaction(edit.wtx);
-                submitted.push_back(edit.wtx.GetHash().ToString());
-            }
+            wallet->CommitWalletTransaction(wtx);
         });
     } catch (const std::exception& e) {
-        scheduleRefreshAssets();
-        QString message = QString::fromStdString(e.what());
-        if (!submitted.empty()) {
-            message.prepend(tr("Some changes were submitted, then a later one failed.\n\n"));
-            for (const std::string& txid : submitted)
-                message.append("\n" + QString::fromStdString(txid));
-        }
-        QMessageBox::warning(this, tr("Edit Asset"), message);
+        QMessageBox::warning(this, tr("Edit Asset"), QString::fromStdString(e.what()));
         return;
     }
 
     scheduleRefreshAssets();
-    QStringList txids;
-    for (const std::string& txid : submitted)
-        txids.append(QString::fromStdString(txid));
     QMessageBox::information(this, tr("Edit Asset"),
-        tr("Edit submitted.\n\nFee: %1\n\n%2")
-            .arg(BitcoinUnits::formatWithUnit(unit, totalFee))
-            .arg(txids.join("\n")));
+        tr("Edit submitted.\n\nTransaction: %1\nFee: %2")
+            .arg(QString::fromStdString(wtx.GetHash().ToString()))
+            .arg(BitcoinUnits::formatWithUnit(unit, fee)));
 }
 
 void AssetsPage::transferSelectedAsset()
@@ -2562,7 +2568,7 @@ bool AssetsPage::readCreateForm(spark::CSparkAssetTxData& assetData, QString& er
         const QString supplyText = supply->text().trimmed();
         CAmount rawSupply = 0;
         if (supplyText.isEmpty() ||
-            !ParseFixedPoint(supplyText.toStdString(), precisionValue, &rawSupply) ||
+            !spark::ParseAssetAmount(supplyText.toStdString(), precisionValue, rawSupply) ||
             rawSupply <= 0 ||
             static_cast<std::uint64_t>(rawSupply) > static_cast<std::uint64_t>(spark::MAX_ASSET_MONEY)) {
             errorOut = tr("Enter a supply cap in the selected decimal places, or choose Unlimited.");
