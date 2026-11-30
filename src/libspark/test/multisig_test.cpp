@@ -275,6 +275,40 @@ BOOST_AUTO_TEST_CASE(keygen_output_is_stable)
     BOOST_CHECK_EQUAL(hasher.GetHash().GetHex(), "89a1b68e751a558a04779a8666844e978df19cb95db247f9553d7704d2b560b8");
 }
 
+BOOST_AUTO_TEST_CASE(stored_key_is_checked)
+{
+    // A key comes back from the wallet file. A record that parses but is not a key
+    // that key generation produces counts as unreadable: the wallet then says so,
+    // and a salvage drops it, where it would otherwise fail in the middle of its work.
+    const Params* params = Params::get_test();
+    const MultisigKey key = Keygen(params, 2, 3)[0].key;
+    const auto reads = [](const MultisigKey& stored) {
+        CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+        stream << stored;
+        try {
+            MultisigKey read;
+            stream >> read;
+        } catch (const std::exception&) {
+            return false;
+        }
+        return true;
+    };
+    BOOST_CHECK(reads(key));
+
+    std::vector<MultisigKey> bad(8, key);
+    bad[0].commitments.clear();
+    bad[1].commitments.pop_back();
+    bad[2].threshold = 0;
+    bad[3].index = 0;
+    bad[4].index = 4;
+    bad[5].participants.resize(1);
+    bad[6].s1 = Scalar();
+    bad[7].commitments[0] = GroupElement();
+    for (const MultisigKey& stored : bad) {
+        BOOST_CHECK(!reads(stored));
+    }
+}
+
 BOOST_AUTO_TEST_CASE(constant_time_multiplication)
 {
     // Secret scalars are multiplied in constant time. That gives the same points.

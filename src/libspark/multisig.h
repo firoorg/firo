@@ -59,6 +59,9 @@ public:
         READWRITE(s2);
         READWRITE(commitments);
         READWRITE(share);
+        if (ser_action.ForRead()) {
+            check();
+        }
     }
 
     uint32_t threshold = 0;
@@ -70,6 +73,9 @@ public:
 
 private:
     friend class MultisigKeygen;
+    // Throws unless the key has the shape key generation gives it. Every key that is
+    // read passes through this, so a damaged record is one that cannot be read.
+    void check() const;
     GroupElement storage_key(const Params* params, const Scalar& secret) const;
     GroupElement seal_key(const Params* params, const Scalar& salt) const;
 };

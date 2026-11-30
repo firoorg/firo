@@ -89,6 +89,19 @@ std::vector<unsigned char> MultisigKey::serialize_participant(const GroupElement
     return compressed;
 }
 
+void MultisigKey::check() const
+{
+    if (participants.size() < 2 || participants.size() > MULTISIG_MAX_PARTICIPANTS ||
+        threshold < 1 || threshold > participants.size() ||
+        index < 1 || index > participants.size() ||
+        commitments.size() != threshold ||
+        s1.isZero() || s2.isZero() ||
+        !std::all_of(participants.begin(), participants.end(), IsValidPoint) ||
+        !IsValidPoint(commitments[0])) {
+        throw std::invalid_argument("Malformed multisig key");
+    }
+}
+
 FullViewKey MultisigKey::get_full_view_key(const Params* params) const
 {
     return FullViewKey(params, s1, s2, commitments.at(0));
