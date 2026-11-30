@@ -381,6 +381,7 @@ class SparkMultisigTest(BitcoinTestFramework):
         assert n[1].combinesparkmultisigspend([hexstr])['complete'] is False
         r = n[1].addsparkmultisigaddress(2, self.keys)
         assert r['complete'] is True and r['address'] == self.group_addr and 'hex' not in r
+        assert_raises_jsonrpc(-4, "other parameters", n[1].addsparkmultisigaddress, 2, [self.keys[1], self.keys[0], self.keys[0]])
         assert_raises_jsonrpc(-13, "walletpassphrase", n[1].approvesparkmultisigspend, hexstr)
 
         n[1].walletpassphrase("pass", 600)

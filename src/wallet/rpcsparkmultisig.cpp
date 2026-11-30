@@ -577,9 +577,11 @@ UniValue addsparkmultisigaddress(const JSONRPCRequest& request)
     // after losing its wallet.
     const spark::MultisigKey* existing = pwallet->sparkWallet->getMultisigKey();
     if (existing) {
+        // The group's keys are distinct, so finding each of them among as many given
+        // keys also rules out a key that is given twice
         bool fSame = existing->threshold == static_cast<uint32_t>(nRequired) && existing->participants.size() == participants.size();
-        for (const GroupElement& participant : participants) {
-            fSame = fSame && std::find(existing->participants.begin(), existing->participants.end(), participant) != existing->participants.end();
+        for (const GroupElement& participant : existing->participants) {
+            fSame = fSame && std::find(participants.begin(), participants.end(), participant) != participants.end();
         }
         if (!fSame) {
             throw JSONRPCError(RPC_WALLET_ERROR, "This wallet already is a Spark multisig wallet, with other parameters");
