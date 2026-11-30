@@ -129,6 +129,9 @@ Scalar MultisigKey::get_share(const Params* params, const Scalar& secret) const
         AEADEncryptedData encrypted = share;
         CDataStream stream = AEAD::decrypt_and_verify(storage_key(params, secret), AEAD_STORAGE, encrypted);
         stream >> result;
+        if (!stream.empty()) {
+            throw std::invalid_argument("Trailing data in multisig key share");
+        }
     } catch (const std::exception&) {
         throw std::invalid_argument("The participant key does not open this multisig key share");
     }
@@ -414,6 +417,9 @@ MultisigKey MultisigKeygen::finalize(const std::vector<MultisigKeygenMessage>& m
             AEADEncryptedData encrypted = message.shares[index - 1];
             CDataStream stream = AEAD::decrypt_and_verify(share_key(transcript, i + 1, index), AEAD_SHARE, encrypted);
             stream >> f >> v1 >> v2;
+            if (!stream.empty()) {
+                throw std::invalid_argument("Trailing data in multisig share");
+            }
         } catch (const std::exception&) {
             throw std::invalid_argument("Unable to decrypt the share from " + sender + ": it was made for other participant keys or other round one messages");
         }
