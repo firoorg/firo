@@ -199,9 +199,9 @@ These complete the protocol description where it leaves room.
   can then change without changing every binding factor, which is what keeps a
   cosigner from steering the challenge after seeing the commitments.
 - **Nonces.** Sampled from the system's randomness mixed with a secret of the
-  signer, never written to disk, tied to the same value the binding factors commit
-  to, and removed before the signature share is computed. A nonce that comes back
-  with another transaction is kept for its own.
+  signer and the value the binding factors commit to, never written to disk, good
+  for that value only, and removed before the signature share is computed. A nonce
+  that comes back with another transaction is kept for its own.
 - **Untrusted view-key holders.** Every participant, and anyone given the view
   key, can make coins and spends that the wallet takes for the group's. The wallet
   treats what they choose as untrusted: the nonces and addresses of outputs, the

@@ -1169,9 +1169,10 @@ BOOST_AUTO_TEST_CASE(multisig_signer_checks_the_spend)
 
     // The wallet approves the spend, and so does the other signer
     const auto otherApproves = [&](CSparkMultisigSpend& approved) {
+        // This signer never signs, so what its nonce is made for does not matter
         spark::MultisigNonce nonce;
         const std::size_t inputs = spark::ParseSparkSpend(CTransaction(approved.tx)).getUsedLTags().size();
-        approved.commitments.emplace_back(spark::MultisigSession::commit(params, otherKey.index, inputs, other, nonce));
+        approved.commitments.emplace_back(spark::MultisigSession::commit(params, otherKey.index, inputs, other, Scalar(), nonce));
     };
     UniValue approval;
     BOOST_REQUIRE_EQUAL(MultisigError(approvesparkmultisigspend, hex, &approval), "");

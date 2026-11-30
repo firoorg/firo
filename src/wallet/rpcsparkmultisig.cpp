@@ -383,7 +383,7 @@ UniValue AdvanceSpend(CWallet* pwallet, const spark::MultisigKey& key, CSparkMul
                 }
                 CSparkMultisigNonce entry;
                 entry.statement = statement;
-                package.commitments.emplace_back(spark::MultisigSession::commit(params, key.index, S.size(), secret, entry.nonce));
+                package.commitments.emplace_back(spark::MultisigSession::commit(params, key.index, S.size(), secret, statement, entry.nonce));
                 {
                     LOCK(cs_multisigNonces);
                     mapMultisigNonces[SerializeHash(package.commitments.back())] = entry;

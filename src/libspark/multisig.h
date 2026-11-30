@@ -217,8 +217,10 @@ public:
 
     // Sample this signer's nonces for a spend of `inputs` coins. The randomness is
     // mixed with `secret`, any secret of the signer, so that a weak random number
-    // generator alone does not expose the nonces.
-    static MultisigCommitment commit(const Params* params, std::size_t index, std::size_t inputs, const Scalar& secret, MultisigNonce& nonce);
+    // generator alone does not expose the nonces, and with `statement`, the
+    // statement_hash of the spend, so that randomness that repeats does not give
+    // two spends the same nonces.
+    static MultisigCommitment commit(const Params* params, std::size_t index, std::size_t inputs, const Scalar& secret, const Scalar& statement, MultisigNonce& nonce);
 
     // `commitments` holds exactly `threshold` signers
     MultisigSession(

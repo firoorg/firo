@@ -68,6 +68,8 @@ struct Statement {
     ChaumV2Context context;
     std::vector<Scalar> serials;
     std::vector<GroupElement> S, T;
+
+    Scalar hash(const Params* params) const { return MultisigSession::statement_hash(params, mu, context, S, T); }
 };
 
 Statement RandomStatement(const Params* params, const MultisigKey& key, std::size_t w)
@@ -98,7 +100,7 @@ ChaumProofV2 Authorize(
     std::vector<MultisigNonce> nonces(signers.size());
     std::vector<MultisigCommitment> commitments;
     for (std::size_t i = 0; i < signers.size(); ++i) {
-        commitments.emplace_back(MultisigSession::commit(params, signers[i], statement.S.size(), group[signers[i] - 1].secret, nonces[i]));
+        commitments.emplace_back(MultisigSession::commit(params, signers[i], statement.S.size(), group[signers[i] - 1].secret, statement.hash(params), nonces[i]));
     }
 
     std::vector<MultisigShare> shares;
@@ -490,7 +492,7 @@ BOOST_AUTO_TEST_CASE(threshold_proof_rejects_misuse)
     std::vector<MultisigNonce> nonces(3);
     std::vector<MultisigCommitment> all;
     for (std::size_t i = 0; i < 3; ++i) {
-        all.emplace_back(MultisigSession::commit(params, i + 1, w, group[i].secret, nonces[i]));
+        all.emplace_back(MultisigSession::commit(params, i + 1, w, group[i].secret, statement.hash(params), nonces[i]));
     }
     const std::vector<MultisigCommitment> commitments = {all[0], all[2]};
     const auto session = [&](std::size_t participant, const std::vector<MultisigCommitment>& list) {
@@ -534,7 +536,7 @@ BOOST_AUTO_TEST_CASE(threshold_proof_rejects_misuse)
     BOOST_CHECK(!first.verify(forged));
 
     MultisigNonce fresh;
-    const std::vector<MultisigCommitment> renewed = {MultisigSession::commit(params, 1, w, group[0].secret, fresh), all[2]};
+    const std::vector<MultisigCommitment> renewed = {MultisigSession::commit(params, 1, w, group[0].secret, statement.hash(params), fresh), all[2]};
     BOOST_CHECK(!session(1, renewed).verify(share3));
 
     Statement other = statement;
@@ -563,8 +565,8 @@ BOOST_AUTO_TEST_CASE(binding_factors_cover_the_challenge)
     // the commitments are known.
     std::vector<MultisigNonce> nonces(2);
     const std::vector<MultisigCommitment> commitments = {
-        MultisigSession::commit(params, 1, w, group[0].secret, nonces[0]),
-        MultisigSession::commit(params, 2, w, group[1].secret, nonces[1])};
+        MultisigSession::commit(params, 1, w, group[0].secret, statement.hash(params), nonces[0]),
+        MultisigSession::commit(params, 2, w, group[1].secret, statement.hash(params), nonces[1])};
     const auto authorize = [&](const Statement& s) {
         std::vector<MultisigShare> shares;
         for (std::size_t i = 0; i < 2; ++i) {
@@ -601,12 +603,13 @@ BOOST_AUTO_TEST_CASE(binding_factors_cover_the_challenge)
 BOOST_AUTO_TEST_CASE(nonces_are_fresh)
 {
     const Params* params = Params::get_test();
-    Scalar secret;
+    Scalar secret, statement;
     secret.randomize();
+    statement.randomize();
 
     MultisigNonce first, second;
-    const MultisigCommitment commitment = MultisigSession::commit(params, 1, 3, secret, first);
-    MultisigSession::commit(params, 1, 3, secret, second);
+    const MultisigCommitment commitment = MultisigSession::commit(params, 1, 3, secret, statement, first);
+    MultisigSession::commit(params, 1, 3, secret, statement, second);
     BOOST_REQUIRE_EQUAL(first.d.size(), 3);
     BOOST_REQUIRE_EQUAL(first.e.size(), 3);
     for (std::size_t u = 0; u < 3; ++u) {

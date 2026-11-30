@@ -450,17 +450,17 @@ Scalar MultisigSession::statement_hash(
     return chaum.challenge_v2(mu, context, S, T, {}, {});
 }
 
-MultisigCommitment MultisigSession::commit(const Params* params, std::size_t index, std::size_t inputs, const Scalar& secret, MultisigNonce& nonce)
+MultisigCommitment MultisigSession::commit(const Params* params, std::size_t index, std::size_t inputs, const Scalar& secret, const Scalar& statement, MultisigNonce& nonce)
 {
     uint64_t counter = 0;
-    const auto sample = [&secret, &counter]() {
+    const auto sample = [&secret, &statement, &counter]() {
         Scalar result;
         while (result.isZero()) {
             Scalar random;
             random.randomize();
             Hash hash(LABEL_MULTISIG_NONCE);
             CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
-            stream << random << secret << counter++;
+            stream << random << secret << statement << counter++;
             hash.include(stream);
             result = hash.finalize_scalar();
         }
