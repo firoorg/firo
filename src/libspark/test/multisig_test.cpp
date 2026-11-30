@@ -274,7 +274,7 @@ BOOST_AUTO_TEST_CASE(keygen_output_is_stable)
     for (const MultisigKeygen& keygen : keygens) {
         hasher << keygen.finalize(round2);
     }
-    BOOST_CHECK_EQUAL(hasher.GetHash().GetHex(), "89a1b68e751a558a04779a8666844e978df19cb95db247f9553d7704d2b560b8");
+    BOOST_CHECK_EQUAL(hasher.GetHash().GetHex(), "48b685e40742cf0b358d382250fb5218cc9a0fbb02414807772f61209598b844");
 }
 
 BOOST_AUTO_TEST_CASE(stored_key_is_checked)

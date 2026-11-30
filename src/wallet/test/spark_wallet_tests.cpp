@@ -1001,6 +1001,19 @@ protected:
     }
 };
 
+// Another one: it keeps its polynomial and presents other view key contributions
+class OtherViewKeygen : public spark::MultisigKeygen {
+public:
+    using spark::MultisigKeygen::MultisigKeygen;
+
+protected:
+    Scalar derive(const std::string& purpose, uint64_t i, const std::vector<unsigned char>& data) const override
+    {
+        const Scalar value = spark::MultisigKeygen::derive(purpose, i, data);
+        return purpose == "s1" ? value + Scalar(uint64_t(1)) : value;
+    }
+};
+
 // A cosigner can produce any validly sealed spend. What a signer accepts must not
 // depend on the cosigner being honest.
 BOOST_AUTO_TEST_CASE(multisig_signer_checks_the_spend)
@@ -1354,6 +1367,12 @@ BOOST_AUTO_TEST_CASE(multisig_wallet_repeats_the_setup_of_its_group_only)
     const OtherPolynomialKeygen twoFaced(params, 2, participants, other);
     BOOST_CHECK(twoFaced.round1().C[0] == otherKeygen.round1().C[0]);
     BOOST_CHECK(repeatError(twoFaced.round1()).find("not the round one data") != std::string::npos);
+
+    // Nor for other view key contributions under the same polynomial, which would
+    // give that participant this wallet's spend key under another address
+    const OtherViewKeygen otherView(params, 2, participants, other);
+    BOOST_CHECK(otherView.round1().C == otherKeygen.round1().C);
+    BOOST_CHECK(repeatError(otherView.round1()).find("not the round one data") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(multisig_setup_retires_old_receive_addresses)

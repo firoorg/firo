@@ -156,10 +156,10 @@ participant key, such a participant can rejoin: in a wallet that holds its
 participant key and no Spark coins, it goes through the three setup calls again
 with the data that all the others return again, and restarts with `-rescan` to find
 the group's coins. This takes every other participant. A wallet that is set up
-gives its data only for the round one data its group was set up with, and the
-participant that rejoins checks that it arrives at the group's address, as at the
-first setup. As long as `nrequired` participants have their wallets, the funds can
-also simply be moved.
+keeps a hash of the round one data its group was set up with and gives its data
+only for that, and the participant that rejoins checks that it arrives at the
+group's address, as at the first setup. As long as `nrequired` participants have
+their wallets, the funds can also simply be moved.
 
 A wallet whose stored group keys can no longer be read does not start. Starting it
 once with `-salvagewallet` drops them and keeps the wallet's own keys, after which

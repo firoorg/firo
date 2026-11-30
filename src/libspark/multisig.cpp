@@ -335,9 +335,15 @@ GroupElement MultisigKeygen::share_key(const std::vector<unsigned char>& transcr
     return other.multiplyConstantTime(secret*hash.finalize_scalar());
 }
 
-MultisigKeygenMessage MultisigKeygen::round2(const std::vector<MultisigKeygenMessage>& messages) const
+MultisigKeygenMessage MultisigKeygen::round2(const std::vector<MultisigKeygenMessage>& messages, const MultisigKey* existing) const
 {
     const std::vector<unsigned char> transcript = round1_hash(check(messages));
+    // Whoever repeats the setup has to arrive at the key this participant holds.
+    // From other round one data it would get another spend key share or another
+    // view key, and so a wallet that does not go with this one.
+    if (existing && transcript != existing->round1) {
+        throw std::invalid_argument("This is not the round one data the wallet's group was set up with");
+    }
 
     std::vector<Scalar> coefficients;
     for (std::size_t j = 0; j < threshold; ++j) {
@@ -391,6 +397,7 @@ MultisigKey MultisigKeygen::finalize(const std::vector<MultisigKeygenMessage>& m
     key.threshold = threshold;
     key.participants = participants;
     key.index = index;
+    key.round1 = transcript;
     key.commitments.resize(threshold);
 
     Scalar share;

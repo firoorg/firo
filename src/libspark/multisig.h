@@ -59,6 +59,7 @@ public:
         READWRITE(s2);
         READWRITE(commitments);
         READWRITE(share);
+        READWRITE(round1);
         if (ser_action.ForRead()) {
             check();
         }
@@ -70,6 +71,7 @@ public:
     Scalar s1, s2; // the group's view key
     std::vector<GroupElement> commitments; // to the coefficients of the group's polynomial; the first is D
     AEADEncryptedData share; // spend key share, encrypted to the participant's own key
+    std::vector<unsigned char> round1; // hash of the round one messages the key was generated from
 
 private:
     friend class MultisigKeygen;
@@ -130,8 +132,10 @@ public:
 
     // Round one: commit to this participant's polynomial and view key contributions
     MultisigKeygenMessage round1() const;
-    // Round two: given the round one message of every participant, add the shares
-    MultisigKeygenMessage round2(const std::vector<MultisigKeygenMessage>& messages) const;
+    // Round two: given the round one message of every participant, add the shares.
+    // A participant that already holds the group's key passes it as `existing`, and
+    // repeats the round only for the round one messages that key was generated from.
+    MultisigKeygenMessage round2(const std::vector<MultisigKeygenMessage>& messages, const MultisigKey* existing = nullptr) const;
     // Given the round two message of every participant, verify all of it and derive the
     // key. Success does not mean the others completed, or completed with the same
     // round one messages: before the wallet receives funds, the participants confirm
