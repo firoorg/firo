@@ -87,10 +87,12 @@ tell each other, and their records, which spend they mean.
 Review a spend with `decodesparkmultisigspend` before approving it. The preparer
 of a spend is one of the parties the threshold is there to guard against, so the
 wallet checks every spend against its own records before it shows, approves or
-signs it: the inputs are coins of the wallet, every output pays the address and
-amount the spend states and can be spent on its own (no two outputs share a serial
-number), the amounts and fee balance, the transaction has no time lock, and the
-signature shares it carries are valid. `decodesparkmultisigspend` shows what the
+signs it: the inputs are coins of the wallet, each spent once, every output pays
+the address and amount the spend states and can be spent on its own (no two outputs
+share a serial number), the amounts and fee balance, the transaction has no time
+lock and has the layout and size a block takes, and the signature shares it carries
+are valid. The proofs a spend arrives with are checked when it is complete: one
+that fails there was never valid, and costs its signers their nonces. `decodesparkmultisigspend` shows what the
 checks established, for a person or a policy engine to approve.
 
 A signer keeps its nonce in memory between approving and signing, and discards it

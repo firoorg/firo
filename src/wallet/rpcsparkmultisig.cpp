@@ -8,6 +8,7 @@
 #include "core_io.h"
 #include "init.h"
 #include "libspark/multisig.h"
+#include "policy/policy.h"
 #include "rpc/server.h"
 #include "spark/sparkwallet.h"
 #include "spark/state.h"
@@ -149,6 +150,11 @@ CSparkMultisigSpendInfo CheckSpend(CWallet* pwallet, const spark::MultisigKey& k
         if (!tx.IsSparkSpendV2()) {
             throw std::invalid_argument("not a Spark V2 spend");
         }
+        // The limit the wallet keeps for its own spends. The proof the signers add
+        // takes the room of its placeholder, so the size is final.
+        if (GetTransactionWeight(tx) >= MAX_NEW_TX_WEIGHT) {
+            throw std::invalid_argument("transaction too large");
+        }
         // The input the wallet gives its own spends. The signatures cover these
         // fields, and nothing shows them to a signer: a sequence below the maximum
         // would make the lock time of the transaction a real time lock.
@@ -165,7 +171,9 @@ CSparkMultisigSpendInfo CheckSpend(CWallet* pwallet, const spark::MultisigKey& k
         }
         info.fee = info.spend.getFee();
 
-        // Outputs
+        // Outputs, laid out as a block requires of a V2 spend: the transparent ones
+        // first, and each private one nothing but its coin, with no value of its own.
+        // The wallet neither signs nor records a spend that no block could take.
         std::vector<spark::Coin> coins;
         CAmount transparentValue = 0;
         for (const CTxOut& out : tx.vout) {
@@ -173,9 +181,20 @@ CSparkMultisigSpendInfo CheckSpend(CWallet* pwallet, const spark::MultisigKey& k
             if (script.IsSparkSMint()) {
                 coins.emplace_back(params);
                 spark::ParseSparkMintCoin(script, coins.back());
+                if (out.nValue != 0) {
+                    throw std::invalid_argument("unexpected output value");
+                }
+                CDataStream canonical(SER_NETWORK, PROTOCOL_VERSION);
+                canonical << coins.back();
+                if (std::vector<unsigned char>(script.begin() + 1, script.end()) != std::vector<unsigned char>(canonical.begin(), canonical.end())) {
+                    throw std::invalid_argument("unexpected output encoding");
+                }
             } else if (script.IsSparkMint() || script.IsLelantusMint() || script.IsLelantusJMint() || script.IsSigmaMint()) {
                 throw std::invalid_argument("unexpected output type");
             } else {
+                if (!coins.empty()) {
+                    throw std::invalid_argument("unexpected output order");
+                }
                 if (!MoneyRange(out.nValue) || !MoneyRange(transparentValue + out.nValue)) {
                     throw std::invalid_argument("output value out of range");
                 }
@@ -264,9 +283,15 @@ CSparkMultisigSpendInfo CheckSpend(CWallet* pwallet, const spark::MultisigKey& k
             throw std::invalid_argument("bad input");
         }
         CAmount inputValue = 0;
+        std::set<uint256> spent;
         for (std::size_t u = 0; u < tags.size(); ++u) {
             const GroupElement& tag = tags[u];
             const uint256 tagHash = primitives::GetLTagHash(tag);
+            // A coin listed twice would count twice towards the amounts below, in a
+            // transaction that can never be valid
+            if (!spent.insert(tagHash).second) {
+                throw std::invalid_argument("an input is spent twice");
+            }
             const auto mint = mints.find(tagHash);
             if (mint == mints.end()) {
                 throw std::invalid_argument("an input is not a coin this wallet knows; make sure the wallet is synchronized");

@@ -1129,6 +1129,54 @@ BOOST_AUTO_TEST_CASE(multisig_signer_checks_the_spend)
     BOOST_REQUIRE(spend.outputs[0].amount != spend.outputs[1].amount);
     rejects(bad, "share a serial number");
 
+    // The outputs are laid out as a block requires, which a spend has to meet
+    // before the wallet signs it or records where it goes
+    bad = spend;
+    bad.tx.vout[1].nValue = 1;
+    rejects(bad, "unexpected output value");
+    bad = spend;
+    bad.tx.vout[1].scriptPubKey.push_back(0);
+    rejects(bad, "unexpected output encoding");
+    bad = spend;
+    std::swap(bad.tx.vout[0], bad.tx.vout[1]);
+    rejects(bad, "unexpected output order");
+    bad = spend;
+    bad.tx.vout[0].scriptPubKey.insert(bad.tx.vout[0].scriptPubKey.end(), MAX_NEW_TX_WEIGHT / WITNESS_SCALE_FACTOR, OP_NOP);
+    rejects(bad, "transaction too large");
+
+    // No coin is spent twice. Here the second input of a spend of both coins is
+    // replaced by the first, which would show the wallet twice the amount coming in.
+    {
+        UniValue both(UniValue::VOBJ);
+        both.push_back(Pair("amount", 15));
+        both.push_back(Pair("subtractFee", false));
+        UniValue twoInputs(UniValue::VOBJ);
+        twoInputs.push_back(Pair(foreign.encode(spark::GetNetworkType()), both));
+        UniValue createdTwo;
+        BOOST_REQUIRE_EQUAL(MultisigError(createsparkmultisigspend, twoInputs, &createdTwo), "");
+        bad = OpenMultisigSpend(key, createdTwo["hex"].get_str());
+        const spark::SpendTransaction two = spark::ParseSparkSpend(CTransaction(bad.tx));
+        BOOST_REQUIRE_EQUAL(two.getUsedLTags().size(), 2);
+        for (const auto& points : {two.getUsedLTags(), two.getS1()}) {
+            const std::vector<unsigned char> first = points[0].getvch(), second = points[1].getvch();
+            const auto found = std::search(bad.tx.vExtraPayload.begin(), bad.tx.vExtraPayload.end(), second.begin(), second.end());
+            BOOST_REQUIRE(found != bad.tx.vExtraPayload.end());
+            std::copy(first.begin(), first.end(), found);
+        }
+        // The outputs are coins of the transaction with these inputs
+        for (std::size_t j = 0; j < bad.outputs.size(); ++j) {
+            spark::Address address(params);
+            address.decode(bad.outputs[j].address);
+            CDataStream coin(SER_NETWORK, PROTOCOL_VERSION);
+            coin << spark::Coin(params, spark::COIN_TYPE_SPEND, bad.outputs[j].nonce, address, bad.outputs[j].amount, bad.outputs[j].memo, spark::getSerialContext(CTransaction(bad.tx)));
+            CScript& coinScript = bad.tx.vout[j].scriptPubKey;
+            BOOST_REQUIRE(coinScript.IsSparkSMint());
+            coinScript = CScript() << OP_SPARKSMINT;
+            coinScript.insert(coinScript.end(), coin.begin(), coin.end());
+        }
+        rejects(bad, "an input is spent twice");
+    }
+
     // The input is the one the wallet gives its own spends. With a sequence below the
     // maximum, the lock time would hold the transaction back, and nothing shows either.
     bad = spend;
