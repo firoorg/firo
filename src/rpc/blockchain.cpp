@@ -204,10 +204,6 @@ UniValue getsparknamedata(const JSONRPCRequest& request)
 
     LOCK(cs_main);
 
-    if (!spark::IsSparkAllowed()) {
-        throw JSONRPCError(RPC_WALLET_ERROR, "Spark is not activated yet");
-    }
-
     std::string sparkName = request.params[0].get_str();
     CSparkNameManager *sparkNameManager = CSparkNameManager::GetInstance();
 
@@ -265,10 +261,6 @@ UniValue getsparknames(const JSONRPCRequest &request)
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet functionality is disabled");
 #endif
 
-    if (!spark::IsSparkAllowed()) {
-        throw JSONRPCError(RPC_WALLET_ERROR, "Spark is not activated yet");
-    }
-
     CSparkNameManager *sparkNameManager = CSparkNameManager::GetInstance();
     std::set<std::string> sparkNames = sparkNameManager->GetSparkNames();
     UniValue result(UniValue::VARR);
@@ -320,10 +312,6 @@ UniValue getsparknametxdetails(const JSONRPCRequest &request)
     }
     LOCK(cs_main);
 
-    if (!spark::IsSparkAllowed()) {
-        throw JSONRPCError(RPC_WALLET_ERROR, "Spark is not activated yet");
-    }
-
     std::string strTxId = request.params[0].get_str();
     uint256 txid = uint256S(strTxId);
 
@@ -349,9 +337,7 @@ UniValue getsparknametxdetails(const JSONRPCRequest &request)
         spark::SpendTransaction spend(spark::Params::get_default());
         std::size_t extensionPosition = 0;
         const bool requireCanonicalExtension =
-            tx.IsSparkSpendV2() ||
-            blockIndex->nHeight >=
-                Params().GetConsensus().nSparkChaumV2StartBlock;
+            !Params().GetConsensus().IsTrustedHeight(blockIndex->nHeight);
         if (!CSparkNameManager::ParseSparkNameTxData(
                 tx,
                 spend,
@@ -391,20 +377,17 @@ UniValue getsparknametxdetails(const JSONRPCRequest &request)
         pendingValidityHeight =
             static_cast<uint64_t>(nextBlockHeight) +
             sparkNameData.sparkNameValidityBlocks;
-        if (nextBlockHeight >=
-            Params().GetConsensus().nSparkNamesV21StartBlock) {
-            try {
-                const uint64_t existingValidity =
-                    sparkNameManager->GetSparkNameBlockHeight(
-                        sparkNameData.name);
-                if (existingValidity >
-                    static_cast<uint64_t>(nextBlockHeight)) {
-                    pendingValidityHeight = existingValidity +
-                        sparkNameData.sparkNameValidityBlocks;
-                }
-            } catch (const std::runtime_error&) {
-                // A new registration has no active record yet.
+        try {
+            const uint64_t existingValidity =
+                sparkNameManager->GetSparkNameBlockHeight(
+                    sparkNameData.name);
+            if (existingValidity >
+                static_cast<uint64_t>(nextBlockHeight)) {
+                pendingValidityHeight = existingValidity +
+                    sparkNameData.sparkNameValidityBlocks;
             }
+        } catch (const std::runtime_error&) {
+            // A new registration has no active record yet.
         }
     }
 

@@ -13,27 +13,14 @@
 
 BOOST_FIXTURE_TEST_SUITE(main_tests, TestingSetup)
 
-static void TestBlockSubsidyHalvings(const Consensus::Params& consensusParams)
-{
-    FIRO_UNUSED int maxHalvings = 64;
-    CAmount nInitialSubsidy = 50 * COIN;
-
-    BOOST_CHECK_EQUAL(GetBlockSubsidy(1, consensusParams, consensusParams.nMTPSwitchTime-1000), nInitialSubsidy);
-    nInitialSubsidy /= consensusParams.nMTPRewardReduction;
-    BOOST_CHECK_EQUAL(GetBlockSubsidy(2, consensusParams, consensusParams.nMTPSwitchTime), nInitialSubsidy);
-    CAmount baseSubsidy = nInitialSubsidy;
-
-    BOOST_CHECK_EQUAL(GetBlockSubsidy(consensusParams.nSubsidyHalvingFirst, consensusParams, consensusParams.nMTPSwitchTime), baseSubsidy/2);
-    BOOST_CHECK_EQUAL(GetBlockSubsidy(consensusParams.stage3StartBlock, consensusParams, consensusParams.stage3StartTime), baseSubsidy/4);
-    BOOST_CHECK_EQUAL(GetBlockSubsidy(consensusParams.nSubsidyHalvingSecond, consensusParams, consensusParams.stage3StartTime), baseSubsidy/4);
-    BOOST_CHECK_EQUAL(GetBlockSubsidy(consensusParams.nSubsidyHalvingSecond + consensusParams.nSubsidyHalvingInterval,
-                consensusParams, consensusParams.stage3StartTime), consensusParams.tailEmissionBlockSubsidy/consensusParams.nMTPRewardReduction/2);
-}
-
 BOOST_AUTO_TEST_CASE(block_subsidy_test)
 {
-    TestBlockSubsidyHalvings(Params(CBaseChainParams::MAIN).GetConsensus()); // As in main
-    //TestBlockSubsidyHalvings(1000); // Just another interval
+    const Consensus::Params& consensusParams = Params(CBaseChainParams::MAIN).GetConsensus();
+
+    BOOST_CHECK_EQUAL(GetBlockSubsidy(0, consensusParams), 0);
+    BOOST_CHECK_EQUAL(GetBlockSubsidy(consensusParams.nTrustedBlockHeight + 1, consensusParams), 625 * COIN / 100);
+    BOOST_CHECK_EQUAL(GetBlockSubsidy(1798654, consensusParams), 625 * COIN / 100);
+    BOOST_CHECK_EQUAL(GetBlockSubsidy(1798655, consensusParams), COIN);
 }
 
 bool ReturnFalse() { return false; }

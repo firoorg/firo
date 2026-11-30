@@ -7,11 +7,11 @@
 #define BITCOIN_CONSENSUS_PARAMS_H
 
 #include "uint256.h"
+#include <array>
 #include <map>
 #include <string>
 #include <set>
 #include <unordered_set>
-#include <secp256k1/include/GroupElement.h>
 
 namespace Consensus {
 
@@ -130,69 +130,30 @@ struct Params {
     ChainType chainType;
 
     uint256 hashGenesisBlock;
-    /** First subsidy halving */
-    int nSubsidyHalvingFirst;
-    /** Second subsidy halving */
-    int nSubsidyHalvingSecond;
-    /** Subsequent subsidy halving intervals */
-    int nSubsidyHalvingInterval;
+    /** Block subsidy before the tail emission */
+    int64_t nBlockSubsidy;
+    /** First block of the tail emission */
+    int nTailEmissionStartBlock;
 
-    /** parameters for coinbase payment distribution between first halving and stage 3 (aka stage 2) */
     /** P2PKH or P2SH address for developer funds */
-    std::string stage2DevelopmentFundAddress;
+    std::string developmentFundAddress;
+    /** P2PKH or P2SH address for community funds, also receives spark name fees */
+    std::string communityFundAddress;
     /** percentage of block subsidy going to developer fund */
-    int stage2DevelopmentFundShare;
-    /** percentage of block subsidy going to znode */
-    int stage2ZnodeShare;
+    int developmentFundShare;
+    /** percentage of block subsidy going to community fund */
+    int communityFundShare;
+    /** percentage of block subsidy going to masternode */
+    int masternodeShare;
 
-    /** parameters for coinbase payment distribution after stage two and before second halving (aka stage 3) */
-    /** start time of stage 3 */
+    /** start time of the 2.5 minute block spacing */
     int stage3StartTime;
-    /** starting block number of stage 3 (zero if unknown) */
+    /** first block of the 2.5 minute block spacing (zero if unknown) */
     int stage3StartBlock;
-    /** P2PKH or P2SH address for developer funds */
-    std::string stage3DevelopmentFundAddress;
-    /** P2PKH or P2SH address for community funds */
-    std::string stage3CommunityFundAddress;
-    /** percentage of block subsidy going to developer fund */
-    int stage3DevelopmentFundShare;
-    /** percentage of block subsidy going to community fund */
-    int stage3CommunityFundShare;
-    /** percentage of block subsidy going to masternode */
-    int stage3MasternodeShare;
 
-    /** parameters for coinbase payment distribution after stage three (aka stage 4) */
-    /** start time of stage 4 (usually the same as nSubsidyHalvingSecond)*/
-    int stage4StartBlock;
-    /** percentage of block subsidy going to developer fund */
-    int stage4DevelopmentFundShare;
-    /** percentage of block subsidy going to community fund */
-    int stage4CommunityFundShare;
-    /** percentage of block subsidy going to masternode */
-    int stage4MasternodeShare;
+    /** Block subsidy of the tail emission */
+    int64_t tailEmissionBlockSubsidy;
 
-    // after this block number dev fund address changes. Also spark name fee goes into community fund. This is known as stage 4.1.
-    int stage41StartBlockDevFundAddressChange;
-    // new dev fund address
-    std::string stage41DevelopmentFundAddress;
-    // number of "grace period" blocks that allows spark names to be registered with old address
-    int stage41SparkNamesGracefulPeriod;
-
-    std::string GetStage4DevelopmentFundAddress(int nHeight) const {
-        return stage41StartBlockDevFundAddressChange > 0 && nHeight >= stage41StartBlockDevFundAddressChange ?
-                stage41DevelopmentFundAddress : stage3DevelopmentFundAddress;
-    }
-
-    /**  tail emission (after stage 4) */
-    int tailEmissionBlockSubsidy;
-
-    int nStartDuplicationCheck;
-    int nStartBlacklist;
-
-    /** Used to check majorities for block version upgrade */
-    int nMajorityEnforceBlockUpgrade;
-    int nMajorityRejectBlockOutdated;
-    int nMajorityWindow;
     /** Block height and hash at which BIP34 becomes active */
     int BIP34Height;
     uint256 BIP34Hash;
@@ -217,25 +178,9 @@ struct Params {
     int64_t nChainStartTime;
     unsigned char nMinNFactor;
     unsigned char nMaxNFactor;
-    int nZnodePaymentsStartBlock;
 
     int nInstantSendConfirmationsRequired; // in blocks
     int nInstantSendKeepLock; // in blocks
-    int nInstantSendBlockFilteringStartHeight;
-
-	/** Zerocoin-related block numbers when features are changed */
-    int nCheckBugFixedAtBlock;
-    int nZnodePaymentsBugFixedAtBlock;
-	int nSpendV15StartBlock;
-	int nSpendV2ID_1, nSpendV2ID_10, nSpendV2ID_25, nSpendV2ID_50, nSpendV2ID_100;
-
-	int nModulusV2StartBlock;
-    int nModulusV1MempoolStopBlock;
-	int nModulusV1StopBlock;
-
-    int nMultipleSpendInputsInOneTxStartBlock;
-
-    int nDontAllowDupTxsStartBlock;
 
     // Values for dandelion.
 
@@ -254,52 +199,34 @@ struct Params {
     // Probability (percentage) that a Dandelion transaction enters fluff phase.
     uint32_t nDandelionFluff;
 
-    // Values for sigma implementation.
+    /**
+     * Last block accepted without validation. Blocks up to this height only
+     * update the chain state. They are authenticated by being ancestors of
+     * hashTrustedBlock, see IsOnTrustedChain(). If the hash is null then every
+     * block except genesis is validated.
+     */
+    int nTrustedBlockHeight{0};
+    uint256 hashTrustedBlock;
 
-    // The block number after which sigma are accepted.
+    bool IsTrustedHeight(int nHeight) const { return nHeight <= nTrustedBlockHeight; }
+
+    // Start blocks of retired protocols and of the current ones. The rules they
+    // switched on are either gone or unconditional, the heights are only used to
+    // rebuild state from the trusted blocks and to read the block index.
     int nSigmaStartBlock;
-
-    int nSigmaPaddingBlock;
-
-    int nDisableUnpaddedSigmaBlock;
-
-    int nStartSigmaBlacklist;
-    int nRestartSigmaWithBlacklistCheck;
-
-    // The block number after which old sigma clients are banned.
-    int nOldSigmaBanBlock;
-
-    // The block number after which lelantus is accepted.
     int nLelantusStartBlock;
-
     int nLelantusFixesStartBlock;
-
+    int nLelantusGracefulPeriod;
     int nSparkStartBlock;
+    int nSparkNamesStartBlock;
 
-    // Activation height for the single-input Spark spend rule.
-    int nSparkSingleInputStartBlock;
+    // Since this block renewals and transfers keep the remaining validity of the name
+    int nSparkNamesV21StartBlock;
 
-    // At and after this height, the explicitly versioned componentwise
-    // CHAUM_V2 Spark spend type is accepted, duplicate Spark mint coins
-    // are rejected, Spark output opcode/coin-type pairs are enforced,
-    // and coin group identifiers must be canonical 32-bit values.
-    // INT_MAX is the deployment blocker.
+    // Since this block the cumulative hash of the Spark coin set includes the first block of the group
     int nSparkChaumV2StartBlock;
 
-    int nSparkNamesStartBlock;
-    int nSparkNamesV2StartBlock;        // v2 enables spark name transfer
-    int nSparkNamesV21StartBlock;       // v2.1 tweaks rules for renewals and transfers
     std::array<int,21> nSparkNamesFee;
-
-    int nLelantusGracefulPeriod;
-
-    int nSigmaEndBlock;
-
-    // Lelantus Blacklist
-    std::unordered_set<secp_primitives::GroupElement> lelantusBlacklist;
-
-    // Sigma Blacklist
-    std::unordered_set<secp_primitives::GroupElement> sigmaBlacklist;
 
     // The block number introducing evo sporks
     int nEvoSporkStartBlock;
@@ -317,64 +244,15 @@ struct Params {
     // Graceful period (number of blocks) to allow this workaround
     int nEvoSporkStopBlockExtensionGracefulPeriod;
 
-    // Key to sign spork txs
-    std::string evoSporkKeyID;
-
     // The block number when Bip39 was implemented in Zcoin
     int nMnemonicBlock;
-
-    // Amount of maximum sigma spend per block.
-    unsigned nMaxSigmaInputPerBlock;
-
-    // Value of maximum sigma spend per block.
-    int64_t nMaxValueSigmaSpendPerBlock;
-
-    // Amount of maximum sigma spend per transaction.
-    unsigned nMaxSigmaInputPerTransaction;
-
-    // Value of maximum sigma spend per transaction.
-    int64_t nMaxValueSigmaSpendPerTransaction;
-
-    // Amount of maximum lelantus spend per block.
-    unsigned nMaxLelantusInputPerBlock;
-
-    // Value of maximum lelantus spend per block.
-    int64_t nMaxValueLelantusSpendPerBlock;
-
-    // Amount of maximum lelantus spend per transaction.
-    unsigned nMaxLelantusInputPerTransaction;
-
-    // Value of maximum lelantus spend per transaction.
-    int64_t nMaxValueLelantusSpendPerTransaction;
-
-    // Value of maximum lelantus mint.
-    int64_t nMaxValueLelantusMint;
 
     // Value of maximum spark spend per transaction
     int64_t nMaxValueSparkSpendPerTransaction;
     // Value of maximum spark spend per block.
     int64_t nMaxValueSparkSpendPerBlock;
 
-    // Two values above increase after this block number
-    int nSparkLimitV2StartBlock;
-    // ... by this factor
-    int nSparkLimitV2Factor;
-
-    // Functions to get the maximum spark spend per transaction and per block
-    int64_t GetMaxValueSparkSpendPerTransaction(int nHeight) const {
-        return nHeight >= nSparkLimitV2StartBlock ? nMaxValueSparkSpendPerTransaction * nSparkLimitV2Factor : nMaxValueSparkSpendPerTransaction;
-    }
-    int64_t GetMaxValueSparkSpendPerBlock(int nHeight) const {
-        return nHeight >= nSparkLimitV2StartBlock ? nMaxValueSparkSpendPerBlock * nSparkLimitV2Factor : nMaxValueSparkSpendPerBlock;
-    }
-
     unsigned nMaxSparkOutLimitPerTx;
-
-    // Number of blocks with allowed zerocoin to sigma remint transaction (after nSigmaStartBlock)
-    int nZerocoinToSigmaRemintWindowSize;
-
-    // Number of block that introduces ability to specify super-transparent addresses
-    int nExchangeAddressStartBlock;
 
     /** switch to MTP time */
     uint32_t nMTPSwitchTime;
@@ -405,14 +283,8 @@ struct Params {
     /** initial MTP difficulty */
     int nInitialMTPDifficulty;
 
-    /** reduction coefficient for rewards after MTP kicks in */
-    int nMTPRewardReduction;
-
     /** after this time MTP data is stripped from all the outgoing blocks */
     uint32_t nMTPStripDataTime;
-
-    /** block number to disable zerocoin on consensus level */
-    int nDisableZerocoinStartBlock;
 
     /** block to start accepting pro reg txs for evo znodes */
     int DIP0003Height;
@@ -423,14 +295,6 @@ struct Params {
 
     /** block to start using chainlocks */
     int DIP0008Height;
-
-    /** maximum reorg depth */
-    int nMaxReorgDepth;
-    /** block to start reorg depth enforcement */
-    int nMaxReorgDepthEnforcementBlock;
-
-    /** whitelisted transactions */
-    std::set<uint256> txidWhitelist;
 
     int nEvoZnodeMinimumConfirmations;
 

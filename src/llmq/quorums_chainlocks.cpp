@@ -7,7 +7,6 @@
 #include "quorums_instantsend.h"
 #include "quorums_signing.h"
 #include "quorums_utils.h"
-#include "evo/spork.h"
 
 #include "chain.h"
 #include "masternode-sync.h"
@@ -40,11 +39,6 @@ CChainLocksHandler::~CChainLocksHandler()
 
 void CChainLocksHandler::Start()
 {
-    {
-        LOCK(cs_main);
-        if (chainActive.Tip())
-            isChainlocksEnabled = CSporkManager::GetSporkManager()->IsFeatureEnabled(CSporkAction::featureChainlocks, chainActive.Tip());
-    }
     quorumSigningManager->RegisterRecoveredSigsListener(this);
     scheduler->scheduleEvery([&]() {
         CheckActiveState();
@@ -81,9 +75,6 @@ bool CChainLocksHandler::GetChainLockByHash(const uint256& hash, llmq::CChainLoc
 
 void CChainLocksHandler::ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStream& vRecv, CConnman& connman)
 {
-    if(!IsChainlocksEnabled())
-        return;
-
     if (strCommand == NetMsgType::CLSIG) {
         CChainLockSig clsig;
         vRecv >> clsig;
@@ -197,7 +188,6 @@ void CChainLocksHandler::UpdatedBlockTip(const CBlockIndex* pindexNew)
     // don't call TrySignChainTip directly but instead let the scheduler call it. This way we ensure that cs_main is
     // never locked and TrySignChainTip is not called twice in parallel. Also avoids recursive calls due to
     // EnforceBestChainLock switching chains.
-    isChainlocksEnabled = CSporkManager::GetSporkManager()->IsFeatureEnabled(CSporkAction::featureChainlocks, pindexNew);
 
     LOCK(cs);
     if (tryLockChainTipScheduled) {
@@ -219,15 +209,13 @@ void CChainLocksHandler::CheckActiveState()
     {
         LOCK(cs_main);
         fDIP0008Active = chainActive.Height() >= Params().GetConsensus().DIP0008Height;
-        isChainLocksActive = IsChainlocksEnabled();
+        isChainLocksActive = true;
     }
 
     LOCK(cs);
     bool oldIsEnforced = isEnforced;
 
-    // TODO remove this after DIP8 is active
-    bool fEnforcedBySpork = (Params().NetworkIDString() == CBaseChainParams::TESTNET) && (isChainLocksActive);
-    isEnforced = (fDIP0008Active && isChainLocksActive) || fEnforcedBySpork;
+    isEnforced = fDIP0008Active;
 
     if (!oldIsEnforced && isEnforced) {
         // ChainLocks got activated just recently, but it's possible that it was already running before, leaving
@@ -453,7 +441,8 @@ bool CChainLocksHandler::IsTxSafeForMining(const uint256& txid)
         return true;
     }
 
-    if (chainActive.Height() < Params().GetConsensus().nInstantSendBlockFilteringStartHeight) {
+    // There are no quorums before DIP3, so nothing can be locked
+    if (!CDeterministicMNManager::IsDIP3Active(chainActive.Height())) {
         return true;
     }
 
@@ -473,11 +462,6 @@ bool CChainLocksHandler::IsTxSafeForMining(const uint256& txid)
         return false;
     }
     return true;
-}
-
-bool CChainLocksHandler::IsChainlocksEnabled() const
-{
-    return isChainlocksEnabled;
 }
 
 // WARNING: cs_main and cs should not be held!
@@ -733,10 +717,4 @@ void CChainLocksHandler::Cleanup()
     lastCleanupTime = GetTimeMillis();
 }
 
-}
-
-bool IsChainlocksEnabled()
-{
-    if (!llmq::chainLocksHandler) return false;
-    return llmq::chainLocksHandler->IsChainlocksEnabled();
 }

@@ -2,7 +2,7 @@
 # Copyright (c) 2015-2018 The Dash Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-from test_framework.blocktools import get_masternode_payment, create_coinbase, create_block, get_founders_rewards
+from test_framework.blocktools import get_masternode_payment, create_coinbase, create_block, get_fund_rewards
 from test_framework.mininode import *
 from test_framework.test_framework import EvoZnodeTestFramework
 from test_framework.util import *
@@ -219,7 +219,7 @@ class LLMQ_IS_CL_Conflicts(EvoZnodeTestFramework):
         coinbasevalue = bt['coinbasevalue']
         miner_address = node.getnewaddress()
         mn_payee = bt['znode'][0]['payee']
-        founders = get_founders_rewards(height)
+        funds = get_fund_rewards()
 
         # calculate fees that the block template included (we'll have to remove it from the coinbase as we won't
         # include the template's transactions
@@ -245,15 +245,15 @@ class LLMQ_IS_CL_Conflicts(EvoZnodeTestFramework):
         mn_amount = get_masternode_payment(height, coinbasevalue)
         miner_amount = coinbasevalue - mn_amount
 
-        for founder, amount in founders.items():
+        for fund, amount in funds.items():
             miner_amount -= amount
 
         outputs = {miner_address: str(Decimal(miner_amount) / COIN)}
         if mn_amount > 0:
             outputs[mn_payee] = str(Decimal(mn_amount) / COIN)
 
-        for founder, amount in founders.items():
-           outputs[founder] = amount
+        for fund, amount in funds.items():
+           outputs[fund] = amount
 
         coinbase = FromHex(CTransaction(), node.createrawtransaction([], outputs))
         coinbase.vin = create_coinbase(height).vin
