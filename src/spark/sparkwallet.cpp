@@ -1190,6 +1190,11 @@ bool CSparkWallet::CreateSparkMintTransactions(
     }
     bool canAttachOpReturn = false;
     for (const CRecipient& recipient : sendOutputs) {
+        // Consensus rejects exchange-address outputs in a Spark transaction.
+        if (recipient.scriptPubKey.IsPayToExchangeAddress()) {
+            strFailReason = _("Exchange addresses cannot be paid together with Spark addresses. Send to them separately");
+            return false;
+        }
         if (recipient.nAmount < 0 ||
             (recipient.nAmount == 0 &&
              !recipient.scriptPubKey.IsUnspendable()) ||

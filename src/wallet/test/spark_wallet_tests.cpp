@@ -416,6 +416,30 @@ BOOST_AUTO_TEST_CASE(create_mixed_spark_and_transparent_mint_transaction)
     BOOST_REQUIRE(GenerateBlock({CMutableTransaction(tx)}));
 }
 
+BOOST_AUTO_TEST_CASE(mixed_mint_rejects_exchange_address_recipient)
+{
+    uint160 externalKey;
+    GetRandBytes(externalKey.begin(), externalKey.size());
+    const std::vector<CRecipient> transparentRecipients{
+        {GetScriptForDestination(CExchangeKeyID(externalKey)), COIN, false, {}, {}}};
+
+    spark::MintedCoinData sparkOutput;
+    sparkOutput.address = pwalletMain->sparkWallet->getDefaultAddress();
+    sparkOutput.v = COIN;
+
+    // Consensus rejects exchange-address outputs in a Spark transaction
+    // ("bad-exchange-address"), so the builder has to refuse them up front.
+    std::vector<std::pair<CWalletTx, CAmount>> wtxAndFee;
+    CAmount fee = 0;
+    std::list<CReserveKey> reservekeys;
+    int changePos = -1;
+    std::string error;
+    BOOST_CHECK(!pwalletMain->CreateSparkMintTransactions(
+        {sparkOutput}, wtxAndFee, fee, reservekeys, changePos, false, error,
+        false, nullptr, false, &transparentRecipients));
+    BOOST_CHECK_EQUAL(error, "Exchange addresses cannot be paid together with Spark addresses. Send to them separately");
+}
+
 BOOST_AUTO_TEST_CASE(list_spark_mints)
 {
     GenerateBlocks(1001);
