@@ -228,7 +228,11 @@ QString TransactionDesc::toHTML(CWallet *wallet, CWalletTx &wtx, TransactionReco
             BOOST_FOREACH(const CTxOut& txout, wtx.tx->vout)
             {
                 if (isMixedSparkSend && txout.scriptPubKey.IsSparkMint()) {
-                    strHTML += "<b>" + tr("Spark output") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, txout.nValue) + "<br>";
+                    CSparkOutputTx sparkOutput;
+                    strHTML += "<b>" + tr("Spark output") + ":</b> ";
+                    if (wallet->GetSparkOutputTx(txout.scriptPubKey, sparkOutput))
+                        strHTML += GUIUtil::HtmlEscape(sparkOutput.address) + " ";
+                    strHTML += BitcoinUnits::formatHtmlWithUnit(unit, txout.nValue) + "<br>";
                     continue;
                 }
 
