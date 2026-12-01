@@ -1414,7 +1414,9 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
                         wtx.pendingSparkOutputRecords.begin(),
                         wtx.pendingSparkOutputRecords.end(),
                         [&recipient](const auto& record) {
-                            return record.second.address == recipient.address.toStdString();
+                            // Records hold the canonical lowercase encoding;
+                            // an all-uppercase address is equally valid input.
+                            return record.second.address == recipient.address.toLower().toStdString();
                         });
                     if (output != wtx.pendingSparkOutputRecords.end()) {
                         SendCoinsRecipient prepared = recipient;
