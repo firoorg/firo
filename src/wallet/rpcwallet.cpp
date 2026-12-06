@@ -2407,6 +2407,36 @@ static void MaybePushAddress(UniValue & entry, const CTxDestination &dest, CBitc
         entry.push_back(Pair("address", addr.ToString()));
 }
 
+static bool OwnedAssetOutput(CWallet* pwallet, const CWalletTx& wtx, int vout, CSparkOutputTx& output)
+{
+    output.SetNull();
+    if (!pwallet || !pwallet->sparkWallet || !wtx.tx || vout < 0 ||
+        static_cast<unsigned int>(vout) >= wtx.tx->vout.size())
+        return false;
+    const CTxOut& txout = wtx.tx->vout[vout];
+    if (!txout.scriptPubKey.IsSparkMintType())
+        return false;
+    try {
+        spark::Coin coin(spark::Params::get_default());
+        spark::ParseSparkMintCoin(txout.scriptPubKey, coin);
+        coin.setSerialContext(spark::getSerialContext(*wtx.tx));
+        const auto data = pwallet->sparkWallet->identifyOwnedCoin(coin);
+        if (!data)
+            return false;
+        const auto assetType = spark::GetSpatsScalarAsUint64(data->a);
+        const auto identifier = spark::GetSpatsScalarAsUint64(data->iota);
+        if (!assetType || (*assetType == 0 && (!identifier || *identifier == 0)))
+            return false;
+        output.address = pwallet->sparkWallet->getMyCoinAddress(coin).encode(spark::GetNetworkType());
+        output.amount = static_cast<int64_t>(data->v);
+        output.assetType = *assetType;
+        output.identifier = identifier ? *identifier : 0;
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 static const char* SpatsSentCategory(const CWalletTx& wtx)
 {
     try {
@@ -2473,9 +2503,11 @@ void ListTransactions(CWallet * const pwallet, const CWalletTx& wtx, const std::
                 }
             }
 
-            if (const char* spatsCategory = SpatsSentCategory(wtx))
-                entry.push_back(Pair("category", spatsCategory));
-            else if (wtx.tx->HasNoRegularInputs()) {
+            const bool assetOutput = !output.address.empty() && (output.assetType != 0 || output.identifier != 0);
+            if (assetOutput) {
+                const char* spatsCategory = SpatsSentCategory(wtx);
+                entry.push_back(Pair("category", spatsCategory ? spatsCategory : "spatsspend"));
+            } else if (wtx.tx->HasNoRegularInputs()) {
                 entry.push_back(Pair("category", "spend"));
             }
             else if (wtx.tx->IsZerocoinMint() || wtx.tx->IsSigmaMint() || wtx.tx->IsLelantusMint() || wtx.tx->IsSparkMint()) {
@@ -2488,7 +2520,7 @@ void ListTransactions(CWallet * const pwallet, const CWalletTx& wtx, const std::
                 entry.push_back(Pair("category", "send"));
             }
 
-            if (!output.address.empty() && (output.assetType != 0 || output.identifier != 0)) {
+            if (assetOutput) {
                 int precision = 0;
                 {
                     LOCK(cs_main);
@@ -2496,7 +2528,9 @@ void ListTransactions(CWallet * const pwallet, const CWalletTx& wtx, const std::
                     if (asset && asset->precision <= 8)
                         precision = asset->precision;
                 }
-                entry.push_back(Pair("amount", "-" + FormatAssetAmount(static_cast<std::uint64_t>(output.amount), precision)));
+                // amount stays a FIRO number. The asset quantity is assetAmount.
+                entry.push_back(Pair("amount", ValueFromAmount(0)));
+                entry.push_back(Pair("assetAmount", "-" + FormatAssetAmount(static_cast<std::uint64_t>(output.amount), precision)));
                 entry.push_back(Pair("assetType", output.assetType));
                 entry.push_back(Pair("identifier", output.identifier));
             } else if (!output.address.empty())
@@ -2534,6 +2568,10 @@ void ListTransactions(CWallet * const pwallet, const CWalletTx& wtx, const std::
                 }
                 entry.push_back(Pair("account", account));
                 MaybePushAddress(entry, r.destination, addr);
+                CSparkOutputTx receivedAsset;
+                const bool assetOutput = OwnedAssetOutput(pwallet, wtx, r.vout, receivedAsset);
+                if (assetOutput && !receivedAsset.address.empty())
+                    entry.push_back(Pair("address", receivedAsset.address));
                 if (wtx.IsCoinBase())
                 {
                     int txHeight = chainActive.Height() - wtx.GetDepthInMainChain();
@@ -2566,7 +2604,20 @@ void ListTransactions(CWallet * const pwallet, const CWalletTx& wtx, const std::
                 else {
                     entry.push_back(Pair("category", "receive"));
                 }
-                entry.push_back(Pair("amount", ValueFromAmount(r.amount)));
+                if (assetOutput) {
+                    int precision = 0;
+                    {
+                        LOCK(cs_main);
+                        const auto asset = spark::CSparkState::GetState()->GetAssetState().Get(receivedAsset.assetType);
+                        if (asset && asset->precision <= 8)
+                            precision = asset->precision;
+                    }
+                    entry.push_back(Pair("amount", ValueFromAmount(0)));
+                    entry.push_back(Pair("assetAmount", FormatAssetAmount(static_cast<std::uint64_t>(receivedAsset.amount), precision)));
+                    entry.push_back(Pair("assetType", receivedAsset.assetType));
+                    entry.push_back(Pair("identifier", receivedAsset.identifier));
+                } else
+                    entry.push_back(Pair("amount", ValueFromAmount(r.amount)));
                 if (pwallet->mapAddressBook.count(r.destination)) {
                     entry.push_back(Pair("label", account));
                 }
@@ -2623,9 +2674,10 @@ UniValue listtransactions(const JSONRPCRequest& request)
             "                                                transaction between accounts, and not associated with an address,\n"
             "                                                transaction id or block. 'send' and 'receive' transactions are \n"
             "                                                associated with an address, transaction id and block details\n"
-            "    \"amount\": x.xxx,          (numeric or string) The amount in " + CURRENCY_UNIT + ". This is negative for the 'send' category, and for the\n"
+            "    \"amount\": x.xxx,          (numeric) The amount in " + CURRENCY_UNIT + ". This is negative for the 'send' category, and for the\n"
             "                                         'move' category for moves outbound. It is positive for the 'receive' category,\n"
-            "                                         and for the 'move' category for inbound funds. A Spark asset output is a string in that asset's precision.\n"
+            "                                         and for the 'move' category for inbound funds. A Spark asset output is 0 here.\n"
+            "    \"assetAmount\": \"x.xxx\", (string) Spark asset quantity in the asset's precision. Negative for a send, positive for a receive.\n"
             "    \"assetType\": n,           (numeric) Spark asset type. Present for an asset output.\n"
             "    \"identifier\": n,          (numeric) Spark asset identifier. 0 for a fungible asset.\n"
             "    \"label\": \"label\",       (string) A comment for the address/transaction, if any\n"
@@ -3954,6 +4006,23 @@ UniValue fundrawtransaction(const JSONRPCRequest& request)
 
 static CScript SparkMintOutputScript(const CWallet* pwallet, const CSparkMintMeta& meta)
 {
+    if (meta.coin != spark::Coin()) {
+        try {
+            CDataStream serialized(SER_NETWORK, PROTOCOL_VERSION);
+            serialized << meta.coin;
+            opcodetype opcode = OP_SPARKMINT;
+            if (meta.type == spark::COIN_TYPE_SPEND || meta.type == spark::COIN_TYPE_SPEND_V2)
+                opcode = OP_SPARKSMINT;
+            else if (meta.IsSpats())
+                opcode = OP_SPATSMINT;
+            CScript script;
+            script << opcode;
+            script.insert(script.end(), serialized.begin(), serialized.end());
+            return script;
+        } catch (const std::exception&) {
+        }
+    }
+
     const spark::Coin expected = pwallet->sparkWallet->getCoinFromMeta(meta);
     CTransactionRef tx;
     {
@@ -4797,6 +4866,8 @@ UniValue createsparkasset(const JSONRPCRequest& request) {
             "createsparkasset"
             + HelpRequiringPassphrase(pwallet) + "\n"
             "\nRegister a Spark asset. This does not mint coins.\n"
+            "A registration fee is paid in " + CURRENCY_UNIT + " from Spark balances, based on symbol length:\n"
+            "1 letter costs 1000, 2 letters cost 100, 3 to 5 letters cost 10, and 6 to 16 letters cost 1.\n"
             "Mint with mintspats. Spend with spendspark, using assetType and identifier from listsparkassets.\n"
             "\nArguments:\n"
             "1. asset                 (object, required)\n"
@@ -4807,12 +4878,15 @@ UniValue createsparkasset(const JSONRPCRequest& request) {
             "     \"adminAddress\": \"xxx\", (string, optional) Spark or transparent admin controlled by this wallet; default is the wallet Spark address\n"
             "     \"description\": \"xxx\",  (string, optional)\n"
             "     \"metadata\": \"xxx\",     (string, optional)\n"
-            "     \"precision\": n,          (numeric, optional, default 8, maximum 8)\n"
+            "     \"precision\": n,          (numeric, optional, default 8, or 0 for an NFT, maximum 8)\n"
             "     \"isNFT\": true|false,     (boolean, optional, default false)\n"
             "     \"identifier\": n          (numeric, optional) NFT id; only valid when isNFT is true\n"
             "   }\n"
             "\nResult:\n"
-            "\"txid\"                      (string) transaction id\n"
+            "{\n"
+            "  \"txid\": \"hash\",          (string) transaction id\n"
+            "  \"fee\": n                 (numeric) registration fee in " + CURRENCY_UNIT + "\n"
+            "}\n"
             "\nExamples:\n"
             "\nRegister a fungible asset. maxSupply is raw units: precision 2 makes 1000000 equal 10000.00.\n"
             + HelpExampleCli("createsparkasset", "'{\"symbol\":\"FIROX\",\"name\":\"Example\",\"maxSupply\":1000000,\"adminAddress\":\"sr1xtw3yd6v4ghgz873exv2r5nzfwryufxjzzz4xr48gl4jmh7fxml4568xr0nsdd7s4l5as2h50gakzjqrqpm7yrecne8ut8ylxzygj8klttsgm37tna4jk06acl2azph0dq4yxdqqgwa60\",\"description\":\"Example asset\",\"metadata\":\"{}\",\"precision\":2}'")
@@ -4869,13 +4943,14 @@ UniValue createsparkasset(const JSONRPCRequest& request) {
     if (arguments.exists("metadata"))
 		assetData.setMetadata(arguments["metadata"].get_str());
 
-    int precision = 8;
+    int precision = isNFT ? 0 : 8;
     if (arguments.exists("precision"))
         precision = arguments["precision"].get_int();
+    if (isNFT && precision != 0)
+        throw JSONRPCError(RPC_WALLET_ERROR, "An NFT must use precision 0");
     if (precision < 0 || precision > 8)
         throw JSONRPCError(RPC_WALLET_ERROR, strprintf("precision could be up to 8"));
-    else
-	    assetData.setPrecision(precision);
+    assetData.setPrecision(precision);
 
     if (arguments.exists("maxSupply"))
 		assetData.setMaxSupply(arguments["maxSupply"].get_uint64());
@@ -4886,6 +4961,11 @@ UniValue createsparkasset(const JSONRPCRequest& request) {
     if (!assetData.Verify(error))
         throw JSONRPCError(RPC_WALLET_ERROR, error);
 
+    const size_t symbolSize = symbol.size();
+    const auto& regFees = Params().GetConsensus().nSpatsRegFee;
+    if (symbolSize >= regFees.size() || regFees[symbolSize] < 0)
+        throw JSONRPCError(RPC_WALLET_ERROR, "Unable to register, invalid fee");
+    const CAmount registrationFee = static_cast<CAmount>(regFees[symbolSize]) * COIN;
 
     CAmount txFee;
     CWalletTx wtx;
@@ -4895,7 +4975,10 @@ UniValue createsparkasset(const JSONRPCRequest& request) {
        throw JSONRPCError(RPC_WALLET_ERROR, strprintf("Asset create failed: %s", e.what()));
     }
 
-    return wtx.GetHash().GetHex();
+    UniValue result(UniValue::VOBJ);
+    result.push_back(Pair("txid", wtx.GetHash().GetHex()));
+    result.push_back(Pair("fee", ValueFromAmount(registrationFee)));
+    return result;
 }
 
 UniValue modifysparkassetname(const JSONRPCRequest& request) {
@@ -5266,7 +5349,7 @@ UniValue verifyspatsnftholding(const JSONRPCRequest& request)
 
     const std::string messageText = request.params[1].get_str();
     const std::vector<unsigned char> message(messageText.begin(), messageText.end());
-    const bool proofOk = spark::VerifyNftHolding(spark::Params::get_default(), proof, message);
+    const bool proofOk = spark::VerifyNftHolding(spark::Params::get_default(), proof, message, LedgerHasSparkCoin);
     const auto assetType = spark::GetSpatsScalarAsUint64(proof.a);
     const auto identifier = spark::GetSpatsScalarAsUint64(proof.iota);
     const bool named = assetType.has_value() && identifier.has_value();
@@ -5276,11 +5359,10 @@ UniValue verifyspatsnftholding(const JSONRPCRequest& request)
         const auto entry = spark::CSparkState::GetState()->GetAssetState().Get(*assetType);
         nft = entry && entry->assetKind == static_cast<std::uint8_t>(spark::AssetKind::NonFungible);
     }
-    const bool onLedger = proofOk && named && LedgerHasSparkCoin(proof.S, proof.C);
     const bool spent = SparkTagIsSpent(proof.T);
 
     UniValue result(UniValue::VOBJ);
-    result.push_back(Pair("valid", proofOk && nft && onLedger && !spent));
+    result.push_back(Pair("valid", proofOk && nft && !spent));
     result.push_back(Pair("spent", spent));
     result.push_back(Pair("assetType", named ? UniValue(*assetType) : NullUniValue));
     result.push_back(Pair("identifier", named ? UniValue(*identifier) : NullUniValue));
@@ -5436,6 +5518,67 @@ static bool WalletIsAssetAdmin(CWallet* pwallet, const std::string& admin)
     return pwallet->IsMine(CTxOut(0, GetScriptForDestination(address.Get()))) == ISMINE_SPENDABLE;
 }
 
+/** Copy well-formed UTF-8 and replace each invalid byte with U+FFFD. */
+static std::string ReplaceInvalidUtf8(const std::string& in)
+{
+    static const char replacement[] = "\xEF\xBF\xBD";
+    std::string out;
+    out.reserve(in.size());
+    const unsigned char* s = reinterpret_cast<const unsigned char*>(in.data());
+    const unsigned char* end = s + in.size();
+    while (s < end) {
+        const unsigned char lead = *s;
+        if (lead < 0x80) {
+            out.push_back(static_cast<char>(lead));
+            ++s;
+            continue;
+        }
+        std::size_t need = 0;
+        uint32_t codepoint = 0;
+        if ((lead & 0xE0) == 0xC0) {
+            need = 2;
+            codepoint = lead & 0x1F;
+        } else if ((lead & 0xF0) == 0xE0) {
+            need = 3;
+            codepoint = lead & 0x0F;
+        } else if ((lead & 0xF8) == 0xF0) {
+            need = 4;
+            codepoint = lead & 0x07;
+        } else {
+            out.append(replacement);
+            ++s;
+            continue;
+        }
+        if (static_cast<std::size_t>(end - s) < need) {
+            out.append(replacement);
+            ++s;
+            continue;
+        }
+        bool ok = true;
+        for (std::size_t i = 1; i < need; ++i) {
+            if ((s[i] & 0xC0) != 0x80) {
+                ok = false;
+                break;
+            }
+            codepoint = (codepoint << 6) | (s[i] & 0x3F);
+        }
+        if (ok && ((need == 2 && codepoint < 0x80) ||
+                   (need == 3 && codepoint < 0x800) ||
+                   (need == 4 && codepoint < 0x10000) ||
+                   codepoint > 0x10FFFF ||
+                   (codepoint >= 0xD800 && codepoint <= 0xDFFF)))
+            ok = false;
+        if (!ok) {
+            out.append(replacement);
+            ++s;
+            continue;
+        }
+        out.append(reinterpret_cast<const char*>(s), need);
+        s += need;
+    }
+    return out;
+}
+
 static UniValue SparkAssetToUniv(CWallet* pwallet, std::uint64_t assetType, const spark::CSparkAssetDBEntry& entry, std::uint64_t circulating)
 {
     const int precision = entry.precision > 8 ? 8 : static_cast<int>(entry.precision);
@@ -5448,9 +5591,9 @@ static UniValue SparkAssetToUniv(CWallet* pwallet, std::uint64_t assetType, cons
     UniValue result(UniValue::VOBJ);
     result.push_back(Pair("assetType", static_cast<int64_t>(assetType)));
     result.push_back(Pair("symbol", entry.symbol));
-    result.push_back(Pair("name", entry.name));
-    result.push_back(Pair("description", entry.description));
-    result.push_back(Pair("metadata", entry.metadata));
+    result.push_back(Pair("name", ReplaceInvalidUtf8(entry.name)));
+    result.push_back(Pair("description", ReplaceInvalidUtf8(entry.description)));
+    result.push_back(Pair("metadata", ReplaceInvalidUtf8(entry.metadata)));
     result.push_back(Pair("kind", nft ? "nft" : "fungible"));
     result.push_back(Pair("identifier", entry.identifier));
     result.push_back(Pair("precision", precision));
@@ -5914,6 +6057,10 @@ UniValue spendsparksplit(const JSONRPCRequest& request)
 
         if (isSparkAddress) {
             UniValue amountAndMemo = sendTo[name_].get_obj();
+            if ((amountAndMemo.exists("a") && amountAndMemo["a"].get_uint64() != 0) ||
+                (amountAndMemo.exists("iota") && amountAndMemo["iota"].get_uint64() != 0))
+                throw JSONRPCError(RPC_INVALID_PARAMETER,
+                    std::string("spendsparksplit cannot spend Spark assets: ") + name_);
             CAmount nAmount(0);
             if (amountAndMemo.exists("amount"))
                 nAmount = AmountFromValue(amountAndMemo["amount"]);
@@ -5953,6 +6100,10 @@ UniValue spendsparksplit(const JSONRPCRequest& request)
             CScript scriptPubKey = GetScriptForDestination(address.Get());
 
             UniValue amountObj = sendTo[name_].get_obj();
+            if ((amountObj.exists("a") && amountObj["a"].get_uint64() != 0) ||
+                (amountObj.exists("iota") && amountObj["iota"].get_uint64() != 0))
+                throw JSONRPCError(RPC_INVALID_PARAMETER,
+                    std::string("spendsparksplit cannot spend Spark assets: ") + name_);
             CAmount nAmount(0);
             if (amountObj.exists("amount"))
                 nAmount = AmountFromValue(amountObj["amount"]);
@@ -6061,7 +6212,8 @@ UniValue sendsparkmany(const JSONRPCRequest& request)
             "      \"address\": amount  (numeric or string) Transparent address, Spark address, or @sparkname\n"
             "      ,...\n"
             "    }\n"
-            "3. \"comment\"             (string, optional) Stored as the memo on Spark outputs\n"
+            "3. \"comment\"             (string, optional) Memo for a testnet Spark address (st...) or @sparkname.\n"
+            "                         At most 31 bytes. A mainnet Spark address does not receive it.\n"
             "4. subtractfeefrom       (array, optional) Addresses whose amount pays the fee.\n"
             "                         Recipients listed here receive less FIRO. Otherwise the sender pays the fee.\n"
             "    [\n"
@@ -6154,18 +6306,11 @@ UniValue sendsparkmany(const JSONRPCRequest& request)
         addressParams.push_back(Pair("amount", ValueFromAmount(nAmount)));
         addressParams.push_back(Pair("subtractFee", fSubtractFeeFromAmount));
         
-        // Add global comment as memo for Spark addresses (similar to sendtoaddress behavior)
+        // The comment is a memo only for a testnet Spark address or a Spark name.
         if (!comment.empty()) {
-            bool isSparkAddress = !name_.empty() && name_[0] == '@';
-            if (!isSparkAddress) {
-                try {
-                    spark::Address sparkAddress(spark::Params::get_default());
-                    isSparkAddress = sparkAddress.decode(name_) == spark::GetNetworkType();
-                } catch (const std::exception&) {
-                }
-            }
-
-            if (isSparkAddress) {
+            const bool isSparkName = !name_.empty() && name_[0] == '@';
+            const bool isTestnetSpark = name_.size() >= 2 && name_.compare(0, 2, "st") == 0;
+            if (isSparkName || isTestnetSpark) {
                 addressParams.push_back(Pair("memo", comment));
                 LogPrintf("sendsparkmany: Added comment as memo for Spark address %s: %s\n", name_, comment);
             }

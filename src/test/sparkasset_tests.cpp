@@ -896,6 +896,12 @@ BOOST_AUTO_TEST_CASE(parse_asset_amount_accepts_consensus_maximum)
     BOOST_CHECK(spark::ParseAssetAmount("1.5e1", 2, amount));
     BOOST_CHECK_EQUAL(amount, 1500);
 
+    BOOST_CHECK(spark::ParseAssetAmount("1844674407370955161", 0, amount));
+    BOOST_CHECK_EQUAL(amount, 1844674407370955161LL);
+    BOOST_CHECK(!spark::ParseAssetAmount("18446744073709551616", 0, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("18446744073709551617", 0, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("18446744073709551617", 8, amount));
+    BOOST_CHECK(!spark::ParseAssetAmount("18446744073709551619", 0, amount));
     BOOST_CHECK(!spark::ParseAssetAmount("90000000000.00000001", 8, amount));
     BOOST_CHECK(!spark::ParseAssetAmount("9000000000000000001", 0, amount));
     BOOST_CHECK(!spark::ParseAssetAmount("1.555", 2, amount));
@@ -905,8 +911,9 @@ BOOST_AUTO_TEST_CASE(parse_asset_amount_accepts_consensus_maximum)
     BOOST_CHECK(!spark::ParseAssetAmount("", 8, amount));
     BOOST_CHECK(!spark::ParseAssetAmount("-1", 0, amount));
     BOOST_CHECK(!spark::ParseAssetAmount("01", 0, amount));
+    amount = 7;
     BOOST_CHECK(!spark::ParseAssetAmount("1.", 0, amount));
-    BOOST_CHECK_EQUAL(amount, 0);
+    BOOST_CHECK_EQUAL(amount, 7);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

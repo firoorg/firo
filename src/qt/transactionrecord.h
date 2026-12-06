@@ -108,13 +108,17 @@ public:
     static const int RecommendedNumConfirmations = 2;
 
     TransactionRecord():
-            hash(), time(0), type(Other), address(""), debit(0), credit(0), idx(0)
+            hash(), time(0), type(Other), address(""), debit(0), credit(0),
+            hasAssetAmount(false), assetOutgoing(false), assetAmount(0), assetPrecision(0),
+            idx(0)
     {
     }
 
     TransactionRecord(uint256 _hash, qint64 _time):
             hash(_hash), time(_time), type(Other), address(""), debit(0),
-            credit(0), idx(0)
+            credit(0),
+            hasAssetAmount(false), assetOutgoing(false), assetAmount(0), assetPrecision(0),
+            idx(0)
     {
     }
 
@@ -122,6 +126,7 @@ public:
                 Type _type, const std::string &_address,
                 const CAmount& _debit, const CAmount& _credit):
             hash(_hash), time(_time), type(_type), address(_address), debit(_debit), credit(_credit),
+            hasAssetAmount(false), assetOutgoing(false), assetAmount(0), assetPrecision(0),
             idx(0)
     {
     }
@@ -140,6 +145,15 @@ public:
     CAmount debit;
     CAmount credit;
     std::string pcode;
+    /** Asset quantity, shown with assetSymbol instead of as FIRO. */
+    bool hasAssetAmount;
+    bool assetOutgoing;
+    uint64_t assetAmount;
+    int assetPrecision;
+    std::string assetSymbol;
+
+    /** @return The asset quantity with its symbol, or empty when this row is FIRO. */
+    QString formatAssetAmount() const;
     /**@}*/
 
     /** Subtransaction index, for sort key */

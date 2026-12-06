@@ -64,7 +64,18 @@ class SparkAssetTest(BitcoinTestFramework):
         if nft:
             payload["isNFT"] = True
             payload["identifier"] = identifier
-        txid = self.nodes[0].createsparkasset(payload)
+        result = self.nodes[0].createsparkasset(payload)
+        length = len(symbol)
+        if length == 1:
+            fee = Decimal(1000)
+        elif length == 2:
+            fee = Decimal(100)
+        elif length <= 5:
+            fee = Decimal(10)
+        else:
+            fee = Decimal(1)
+        assert_equal(result["fee"], fee)
+        txid = result["txid"]
         assert_equal(self.sent_category(txid), "spatsregister")
         return txid
 

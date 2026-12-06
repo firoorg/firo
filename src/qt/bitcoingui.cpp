@@ -1472,6 +1472,7 @@ void BitcoinGUI::setWalletActionsEnabled(bool enabled)
     receiveCoinsMenuAction->setEnabled(enabled);
     historyAction->setEnabled(enabled);
     sparkNamesAction->setEnabled(enabled);
+    assetsAction->setEnabled(enabled);
     masternodeAction->setEnabled(enabled);
     encryptWalletAction->setEnabled(enabled);
     backupWalletAction->setEnabled(enabled);
@@ -1945,23 +1946,28 @@ void BitcoinGUI::showEvent(QShowEvent *event)
 }
 
 #ifdef ENABLE_WALLET
-void BitcoinGUI::incomingTransaction(const QString& date, int unit, const CAmount& amount, const QString& type, const QString& address, const QString& label)
+void BitcoinGUI::incomingTransaction(const QString& date, int unit, const CAmount& amount, const QString& type, const QString& address, const QString& label, const QString& formattedAmount)
 {
     // Suppress historical transactions during catch-up after restart or sleep.
     if (!masternodeSync.IsBlockchainSynced() || blockchainSyncInProgress()) {
         return;
     }
+    const QString shownAmount = formattedAmount.isEmpty()
+        ? BitcoinUnits::formatWithUnit(unit, amount, true)
+        : formattedAmount;
     // On new transaction, make an info balloon
     QString msg = tr("Date: %1\n").arg(date) +
-                  tr("Amount: %1\n").arg(BitcoinUnits::formatWithUnit(unit, amount, true)) +
+                  tr("Amount: %1\n").arg(shownAmount) +
                   tr("Type: %1\n").arg(type);
     if (!label.isEmpty())
         msg += tr("Label: %1\n").arg(label);
     else if (!address.isEmpty())
         msg += tr("Address: %1\n").arg(address);
 
-    // Declare before lambda to ensure they're in scope
-    QString title = (amount < 0) ? tr("Sent transaction") : tr("Incoming transaction");
+    // Declare before lambda to ensure they're in scope.
+    // Asset rows keep the FIRO amount at 0, so the title follows the amount text.
+    const bool sent = shownAmount.startsWith(QLatin1Char('-')) || shownAmount.startsWith(QLatin1String("[-"));
+    QString title = sent ? tr("Sent transaction") : tr("Incoming transaction");
     QString finalMsg = msg;
 
     QMetaObject::invokeMethod(this, [this, title, finalMsg]() {

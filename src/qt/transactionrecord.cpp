@@ -12,6 +12,7 @@
 #include "timedata.h"
 #include "wallet/wallet.h"
 #include "spark/state.h"
+#include "spark/sparkwallet.h"
 #include "bip47/bip47utils.h"
 
 #include <stdint.h>
@@ -31,6 +32,50 @@ bool TransactionRecord::showTransaction(const CWalletTx &wtx)
         }
     }
     return true;
+}
+
+static void AttachAssetAmount(TransactionRecord& record, std::uint64_t raw, std::uint64_t assetType, std::uint64_t identifier, bool outgoing)
+{
+    record.hasAssetAmount = true;
+    record.assetOutgoing = outgoing;
+    record.assetAmount = raw;
+    record.assetPrecision = 0;
+    record.assetSymbol.clear();
+    if (assetType == 0)
+        return;
+    LOCK(cs_main);
+    const auto entry = spark::CSparkState::GetState()->GetAssetState().Get(assetType);
+    if (!entry)
+        return;
+    record.assetPrecision = entry->precision > 8 ? 8 : static_cast<int>(entry->precision);
+    record.assetSymbol = entry->symbol;
+}
+
+QString TransactionRecord::formatAssetAmount() const
+{
+    if (!hasAssetAmount)
+        return QString();
+    int precision = assetPrecision;
+    if (precision < 0)
+        precision = 0;
+    if (precision > 8)
+        precision = 8;
+    QString text;
+    if (precision == 0) {
+        text = QString::number(static_cast<qulonglong>(assetAmount));
+    } else {
+        std::uint64_t scale = 1;
+        for (int i = 0; i < precision; ++i)
+            scale *= 10;
+        text = QString::number(static_cast<qulonglong>(assetAmount / scale)) +
+            QLatin1Char('.') +
+            QString::number(static_cast<qulonglong>(assetAmount % scale)).rightJustified(precision, QLatin1Char('0'));
+    }
+    if (assetOutgoing)
+        text.prepend(QLatin1Char('-'));
+    if (!assetSymbol.empty())
+        text += QLatin1Char(' ') + QString::fromStdString(assetSymbol);
+    return text;
 }
 
 /*
@@ -78,10 +123,42 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const CWallet *
         if (wtx.tx->IsSpatsMint()) {
             rec.type = TransactionRecord::SpatsMint;
             rec.address = "Spats Mint";
+            for (const CTxOut& txout : wtx.tx->vout) {
+                if (!txout.scriptPubKey.IsSpatsMint())
+                    continue;
+                try {
+                    spark::MintTransaction mint(spark::Params::get_default());
+                    spark::OwnershipProof proof;
+                    spark::ParseSpatsMintTransaction(txout.scriptPubKey, mint, proof, nullptr);
+                    std::vector<spark::Coin> coins;
+                    mint.getCoins(coins);
+                    if (coins.empty())
+                        continue;
+                    const auto mintedType = spark::GetSpatsScalarAsUint64(coins[0].a);
+                    const auto mintedId = spark::GetSpatsScalarAsUint64(coins[0].iota);
+                    if (mintedType && mintedId)
+                        AttachAssetAmount(rec, coins[0].v, *mintedType, *mintedId, nDebit > 0);
+                } catch (const std::exception&) {
+                }
+                break;
+            }
         }
         else if (wtx.tx->HasSpatsBurn()) {
             rec.type = TransactionRecord::SpatsBurn;
             rec.address = "Spats Burn";
+            for (const CTxOut& txout : wtx.tx->vout) {
+                if (!txout.scriptPubKey.IsSpatsBurn())
+                    continue;
+                std::pair<Scalar, Scalar> assetId;
+                CAmount amount = 0;
+                if (!spark::ParseSpatsBurn(txout.scriptPubKey, assetId, amount) || amount < 0)
+                    continue;
+                const auto burnedType = spark::GetSpatsScalarAsUint64(assetId.first);
+                const auto burnedId = spark::GetSpatsScalarAsUint64(assetId.second);
+                if (burnedType && burnedId)
+                    AttachAssetAmount(rec, static_cast<std::uint64_t>(amount), *burnedType, *burnedId, true);
+                break;
+            }
         }
         parts.append(rec);
         return parts;
@@ -211,13 +288,23 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const CWallet *
                     } catch (std::invalid_argument&) {
                         ok = false;
                     }
-                    if (ok) {
+                    if (ok && pwalletMain && pwalletMain->sparkWallet) {
                         coin.setSerialContext(spark::getSerialContext(*wtx.tx));
                         spark::Address addr = pwalletMain->sparkWallet->getMyCoinAddress(coin);
                         unsigned char network = spark::GetNetworkType();
                         sub.address = addr.encode(network);
-                        CAmount amount = pwalletMain->sparkWallet->getMyCoinV(coin);
-                        sub.credit = amount;
+                        if (const auto data = pwalletMain->sparkWallet->identifyOwnedCoin(coin)) {
+                            const auto assetType = spark::GetSpatsScalarAsUint64(data->a);
+                            const auto identifier = spark::GetSpatsScalarAsUint64(data->iota);
+                            if (assetType && *assetType != 0) {
+                                AttachAssetAmount(sub, data->v, *assetType, identifier ? *identifier : 0, false);
+                                sub.credit = 0;
+                            } else {
+                                sub.credit = data->v;
+                            }
+                        } else {
+                            sub.credit = pwalletMain->sparkWallet->getMyCoinV(coin);
+                        }
                     }
                 } else
                 {
@@ -304,16 +391,11 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const CWallet *
             // Debit
             //
             CAmount nTxFee = nDebit - wtx.tx->GetValueOut();
+            const bool privateSpend = wtx.tx->IsSparkSpend() || spark::IsSpatsSpendTransaction(*wtx.tx);
 
-            if (wtx.tx->IsSparkSpend() && wtx.tx->vin.size() > 0) {
+            if (privateSpend && wtx.tx->vin.size() > 0) {
                 try {
-                    if (!wtx.tx->vin.empty() &&
-                        !wtx.tx->vin[0].scriptSig.empty() &&
-                        wtx.tx->vin[0].scriptSig[0] == OP_SPATSSPEND) {
-                        nTxFee = spark::GetSparkFee(*wtx.tx);
-                    } else {
-                        nTxFee = spark::GetSparkSpendFee(*wtx.tx);
-                    }
+                    nTxFee = spark::GetSparkFee(*wtx.tx);
                 }
                 catch (...) {
                     //do nothing
@@ -347,12 +429,11 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const CWallet *
                         sub.type = TransactionRecord::SendToPcode;
                         sub.pcode = std::get<1>(*pcode).toString();
                     }
-                    if(wtx.tx->IsSparkSpend())
+                    if(privateSpend)
                     {
-                        const bool spatsSpend = !wtx.tx->vin.empty() &&
-                            !wtx.tx->vin[0].scriptSig.empty() &&
-                            wtx.tx->vin[0].scriptSig[0] == OP_SPATSSPEND;
-                        sub.type = spatsSpend ? TransactionRecord::SpatsSpend : TransactionRecord::SpendSparkTo;
+                        sub.type = spark::IsSpatsSpendTransaction(*wtx.tx)
+                            ? TransactionRecord::SpatsSpend
+                            : TransactionRecord::SpendSparkTo;
                     }
                 }
                 else if(wtx.tx->IsZerocoinMint() || wtx.tx->IsSigmaMint() || wtx.tx->IsLelantusMint())
@@ -366,12 +447,11 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const CWallet *
                         sub.address = output.address;
                     }
                 }
-                else if(wtx.tx->IsSparkSpend())
+                else if(privateSpend)
                 {
-                    const bool spatsSpend = !wtx.tx->vin.empty() &&
-                        !wtx.tx->vin[0].scriptSig.empty() &&
-                        wtx.tx->vin[0].scriptSig[0] == OP_SPATSSPEND;
-                    sub.type = spatsSpend ? TransactionRecord::SpatsSpend : TransactionRecord::SpendSparkTo;
+                    sub.type = spark::IsSpatsSpendTransaction(*wtx.tx)
+                        ? TransactionRecord::SpatsSpend
+                        : TransactionRecord::SpendSparkTo;
                     if(wallet->GetSparkOutputTx(txout.scriptPubKey, output)) {
                         sub.address = output.address;
                     }
@@ -383,21 +463,26 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const CWallet *
                     sub.address = mapValue["to"];
                 }
 
-                CAmount nValue = 0;
                 const bool assetOutput = output.assetType != 0 || output.identifier != 0;
-                if(wtx.tx->IsSparkSpend() && wallet->validateSparkAddress(output.address))
-                {
-                    nValue = output.amount;
+                if (assetOutput && output.amount >= 0) {
+                    AttachAssetAmount(sub, static_cast<std::uint64_t>(output.amount), output.assetType, output.identifier, true);
+                    sub.debit = 0;
                 } else {
-                    nValue = txout.nValue;
+                    CAmount nValue = 0;
+                    if(privateSpend && wallet->validateSparkAddress(output.address))
+                    {
+                        nValue = output.amount;
+                    } else {
+                        nValue = txout.nValue;
+                    }
+                    // The fee is FIRO. Do not add it to a raw asset amount.
+                    if (nTxFee > 0)
+                    {
+                        nValue += nTxFee;
+                        nTxFee = 0;
+                    }
+                    sub.debit = -nValue;
                 }
-                // The fee is FIRO. Do not add it to a raw asset amount.
-                if (nTxFee > 0 && !assetOutput)
-                {
-                    nValue += nTxFee;
-                    nTxFee = 0;
-                }
-                sub.debit = -nValue;
                 parts.append(sub);
             }
             if (nTxFee > 0) {
@@ -409,11 +494,42 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const CWallet *
         }
         else
         {
-            //
-            // Mixed debit transaction, can't break down payees
-            //
-            parts.append(TransactionRecord(hash, nTime, TransactionRecord::Other, "", nNet, 0));
-            parts.last().involvesWatchAddress = involvesWatchAddress;
+            // A received asset coin has no FIRO value, so nNet stays 0 and the
+            // credit branch above never runs.
+            bool recordedAsset = false;
+            if (pwalletMain && pwalletMain->sparkWallet) {
+                for (unsigned int i = 0; i < wtx.tx->vout.size(); ++i) {
+                    const CTxOut& txout = wtx.tx->vout[i];
+                    if (!txout.scriptPubKey.IsSparkMint() && !txout.scriptPubKey.IsSparkSMint() && !txout.scriptPubKey.IsSpatsMint())
+                        continue;
+                    if (!wallet->IsMine(txout, *wtx.tx))
+                        continue;
+                    spark::Coin coin(spark::Params::get_default());
+                    try {
+                        spark::ParseSparkMintCoin(txout.scriptPubKey, coin);
+                        coin.setSerialContext(spark::getSerialContext(*wtx.tx));
+                        const auto data = pwalletMain->sparkWallet->identifyOwnedCoin(coin);
+                        if (!data)
+                            continue;
+                        const auto assetType = spark::GetSpatsScalarAsUint64(data->a);
+                        const auto identifier = spark::GetSpatsScalarAsUint64(data->iota);
+                        if (!assetType || *assetType == 0)
+                            continue;
+                        TransactionRecord sub(hash, nTime);
+                        sub.idx = static_cast<int>(i);
+                        sub.type = TransactionRecord::RecvSpark;
+                        sub.address = pwalletMain->sparkWallet->getMyCoinAddress(coin).encode(spark::GetNetworkType());
+                        AttachAssetAmount(sub, data->v, *assetType, identifier ? *identifier : 0, false);
+                        parts.append(sub);
+                        recordedAsset = true;
+                    } catch (const std::exception&) {
+                    }
+                }
+            }
+            if (!recordedAsset) {
+                parts.append(TransactionRecord(hash, nTime, TransactionRecord::Other, "", nNet, 0));
+                parts.last().involvesWatchAddress = involvesWatchAddress;
+            }
         }
     }
 

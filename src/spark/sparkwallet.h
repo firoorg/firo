@@ -120,6 +120,8 @@ public:
     bool isMine(const std::vector<GroupElement>& lTags) const;
 
     CAmount getMyCoinV(spark::Coin coin) const;
+    /** Decrypt a coin this wallet can see. Empty when the coin is not ours. */
+    std::optional<spark::IdentifiedCoinData> identifyOwnedCoin(spark::Coin coin) const;
     CAmount getMySpendAmount(const std::vector<GroupElement>& lTags) const;
     bool getMyCoinIsChange(spark::Coin coin) const;
     spark::Address getMyCoinAddress(spark::Coin coin) const;

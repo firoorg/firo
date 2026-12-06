@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <map>
+#include <string>
 #include <utility>
 
 class ClientModel;
@@ -23,6 +24,7 @@ class QLineEdit;
 class QPushButton;
 class QTableWidget;
 class QTextEdit;
+class QTimer;
 class QWidget;
 QT_END_NAMESPACE
 
@@ -36,6 +38,9 @@ public:
 
     void setModel(WalletModel *model);
     void setClientModel(ClientModel *clientModel);
+
+protected:
+    void showEvent(QShowEvent* event) override;
 
 private Q_SLOTS:
     void applyCreateFieldState();
@@ -74,6 +79,7 @@ private:
     ClientModel *clientModel;
     WalletModel *model;
     bool assetsRefreshScheduled;
+    QTimer *syncRefreshTimer;
 
     QCheckBox *fungible;
     QLineEdit *symbol;
@@ -105,6 +111,10 @@ private:
     QPushButton *createdFilters[2];
     int createdFilter;
     bool createdSelectionShown;
+    int activityCacheHeight;
+    int activityCacheWalletSize;
+    uint64_t activityCacheState;
+    QString activityCacheSymbol;
     QTableWidget *activityTable;
     QLabel *activityEmpty;
     QLabel *activitySubtitle;
@@ -113,6 +123,8 @@ private:
     QLabel *portfolioCount;
     QWidget *portfolioEmpty;
     QLabel *portfolioDetails[9];
+    /** Admin address to "this wallet controls it". Cleared when the wallet changes. */
+    mutable std::map<std::string, bool> adminOwnership;
 
     bool walletControlsAddress(const std::string& admin) const;
     void showReceiveAddress(const QString& symbol, const QString& name);

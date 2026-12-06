@@ -8,6 +8,7 @@
 #include "bitcoinunits.h"
 #include "chainparams.h"
 #include "clientmodel.h"
+#include "guiconstants.h"
 #include "guitheme.h"
 #include "guiutil.h"
 #include "optionsmodel.h"
@@ -38,6 +39,7 @@
 #include <QPixmap>
 #include <QPolygon>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QSizePolicy>
 #include <QSplitter>
 #include <QTableWidget>
@@ -75,12 +77,19 @@ std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> availableAssetB
             },
             [&coins](const CSparkMintMeta& meta) { coins.push_back(meta); });
         const std::set<COutPoint> lockedCoins = pwalletMain->setLockedCoins;
-        coins.remove_if([&lockedCoins](const CSparkMintMeta& coin) {
-            COutPoint outPoint;
-            if (!spark::GetOutPoint(outPoint, coin.coin))
-                return true;
-            return lockedCoins.contains(outPoint);
-        });
+        if (!lockedCoins.empty()) {
+            coins.remove_if([&lockedCoins](const CSparkMintMeta& coin) {
+                const auto found = pwalletMain->mapWallet.find(coin.txid);
+                if (found == pwalletMain->mapWallet.end() || !found->second.tx)
+                    return true;
+                CBlock block;
+                block.vtx.assign(1, found->second.tx);
+                COutPoint outPoint;
+                if (!spark::GetOutPointFromBlock(outPoint, coin.coin, block))
+                    return true;
+                return lockedCoins.contains(outPoint);
+            });
+        }
     }
     for (const CSparkMintMeta& coin : coins) {
         const auto type = coin.GetAssetType();
@@ -179,6 +188,7 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     clientModel(nullptr),
     model(nullptr),
     assetsRefreshScheduled(false),
+    syncRefreshTimer(nullptr),
     fungible(nullptr),
     symbol(nullptr),
     name(nullptr),
@@ -209,6 +219,9 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     createdFilters{nullptr, nullptr},
     createdFilter(0),
     createdSelectionShown(false),
+    activityCacheHeight(-1),
+    activityCacheWalletSize(-1),
+    activityCacheState(0),
     activityTable(nullptr),
     activityEmpty(nullptr),
     activitySubtitle(nullptr),
@@ -355,6 +368,7 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
         caption->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         portfolioDetails[i] = new QLabel(QStringLiteral("—"), row);
         auto *value = portfolioDetails[i];
+        value->setTextFormat(Qt::PlainText);
         value->setWordWrap(true);
         value->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         value->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -854,12 +868,19 @@ void AssetsPage::applyTheme()
         repolish(child);
 }
 
+void AssetsPage::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    scheduleRefreshAssets();
+}
+
 void AssetsPage::setModel(WalletModel *model_)
 {
     if (model)
         disconnect(model, &WalletModel::balanceChanged, this, nullptr);
 
     model = model_;
+    adminOwnership.clear();
     if (model) {
         connect(model, &WalletModel::balanceChanged, this, [this] {
             scheduleRefreshAssets();
@@ -897,6 +918,22 @@ void AssetsPage::setClientModel(ClientModel *clientModel_)
 
 void AssetsPage::scheduleRefreshAssets()
 {
+    if (!isVisible()) {
+        if (syncRefreshTimer)
+            syncRefreshTimer->stop();
+        return;
+    }
+    if (clientModel && clientModel->inInitialBlockDownload()) {
+        if (!syncRefreshTimer) {
+            syncRefreshTimer = new QTimer(this);
+            connect(syncRefreshTimer, &QTimer::timeout, this, &AssetsPage::scheduleRefreshAssets);
+        }
+        if (!syncRefreshTimer->isActive())
+            syncRefreshTimer->start(MODEL_UPDATE_DELAY);
+        return;
+    }
+    if (syncRefreshTimer)
+        syncRefreshTimer->stop();
     if (assetsRefreshScheduled || !createdAssetsTable)
         return;
     assetsRefreshScheduled = true;
@@ -910,18 +947,27 @@ bool AssetsPage::walletControlsAddress(const std::string& admin) const
 {
     if (!model || !model->getWallet() || !model->getWallet()->sparkWallet)
         return false;
+    const auto cached = adminOwnership.find(admin);
+    if (cached != adminOwnership.end())
+        return cached->second;
+
+    bool owned = false;
     CWallet* wallet = model->getWallet();
     try {
         spark::Address sparkAdmin(spark::Params::get_default());
-        if (sparkAdmin.decode(admin) == spark::GetNetworkType())
-            return wallet->sparkWallet->isAddressMine(sparkAdmin);
+        if (sparkAdmin.decode(admin) == spark::GetNetworkType()) {
+            owned = wallet->sparkWallet->isAddressMine(sparkAdmin);
+            adminOwnership.emplace(admin, owned);
+            return owned;
+        }
     } catch (const std::exception&) {
     }
     CBitcoinAddress address(admin);
     CKeyID keyID;
-    if (!address.IsValid() || !address.GetKeyID(keyID))
-        return false;
-    return wallet->IsMine(CTxOut(0, GetScriptForDestination(address.Get()))) & ISMINE_SPENDABLE;
+    if (address.IsValid() && address.GetKeyID(keyID))
+        owned = wallet->IsMine(CTxOut(0, GetScriptForDestination(address.Get()))) & ISMINE_SPENDABLE;
+    adminOwnership.emplace(admin, owned);
+    return owned;
 }
 
 void AssetsPage::refreshAssets()
@@ -1101,7 +1147,6 @@ void AssetsPage::refreshAssets()
             createdAssetsTable->setItem(i, column, cell);
         }
     }
-    createdAssetsTable->blockSignals(false);
     if (!selectedSymbol.isEmpty()) {
         for (int i = 0; i < createdAssetsTable->rowCount(); ++i) {
             const QTableWidgetItem* restored = createdAssetsTable->item(i, 0);
@@ -1111,6 +1156,7 @@ void AssetsPage::refreshAssets()
             }
         }
     }
+    createdAssetsTable->blockSignals(false);
 
     applyCreatedFilter(true);
     refreshPortfolio(balances);
@@ -1382,6 +1428,7 @@ void AssetsPage::refreshActivity()
         activityEmpty->setText(tr("Select an asset above to see its activity."));
         activityEmpty->show();
         createdSelectionShown = false;
+        activityCacheHeight = -1;
         return;
     }
     createdSelectionShown = true;
@@ -1402,6 +1449,19 @@ void AssetsPage::refreshActivity()
     const std::string symbolNorm = spark::NormalizeSymbol(symbol.toStdString());
     {
         LOCK2(cs_main, model->getWallet()->cs_wallet);
+        const int walletSize = static_cast<int>(model->getWallet()->mapWallet.size());
+        const int height = chainActive.Height();
+        uint64_t state = 0;
+        for (const auto& entry : model->getWallet()->mapWallet) {
+            state ^= entry.first.GetCheapHash() ^ entry.second.hashBlock.GetCheapHash() ^
+                static_cast<uint64_t>(static_cast<uint32_t>(entry.second.nIndex));
+        }
+        if (activityCacheSymbol == symbol && activityCacheWalletSize == walletSize && activityCacheHeight == height && activityCacheState == state)
+            return;
+        activityCacheSymbol = symbol;
+        activityCacheWalletSize = walletSize;
+        activityCacheHeight = height;
+        activityCacheState = state;
         for (const auto& entry : model->getWallet()->mapWallet) {
             const CWalletTx& wtx = entry.second;
             if (wtx.isAbandoned() || !wtx.tx)
@@ -1609,6 +1669,8 @@ void AssetsPage::mintSelectedAsset()
     amountEdit->setPlaceholderText(tr("Amount in the asset's decimal places"));
     if (!nft)
         layout->addRow(tr("Amount"), amountEdit);
+    else
+        amountEdit->hide();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     layout->addRow(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -1777,6 +1839,8 @@ void AssetsPage::sendSelectedAsset()
     amountEdit->setPlaceholderText(tr("Amount in the asset's decimal places"));
     if (!nft)
         layout->addRow(tr("Amount"), amountEdit);
+    else
+        amountEdit->hide();
     layout->addRow(tr("Your balance"), new QLabel(nft ? tr("1 NFT") : FormatAssetUnits(balance, precision), &dialog));
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     layout->addRow(buttons);
@@ -2226,9 +2290,11 @@ void AssetsPage::editSelectedAsset()
     layout->addWidget(symbolLabel);
     auto *form = new QFormLayout();
     auto *nameEdit = new QLineEdit(currentName, &dialog);
-    auto *descriptionEdit = new QTextEdit(currentDescription, &dialog);
+    auto *descriptionEdit = new QTextEdit(&dialog);
+    descriptionEdit->setPlainText(currentDescription);
     descriptionEdit->setMinimumHeight(80);
-    auto *metadataEdit = new QTextEdit(currentMetadata, &dialog);
+    auto *metadataEdit = new QTextEdit(&dialog);
+    metadataEdit->setPlainText(currentMetadata);
     metadataEdit->setMinimumHeight(80);
     metadataEdit->setPlaceholderText(tr("JSON object or array, or empty"));
     form->addRow(tr("Name"), nameEdit);
@@ -2332,7 +2398,11 @@ void AssetsPage::editSelectedAsset()
     question.append("<br /><br />");
     question.append(tr("Symbol: %1").arg("<b>" + GUIUtil::HtmlEscape(symbolText) + "</b>"));
     question.append("<br />");
-    question.append(tr("%1: %2").arg(label, BitcoinUnits::formatHtmlWithUnit(unit, fee)));
+    question.append(tr("%1: %2").arg(label, "<b>" + GUIUtil::HtmlEscape(QString::fromStdString(value)) + "</b>"));
+    question.append("<br /><span style='font-weight: 700;'>");
+    question.append(BitcoinUnits::formatHtmlWithUnit(unit, fee));
+    question.append("</span> ");
+    question.append(tr("added as transaction fee"));
 
     SendConfirmationDialog confirmationDialog(tr("Confirm asset edit"), question, SEND_CONFIRM_DELAY, this);
     confirmationDialog.exec();

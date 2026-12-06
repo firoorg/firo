@@ -835,6 +835,15 @@ CAmount CSparkWallet::getMyCoinV(spark::Coin coin) const {
     return v;
 }
 
+std::optional<spark::IdentifiedCoinData> CSparkWallet::identifyOwnedCoin(spark::Coin coin) const
+{
+    try {
+        return coin.identify(viewKey);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 bool CSparkWallet::getMyCoinIsChange(spark::Coin coin) const {
     {
         LOCK(cs_spark_wallet);

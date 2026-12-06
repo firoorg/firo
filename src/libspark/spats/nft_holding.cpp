@@ -94,9 +94,13 @@ NftHoldingProof ProveNftHolding(
     return proof;
 }
 
-bool VerifyNftHolding(const Params* params, const NftHoldingProof& proof, const std::vector<unsigned char>& message)
+bool VerifyNftHolding(
+    const Params* params,
+    const NftHoldingProof& proof,
+    const std::vector<unsigned char>& message,
+    const NftHoldingLedger& onLedger)
 {
-    if (!params || proof.T.isInfinity() || proof.As.isInfinity() || proof.At.isInfinity() || proof.Am.isInfinity())
+    if (!params || !onLedger || proof.T.isInfinity() || proof.As.isInfinity() || proof.At.isInfinity() || proof.Am.isInfinity())
         return false;
 
     const Scalar challenge = Challenge(params, proof, message);
@@ -114,7 +118,9 @@ bool VerifyNftHolding(const Params* params, const NftHoldingProof& proof, const 
         (params->get_G() * Scalar(uint64_t(1))).inverse();
     const GroupElement value_right = proof.Am + value_statement * challenge;
     const GroupElement value_left = params->get_H() * proof.tm;
-    return serial_left == serial_right && tag_left == tag_right && value_left == value_right;
+    if (!(serial_left == serial_right && tag_left == tag_right && value_left == value_right))
+        return false;
+    return onLedger(proof.S, proof.C);
 }
 
 }

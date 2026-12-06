@@ -3,6 +3,8 @@
 
 #include "../params.h"
 
+#include <functional>
+
 namespace spark {
 
 /**
@@ -10,7 +12,8 @@ namespace spark {
  * The statement is the coin serial commitment S, value commitment C, link tag T,
  * and the claimed asset type and identifier. The proof shows C opens to value 1
  * and that T is the tag of S. It is bound to a message.
- * A verifier must also check that S and C are on its ledger and that T is unspent.
+ * A verifier must check that the pair (S, C) is one ledger coin and that T is unspent.
+ * The serial and value are opened by different responses, so separate lookups of S and C are not enough.
  */
 class NftHoldingProof {
 public:
@@ -59,8 +62,18 @@ NftHoldingProof ProveNftHolding(
     const Scalar& value_mask,
     const std::vector<unsigned char>& message);
 
-/** Check the proof against its statement and message. Does not consult the ledger. */
-bool VerifyNftHolding(const Params* params, const NftHoldingProof& proof, const std::vector<unsigned char>& message);
+/** True when this serial and this value commitment are one coin on the caller's ledger. */
+using NftHoldingLedger = std::function<bool(const GroupElement& serial, const GroupElement& commitment)>;
+
+/**
+ * Check the proof against its statement and message.
+ * Returns false unless onLedger accepts this proof's (S, C) as one coin.
+ */
+bool VerifyNftHolding(
+    const Params* params,
+    const NftHoldingProof& proof,
+    const std::vector<unsigned char>& message,
+    const NftHoldingLedger& onLedger);
 
 }
 

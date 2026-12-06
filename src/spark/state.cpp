@@ -2670,7 +2670,8 @@ bool GetOutPointFromBlock(COutPoint& outPoint, const spark::Coin& coin, const CB
         uint32_t nIndex = 0;
         for (const CTxOut &txout : tx->vout) {
             if (txout.scriptPubKey.IsSparkMint() || txout.scriptPubKey.IsSpatsMint() ||
-                    (txout.scriptPubKey.IsSparkSMint() && tx->IsSparkSpend())) {
+                    (txout.scriptPubKey.IsSparkSMint() &&
+                        (tx->IsSparkSpend() || IsSpatsSpendTransaction(*tx)))) {
                 try {
                     ParseSparkMintCoin(txout.scriptPubKey, txCoin);
                 }

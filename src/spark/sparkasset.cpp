@@ -107,7 +107,8 @@ bool ParseAssetAmount(const std::string& value, int precision, CAmount& amount)
     const std::uint64_t limit = static_cast<std::uint64_t>(MAX_ASSET_MONEY);
     std::uint64_t raw = 0;
     const auto addDigit = [&](unsigned digit) {
-        if (raw > std::numeric_limits<std::uint64_t>::max() / 10)
+        const std::uint64_t ceiling = std::numeric_limits<std::uint64_t>::max();
+        if (raw > ceiling / 10 || (raw == ceiling / 10 && digit > ceiling % 10))
             return false;
         raw = raw * 10 + digit;
         return true;

@@ -579,6 +579,12 @@ QString TransactionTableModel::formatTxToAddress(const TransactionRecord *wtx, b
     case TransactionRecord::RecvSpark:
     case TransactionRecord::MintSparkTo:
     case TransactionRecord::SpendSparkTo:
+    case TransactionRecord::SpatsMint:
+    case TransactionRecord::SpatsBurn:
+    case TransactionRecord::SpatsRegister:
+    case TransactionRecord::SpatsModify:
+    case TransactionRecord::SpatsTransfer:
+    case TransactionRecord::SpatsSpend:
         return lookupAddress(wtx, tooltip) + watchAddress;
     case TransactionRecord::SendToOther:
         return QString::fromStdString(wtx->address) + watchAddress;
@@ -619,7 +625,15 @@ QVariant TransactionTableModel::addressColor(const TransactionRecord *wtx) const
 
 QString TransactionTableModel::formatTxAmount(const TransactionRecord *wtx, bool showUnconfirmed, BitcoinUnits::SeparatorStyle separators) const
 {
-    QString str = BitcoinUnits::format(walletModel->getOptionsModel()->getDisplayUnit(), wtx->credit + wtx->debit, false, separators);
+    const int unit = walletModel->getOptionsModel()->getDisplayUnit();
+    QString str = wtx->hasAssetAmount
+        ? wtx->formatAssetAmount()
+        : BitcoinUnits::format(unit, wtx->credit + wtx->debit, false, separators);
+    if (wtx->hasAssetAmount && wtx->credit + wtx->debit != 0) {
+        str += QLatin1String(" (") + tr("fee") + QLatin1Char(' ')
+            + BitcoinUnits::formatWithUnit(unit, wtx->credit + wtx->debit, false, separators)
+            + QLatin1Char(')');
+    }
     if(showUnconfirmed)
     {
         if(!wtx->status.countsForBalance)

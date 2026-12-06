@@ -1657,7 +1657,9 @@ BOOST_AUTO_TEST_CASE(spats_asset_rpcs)
         }
         UniValue params(UniValue::VARR);
         params.push_back(create);
-        return call(::createsparkasset, params).get_str();
+        const UniValue result = call(::createsparkasset, params);
+        BOOST_CHECK_EQUAL(result["fee"].getValStr(), ValueFromAmount(static_cast<CAmount>(::Params().GetConsensus().nSpatsRegFee[symbol.size()]) * COIN).getValStr());
+        return result["txid"].get_str();
     };
 
     UniValue badFungible(UniValue::VOBJ);
@@ -1817,7 +1819,7 @@ BOOST_AUTO_TEST_CASE(spats_asset_rpcs)
         params, unit.coin.S, unit.coin.C, tag,
         Scalar(uint64_t(fineType)), Scalar(uint64_t(0)),
         serial, spendKey.get_r(), SparkUtils::hash_val(unit.k), unitMessageBytes);
-    BOOST_CHECK(VerifyNftHolding(params, external, unitMessageBytes));
+    BOOST_CHECK(VerifyNftHolding(params, external, unitMessageBytes, [](const GroupElement&, const GroupElement&) { return true; }));
     BOOST_CHECK(sparkState->HasCoinSerialAndCommitment(unit.coin.S, unit.coin.C));
     CDataStream proofStream(SER_NETWORK, PROTOCOL_VERSION);
     proofStream << external;

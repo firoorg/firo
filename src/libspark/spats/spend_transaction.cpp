@@ -1,6 +1,8 @@
 #include "spend_transaction.h"
 #include "../hash.h"
 
+#include <limits>
+
 namespace spats
 {
 
@@ -477,6 +479,12 @@ bool SpendTransaction::verify(
             throw std::invalid_argument("Bad spend transaction semantics");
         }
 
+        // A wrapped f + vout would
+        // authorize more transparent value than the inputs spent.
+        if (tx.vout > 0 && tx.f > std::numeric_limits<uint64_t>::max() - tx.vout) {
+            return false;
+        }
+
         // Store range proof with commitments
         range_proofs_C.emplace_back();
         for (std::size_t j = 0; j < t; j++) {
@@ -624,6 +632,11 @@ bool SpendTransaction::verify(
         }
         rep_statement += (tx.params->get_G() * Scalar(tx.f + tx.vout)).inverse();
         balance_statement += (tx.params->get_G() * Scalar(tx.burn)).inverse();
+        // The fee is FIRO, so an asset spend with no FIRO input, output, fee, or
+        // transparent value has nothing to pay it. The statement is the identity,
+        // which Schnorr::verify rejects by exception.
+        if (has_asset_coins && tx.inputBase == 0 && tx.outBase == 0 && tx.f == 0 && tx.vout == 0)
+            return false;
         if (!schnorr.verify(
                 rep_statement,
                 tx.rep_proof)) {

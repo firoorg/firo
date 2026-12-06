@@ -50,6 +50,11 @@ static QString FormatSparkAmount(const CSparkOutputTx& output, CAmount shown, in
     }
     if (negative)
         text.prepend(QLatin1Char('-'));
+    if (output.assetType != 0) {
+        const auto entry = spark::CSparkState::GetState()->GetAssetState().Get(output.assetType);
+        if (entry && !entry->symbol.empty())
+            text += QLatin1Char(' ') + QString::fromStdString(entry->symbol);
+    }
     return text;
 }
 
@@ -267,14 +272,15 @@ QString TransactionDesc::toHTML(CWallet *wallet, CWalletTx &wtx, TransactionReco
                         strHTML += " (" + tr("watch-only") + ")";
                     strHTML += "<br>";
                 }
-                if(wtx.tx->IsSparkSpend() && wallet->validateSparkAddress(sparkOutput.address)) {
+                const bool privateSpend = wtx.tx->IsSparkSpend() || spark::IsSpatsSpendTransaction(*wtx.tx);
+                if(privateSpend && wallet->validateSparkAddress(sparkOutput.address)) {
                     strHTML += "<b>" + tr("Debit") + ":</b> " + FormatSparkAmount(sparkOutput, -sparkOutput.amount, unit) + "<br>";
                 } else {
                     strHTML += "<b>" + tr("Debit") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, -txout.nValue) + "<br>";
                 }
 
                 if(toSelf) {
-                    if(wtx.tx->IsSparkSpend() && wallet->validateSparkAddress(sparkOutput.address)) {
+                    if(privateSpend && wallet->validateSparkAddress(sparkOutput.address)) {
                         strHTML += "<b>" + tr("Credit") + ":</b> " + FormatSparkAmount(sparkOutput, sparkOutput.amount, unit) + "<br>";
                     } else {
                         strHTML += "<b>" + tr("Credit") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, txout.nValue) + "<br>";
