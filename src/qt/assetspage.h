@@ -116,6 +116,7 @@ private:
 
     bool walletControlsAddress(const std::string& admin) const;
     void showReceiveAddress(const QString& symbol, const QString& name);
+    void applyTheme();
 };
 
 #endif // BITCOIN_QT_ASSETSPAGE_H

@@ -156,6 +156,22 @@ constexpr int RoleDescription = Qt::UserRole + 12;
 constexpr int RoleMetadata = Qt::UserRole + 13;
 constexpr int RoleUnconfirmed = Qt::UserRole + 14;
 constexpr int RoleOwned = Qt::UserRole + 15;
+
+QIcon assetRefreshIcon()
+{
+    QPixmap pixmap(28, 28);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QColor color(GUIUtil::themeColors().wine);
+    painter.setPen(QPen(color, 2.6, Qt::SolidLine, Qt::RoundCap));
+    painter.drawArc(QRect(5, 5, 18, 18), 45 * 16, 285 * 16);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    painter.drawPolygon(QPolygon{QPoint(15, 1), QPoint(26, 4), QPoint(18, 12)});
+    painter.end();
+    return QIcon(pixmap);
+}
 }
 
 AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
@@ -210,30 +226,12 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     assetsTabs->setObjectName(QStringLiteral("assetsTabs"));
     assetsTabs->tabBar()->setExpanding(false);
     assetsTabs->tabBar()->setUsesScrollButtons(false);
-    assetsTabs->setStyleSheet(GUIUtil::themed(QStringLiteral(R"(
-        QTabWidget#assetsTabs::pane { border: none; }
-        QTabWidget#assetsTabs::tab-bar { alignment: left; }
-        QTabWidget#assetsTabs QTabBar { qproperty-drawBase: 0; background: $PANEL_SOFT; border-radius: 12px; padding: 4px; }
-        QTabWidget#assetsTabs QTabBar::tab {
-            min-width: 112px; min-height: 32px; padding: 0 16px; margin: 0 2px;
-            color: $INK_SOFT; background: transparent; border: none;
-            border-radius: 9px; font-weight: 600;
-        }
-        QTabWidget#assetsTabs QTabBar::tab:selected { color: #FFFFFF; background: $WINE_DEEP; }
-        QTabWidget#assetsTabs QTabBar::tab:hover:!selected { background: $PANEL; }
-    )")));
     assetsLayout->addWidget(assetsTabs);
 
     auto styleButton = [](QPushButton *button) {
         button->setMinimumHeight(28);
         button->setMinimumWidth(0);
         button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        button->setStyleSheet(GUIUtil::themed(QStringLiteral(R"(
-            QPushButton { background: $WINE; color: #FFFFFF; border: none; border-radius: 7px; padding: 3px 7px; font-size: 11px; font-weight: 600; }
-            QPushButton:hover { background: $WINE_DEEP; }
-            QPushButton:pressed { background: $WINE_DEEP; }
-            QPushButton:disabled { background: $PANEL_SOFT; color: $INK_FAINT; border: 1px solid $BORDER; }
-        )")));
     };
     auto configureTable = [](QTableWidget *table) {
         table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
@@ -245,17 +243,10 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
         table->verticalHeader()->hide();
         table->verticalHeader()->setDefaultSectionSize(52);
         table->setShowGrid(false);
-        table->setStyleSheet(GUIUtil::themed(QStringLiteral(R"(
-            QTableWidget { background: $PANEL; alternate-background-color: $PANEL_SOFT; border: none; color: $INK; selection-background-color: $WINE_TINT; selection-color: $INK; }
-            QTableWidget::item { padding: 8px; border-bottom: 1px solid $BORDER; }
-            QTableWidget::item:hover { background: $PANEL_SOFT; }
-            QHeaderView { background: $PANEL_SOFT; border: none; border-radius: 10px; }
-            QHeaderView::section { background: transparent; color: $INK_SOFT; border: none; padding: 8px 12px; font-size: 11px; font-weight: 700; }
-            QTableCornerButton::section { background: transparent; border: none; }
-        )")));
     };
 
     auto *portfolio = new QWidget(assetsTabs);
+    portfolio->setObjectName(QStringLiteral("assetsPortfolioPage"));
     auto *portfolioLayout = new QVBoxLayout(portfolio);
     auto *filterRow = new QHBoxLayout();
     filterRow->setSpacing(12);
@@ -263,45 +254,29 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     portfolioSearch->setPlaceholderText(tr("Search assets, symbol, identifier…"));
     portfolioSearch->setMinimumHeight(36);
     portfolioSearch->setMinimumWidth(300);
-    portfolioSearch->setStyleSheet(GUIUtil::themed(QStringLiteral(R"(
-        QLineEdit { background: $PANEL; color: $INK; border: 1px solid $BORDER; border-radius: 8px; padding: 0 10px; }
-        QLineEdit:focus { border-color: $WINE; }
-    )")));
     filterRow->addWidget(portfolioSearch, 1);
     auto *refreshAssets = new QPushButton(tr("Refresh"), portfolio);
-    QPixmap refreshPixmap(28, 28);
-    refreshPixmap.fill(Qt::transparent);
-    QPainter refreshPainter(&refreshPixmap);
-    refreshPainter.setRenderHint(QPainter::Antialiasing);
-    const QColor refreshColor(QStringLiteral("#A51C3D"));
-    refreshPainter.setPen(QPen(refreshColor, 2.6, Qt::SolidLine, Qt::RoundCap));
-    refreshPainter.drawArc(QRect(5, 5, 18, 18), 45 * 16, 285 * 16);
-    refreshPainter.setPen(Qt::NoPen);
-    refreshPainter.setBrush(refreshColor);
-    refreshPainter.drawPolygon(QPolygon{QPoint(15, 1), QPoint(26, 4), QPoint(18, 12)});
-    refreshAssets->setIcon(QIcon(refreshPixmap));
+    refreshAssets->setObjectName(QStringLiteral("refreshAssets"));
     refreshAssets->setIconSize(QSize(26, 26));
-    refreshAssets->setStyleSheet(GUIUtil::themed(QStringLiteral("QPushButton { background: $PANEL; color: $WINE; border: 1px solid $BORDER; border-radius: 9px; padding: 0 12px; font-weight: 600; } QPushButton:hover { background: $PANEL_SOFT; border-color: $WINE; }")));
     refreshAssets->setFixedSize(124, 36);
     connect(refreshAssets, &QPushButton::clicked, this, &AssetsPage::scheduleRefreshAssets);
     connect(portfolioSearch, &QLineEdit::textChanged, this, &AssetsPage::applyPortfolioFilter);
     filterRow->addWidget(refreshAssets);
     portfolioLayout->addLayout(filterRow);
     auto *portfolioSplit = new QSplitter(Qt::Horizontal, portfolio);
+    portfolioSplit->setObjectName(QStringLiteral("portfolioSplit"));
     auto *assetsCard = new QFrame(portfolioSplit);
     assetsCard->setObjectName(QStringLiteral("assetPortfolioCard"));
-    assetsCard->setStyleSheet(GUIUtil::themed(QStringLiteral("QFrame#assetPortfolioCard { background: $PANEL; border: 1px solid $BORDER; border-radius: 16px; }")));
     auto *assetsCardLayout = new QVBoxLayout(assetsCard);
     assetsCardLayout->setContentsMargins(18, 15, 18, 0);
     assetsCardLayout->setSpacing(12);
     auto *assetHeading = new QHBoxLayout();
     auto *assetTitle = new QLabel(tr("Assets"), assetsCard);
-    assetTitle->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK; font-size: 19px; font-weight: 700; background: transparent; border: none;")));
+    assetTitle->setObjectName(QStringLiteral("assetTitle"));
     portfolioCount = new QLabel(QStringLiteral("0"), assetsCard);
     portfolioCount->setAlignment(Qt::AlignCenter);
     portfolioCount->setMinimumWidth(32);
     portfolioCount->setFixedHeight(28);
-    portfolioCount->setStyleSheet(GUIUtil::themed(QStringLiteral("background: $WINE_TINT; color: $WINE; border-radius: 14px; font-weight: 700;")));
     assetHeading->addWidget(assetTitle);
     assetHeading->addWidget(portfolioCount);
     assetHeading->addStretch(1);
@@ -316,51 +291,49 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     auto *emptyLayout = new QVBoxLayout(portfolioEmpty);
     emptyLayout->setAlignment(Qt::AlignCenter);
     auto *emptyIcon = new QLabel(QStringLiteral("⬡"), portfolioEmpty);
+    emptyIcon->setObjectName(QStringLiteral("portfolioEmptyIcon"));
     emptyIcon->setAlignment(Qt::AlignCenter);
     emptyIcon->setFixedSize(72, 72);
-    emptyIcon->setStyleSheet(GUIUtil::themed(QStringLiteral("background: $WINE_TINT; color: $WINE; border-radius: 36px; font-size: 30px; font-weight: 600;")));
     auto *emptyTitle = new QLabel(tr("No assets yet"), portfolioEmpty);
+    emptyTitle->setObjectName(QStringLiteral("portfolioEmptyTitle"));
     emptyTitle->setAlignment(Qt::AlignCenter);
-    emptyTitle->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK; font-size: 17px; font-weight: 700; background: transparent; border: none;")));
     auto *emptyDescription = new QLabel(tr("Assets you can spend show up here."), portfolioEmpty);
+    emptyDescription->setObjectName(QStringLiteral("portfolioEmptyDescription"));
     emptyDescription->setAlignment(Qt::AlignCenter);
     emptyDescription->setWordWrap(true);
     emptyDescription->setMaximumWidth(380);
-    emptyDescription->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK_SOFT; font-size: 13px; background: transparent; border: none;")));
     emptyLayout->addWidget(emptyIcon, 0, Qt::AlignHCenter);
     emptyLayout->addSpacing(12);
     emptyLayout->addWidget(emptyTitle);
     emptyLayout->addWidget(emptyDescription);
     assetsCardLayout->addWidget(portfolioEmpty, 1);
     auto *actionsFooter = new QFrame(assetsCard);
-    actionsFooter->setStyleSheet(GUIUtil::themed(QStringLiteral("QFrame { background: transparent; border-top: 1px solid $BORDER; }")));
+    actionsFooter->setObjectName(QStringLiteral("portfolioActionsFooter"));
     auto *portfolioActions = new QHBoxLayout(actionsFooter);
     portfolioActions->setContentsMargins(0, 12, 0, 12);
     portfolioActions->setSpacing(8);
-    const auto makePortfolioButton = [assetsCard, &styleButton](const QString& label, const QString& style, int width) {
+    const auto makePortfolioButton = [assetsCard, &styleButton](const QString& label, int width) {
         auto *button = new QPushButton(label, assetsCard);
         styleButton(button);
         button->setFixedSize(width, 42);
-        button->setStyleSheet(style + QStringLiteral(" QPushButton { font-size: 12px; padding: 0 12px; border-radius: 9px; }"));
         return button;
     };
-    sendButton = makePortfolioButton(tr("Send"), GUIUtil::primaryButtonStyle(QStringLiteral("0 12px")), 90);
+    sendButton = makePortfolioButton(tr("Send"), 90);
     sendButton->setEnabled(false);
     portfolioActions->addWidget(sendButton);
-    receiveButton = makePortfolioButton(tr("Receive"), GUIUtil::primaryButtonStyle(QStringLiteral("0 12px")), 100);
+    receiveButton = makePortfolioButton(tr("Receive"), 100);
     portfolioActions->addWidget(receiveButton);
     portfolioActions->addStretch(1);
     assetsCardLayout->addWidget(actionsFooter);
 
     auto *detailsCard = new QFrame(portfolioSplit);
     detailsCard->setObjectName(QStringLiteral("assetDetailsCard"));
-    detailsCard->setStyleSheet(GUIUtil::themed(QStringLiteral("QFrame#assetDetailsCard { background: $PANEL; border: 1px solid $BORDER; border-radius: 16px; }")));
     auto *detailsCardLayout = new QVBoxLayout(detailsCard);
     detailsCardLayout->setContentsMargins(0, 0, 0, 0);
     detailsCardLayout->setSpacing(0);
     auto *detailsTitle = new QLabel(tr("Asset Details"), detailsCard);
+    detailsTitle->setObjectName(QStringLiteral("assetDetailsTitle"));
     detailsTitle->setContentsMargins(20, 14, 16, 12);
-    detailsTitle->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK; font-size: 20px; font-weight: 700; background: transparent; border: none;")));
     detailsCardLayout->addWidget(detailsTitle);
     auto *detailsRows = new QWidget(detailsCard);
     detailsRows->setStyleSheet(QStringLiteral("background: transparent;"));
@@ -371,21 +344,20 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     for (qsizetype i = 0; i < detailLabels.size(); ++i) {
         const QString& label = detailLabels.at(i);
         auto *row = new QWidget(detailsRows);
-        row->setStyleSheet(GUIUtil::themed(QStringLiteral("background: $PANEL_SOFT; border: none; border-radius: 9px;")));
+        row->setObjectName(QStringLiteral("assetDetailRow"));
         auto *rowLayout = new QHBoxLayout(row);
         rowLayout->setContentsMargins(12, 8, 14, 8);
         rowLayout->setSpacing(24);
         row->setMinimumHeight(52);
         auto *caption = new QLabel(label, row);
+        caption->setObjectName(QStringLiteral("assetDetailCaption"));
         caption->setFixedWidth(180);
         caption->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        caption->setStyleSheet(GUIUtil::themed(QStringLiteral("background: transparent; border: none; padding: 0; color: $INK_SOFT; font-size: 13px; font-weight: 600;")));
         portfolioDetails[i] = new QLabel(QStringLiteral("—"), row);
         auto *value = portfolioDetails[i];
         value->setWordWrap(true);
         value->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         value->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        value->setStyleSheet(GUIUtil::themed(QStringLiteral("background: transparent; color: $INK; border: none; padding: 0;")));
         rowLayout->addWidget(caption);
         rowLayout->addWidget(value, 1);
         detailsLayout->addWidget(row);
@@ -400,22 +372,22 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     assetsTabs->addTab(portfolio, tr("Portfolio"));
 
     auto *created = new QWidget(assetsTabs);
+    created->setObjectName(QStringLiteral("assetsCreatedPage"));
     auto *createdLayout = new QVBoxLayout(created);
     createdLayout->setContentsMargins(0, 18, 0, 0);
     createdLayout->setSpacing(18);
     auto *createdCard = new QFrame(created);
-    createdCard->setStyleSheet(GUIUtil::themed(QStringLiteral("QFrame { background: $PANEL; border: 1px solid $BORDER; border-radius: 16px; }")));
+    createdCard->setObjectName(QStringLiteral("createdAssetsCard"));
     auto *createdCardLayout = new QVBoxLayout(createdCard);
     createdCardLayout->setContentsMargins(20, 16, 20, 0);
     createdCardLayout->setSpacing(12);
     auto *createdHeading = new QHBoxLayout();
     auto *createdTitle = new QLabel(tr("Assets"), createdCard);
-    createdTitle->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK; font-size: 19px; font-weight: 700; background: transparent; border: none;")));
+    createdTitle->setObjectName(QStringLiteral("createdAssetsTitle"));
     createdAssetsCount = new QLabel(QStringLiteral("0"), createdCard);
     createdAssetsCount->setAlignment(Qt::AlignCenter);
     createdAssetsCount->setMinimumWidth(32);
     createdAssetsCount->setFixedHeight(28);
-    createdAssetsCount->setStyleSheet(GUIUtil::themed(QStringLiteral("background: $WINE_TINT; color: $WINE; border-radius: 14px; font-weight: 700;")));
     createdHeading->addWidget(createdTitle);
     createdHeading->addWidget(createdAssetsCount);
     createdHeading->addStretch(1);
@@ -426,10 +398,6 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     createdSearch->setPlaceholderText(tr("Search name, symbol, identifier…"));
     createdSearch->setMinimumHeight(36);
     createdSearch->setClearButtonEnabled(true);
-    createdSearch->setStyleSheet(GUIUtil::themed(QStringLiteral(R"(
-        QLineEdit { background: $PANEL_SOFT; color: $INK; border: 1px solid $BORDER; border-radius: 8px; padding: 0 10px; }
-        QLineEdit:focus { border-color: $WINE; }
-    )")));
     createdFilterRow->addWidget(createdSearch, 1);
     auto *createdFilterGroup = new QFrame(createdCard);
     createdFilterGroup->setFixedWidth(152);
@@ -458,15 +426,13 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     auto *createdEmptyLayout = new QVBoxLayout(createdAssetsEmpty);
     createdEmptyLayout->setAlignment(Qt::AlignCenter);
     auto *createdEmptyIcon = new QLabel(QStringLiteral("⬡"), createdAssetsEmpty);
+    createdEmptyIcon->setObjectName(QStringLiteral("createdEmptyIcon"));
     createdEmptyIcon->setAlignment(Qt::AlignCenter);
     createdEmptyIcon->setFixedSize(48, 48);
-    createdEmptyIcon->setStyleSheet(GUIUtil::themed(QStringLiteral("background: transparent; color: $WINE; font-size: 32px; font-weight: 600;")));
     createdEmptyTitle = new QLabel(tr("You haven’t created any assets"), createdAssetsEmpty);
     createdEmptyTitle->setAlignment(Qt::AlignCenter);
-    createdEmptyTitle->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK; font-size: 16px; font-weight: 700; background: transparent; border: none;")));
     createdEmptyHint = new QLabel(tr("Use the Create Asset tab to issue your first one."), createdAssetsEmpty);
     createdEmptyHint->setAlignment(Qt::AlignCenter);
-    createdEmptyHint->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK_SOFT; font-size: 13px; background: transparent; border: none;")));
     createdEmptyLayout->addWidget(createdEmptyIcon, 0, Qt::AlignHCenter);
     createdEmptyLayout->addSpacing(8);
     createdEmptyLayout->addWidget(createdEmptyTitle);
@@ -474,7 +440,6 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     createdCardLayout->addWidget(createdAssetsEmpty, 1);
     auto *creationFooter = new QFrame(createdCard);
     creationFooter->setObjectName(QStringLiteral("creationFooter"));
-    creationFooter->setStyleSheet(GUIUtil::themed(QStringLiteral("QFrame#creationFooter { background: transparent; border: none; }")));
     auto *creationActions = new QHBoxLayout(creationFooter);
     creationActions->setContentsMargins(0, 10, 0, 10);
     creationActions->setSpacing(8);
@@ -482,45 +447,39 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     mintButton->setEnabled(false);
     mintButton->setFixedHeight(42);
     mintButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    mintButton->setStyleSheet(GUIUtil::primaryButtonStyle(QStringLiteral("0 10px")));
     creationActions->addWidget(mintButton);
     burnButton = new QPushButton(tr("Burn…"), creationFooter);
     burnButton->setEnabled(false);
     burnButton->setFixedHeight(42);
     burnButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    burnButton->setStyleSheet(GUIUtil::secondaryButtonStyle(QStringLiteral("0 10px")));
     creationActions->addWidget(burnButton);
     editButton = new QPushButton(tr("Edit Asset…"), creationFooter);
     editButton->setEnabled(false);
     editButton->setFixedHeight(42);
     editButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    editButton->setStyleSheet(GUIUtil::secondaryButtonStyle(QStringLiteral("0 10px")));
     creationActions->addWidget(editButton);
     transferButton = new QPushButton(tr("Transfer…"), creationFooter);
     transferButton->setEnabled(false);
     transferButton->setFixedHeight(42);
     transferButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    transferButton->setStyleSheet(GUIUtil::secondaryButtonStyle(QStringLiteral("0 10px")));
     creationActions->addWidget(transferButton);
     receiveAssetButton = new QPushButton(tr("Receive Asset"), creationFooter);
     receiveAssetButton->setEnabled(false);
     receiveAssetButton->setFixedHeight(42);
     receiveAssetButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    receiveAssetButton->setStyleSheet(GUIUtil::secondaryButtonStyle(QStringLiteral("0 10px")));
     creationActions->addWidget(receiveAssetButton);
     createdCardLayout->addWidget(creationFooter);
     createdLayout->addWidget(createdCard, 3);
 
     auto *activityCard = new QFrame(created);
-    activityCard->setStyleSheet(GUIUtil::themed(QStringLiteral("QFrame { background: $PANEL; border: 1px solid $BORDER; border-radius: 16px; }")));
+    activityCard->setObjectName(QStringLiteral("activityCard"));
     auto *activityLayout = new QVBoxLayout(activityCard);
     activityLayout->setContentsMargins(20, 16, 20, 12);
     activityLayout->setSpacing(12);
     auto *activityHeading = new QHBoxLayout();
     auto *activityTitle = new QLabel(tr("Activity"), activityCard);
-    activityTitle->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK; font-size: 19px; font-weight: 700; background: transparent; border: none;")));
+    activityTitle->setObjectName(QStringLiteral("activityTitle"));
     activitySubtitle = new QLabel(tr("selected asset"), activityCard);
-    activitySubtitle->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK_SOFT; font-size: 12px; font-weight: 600; background: transparent; border: none;")));
     activityHeading->addWidget(activityTitle);
     activityHeading->addWidget(activitySubtitle);
     activityHeading->addStretch(1);
@@ -533,40 +492,32 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     activityLayout->addWidget(activityTable, 1);
     activityEmpty = new QLabel(tr("Select an asset above to see its activity."), activityCard);
     activityEmpty->setAlignment(Qt::AlignCenter);
-    activityEmpty->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK_SOFT; font-size: 13px; background: transparent; border: none;")));
     activityLayout->addWidget(activityEmpty, 1);
     createdLayout->addWidget(activityCard, 2);
     assetsTabs->addTab(created, tr("Assets"));
 
     auto *create = new QWidget(assetsTabs);
+    create->setObjectName(QStringLiteral("assetsCreatePage"));
     auto *createLayout = new QHBoxLayout(create);
     createLayout->setContentsMargins(0, 18, 0, 0);
     createLayout->setSpacing(16);
     const auto makeFormCard = [](QWidget *parent) {
         auto *card = new QFrame(parent);
-        card->setStyleSheet(GUIUtil::themed(QStringLiteral("QFrame { background: $PANEL; border: 1px solid $BORDER; border-radius: 16px; }")));
+        card->setObjectName(QStringLiteral("assetFormCard"));
         return card;
     };
     const auto makeCardTitle = [](QWidget *parent, const QString& title) {
         auto *label = new QLabel(title, parent);
-        label->setStyleSheet(GUIUtil::themed(QStringLiteral("background: transparent; color: $INK; border: none; font-size: 19px; font-weight: 700;")));
+        label->setObjectName(QStringLiteral("assetCardTitle"));
         return label;
     };
     const auto styleField = [](QWidget *field) {
         field->setMinimumHeight(46);
-        field->setStyleSheet(GUIUtil::themed(QStringLiteral(R"(
-            QLineEdit, QComboBox { background: $PANEL; color: $INK; border: 1px solid $BORDER; border-radius: 10px; padding: 0 13px; selection-background-color: $WINE_TINT; }
-            QLineEdit:hover, QComboBox:hover { border-color: $INK_FAINT; }
-            QLineEdit:focus, QComboBox:focus { border: 1px solid $WINE; }
-            QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right; width: 32px; border: none; }
-            QComboBox QAbstractItemView { background: $PANEL; color: $INK; border: 1px solid $BORDER; selection-background-color: $WINE_TINT; selection-color: $INK; padding: 4px; }
-            QTextEdit { background: $PANEL; color: $INK; border: 1px solid $BORDER; border-radius: 10px; padding: 12px 13px; selection-background-color: $WINE_TINT; }
-            QTextEdit:hover { border-color: $INK_FAINT; }
-            QTextEdit:focus { border: 1px solid $WINE; }
-        )")));
     };
     const auto styleFieldLabel = [](QLabel *label, int fontSize) {
-        label->setStyleSheet(GUIUtil::themed(QStringLiteral("background: transparent; color: $INK_SOFT; border: none; font-size: %1px; font-weight: 600;").arg(fontSize)));
+        label->setObjectName(fontSize >= 13
+            ? QStringLiteral("assetFieldLabel")
+            : QStringLiteral("assetFieldLabelSmall"));
     };
     const auto makeField = [&styleFieldLabel](QWidget *parent, const QString& title, QWidget *input) {
         auto *field = new QWidget(parent);
@@ -588,27 +539,22 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     essentialsLayout->setSpacing(16);
     essentialsLayout->addWidget(makeCardTitle(essentials, tr("Essentials")));
     auto *fungiblePanel = new QFrame(essentials);
-    fungiblePanel->setStyleSheet(GUIUtil::themed(QStringLiteral("QFrame { background: $PANEL_SOFT; border: 1px solid $BORDER; border-radius: 12px; }")));
+    fungiblePanel->setObjectName(QStringLiteral("fungiblePanel"));
     auto *fungibleLayout = new QHBoxLayout(fungiblePanel);
     fungibleLayout->setContentsMargins(14, 12, 14, 12);
     fungibleLayout->setSpacing(12);
     fungible = new QCheckBox(fungiblePanel);
     fungible->setChecked(true);
     fungible->setCursor(Qt::PointingHandCursor);
-    fungible->setStyleSheet(GUIUtil::themed(QStringLiteral(R"(
-        QCheckBox { spacing: 8px; color: $INK; font-size: 14px; font-weight: 700; background: transparent; }
-        QCheckBox::indicator { width: 22px; height: 22px; border: 1px solid $BORDER; border-radius: 6px; background: $PANEL; }
-        QCheckBox::indicator:checked { image: url(:/images/checkbox_checked_$ASSET_THEME); border: none; }
-    )")));
     auto *fungibleDescription = new QWidget(fungiblePanel);
     auto *fungibleDescriptionLayout = new QVBoxLayout(fungibleDescription);
     fungibleDescriptionLayout->setContentsMargins(0, 0, 0, 0);
     fungibleDescriptionLayout->setSpacing(3);
     auto *fungibleTitle = new QLabel(tr("Fungible token"), fungibleDescription);
-    fungibleTitle->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK; font-size: 14px; font-weight: 700; background: transparent; border: none;")));
+    fungibleTitle->setObjectName(QStringLiteral("fungibleTitle"));
     auto *fungibleHint = new QLabel(tr("Turn off for a unique asset (NFT). A fungible token has a supply cap and decimal places. Creating the asset does not mint any coins."), fungibleDescription);
+    fungibleHint->setObjectName(QStringLiteral("fungibleHint"));
     fungibleHint->setWordWrap(true);
-    fungibleHint->setStyleSheet(GUIUtil::themed(QStringLiteral("color: $INK_SOFT; font-size: 12px; background: transparent; border: none;")));
     fungibleDescriptionLayout->addWidget(fungibleTitle);
     fungibleDescriptionLayout->addWidget(fungibleHint);
     fungibleLayout->addWidget(fungible);
@@ -653,11 +599,6 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     useDefaultAdmin = new QCheckBox(tr("Use default private address"), essentials);
     useDefaultAdmin->setChecked(true);
     useDefaultAdmin->setCursor(Qt::PointingHandCursor);
-    useDefaultAdmin->setStyleSheet(GUIUtil::themed(QStringLiteral(R"(
-        QCheckBox { spacing: 8px; color: $INK; font-size: 13px; font-weight: 600; background: transparent; }
-        QCheckBox::indicator { width: 22px; height: 22px; border: 1px solid $BORDER; border-radius: 6px; background: $PANEL; }
-        QCheckBox::indicator:checked { image: url(:/images/checkbox_checked_$ASSET_THEME); border: none; }
-    )")));
     essentialsLayout->addWidget(useDefaultAdmin);
     adminAddress = new QLabel(essentials);
     adminAddress->setWordWrap(true);
@@ -672,7 +613,6 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     essentialsLayout->addWidget(customAdminField);
     adminError = new QLabel(essentials);
     adminError->setWordWrap(true);
-    adminError->setStyleSheet(GUIUtil::themed(QStringLiteral("background: transparent; color: $ERROR; border: none; font-size: 12px; font-weight: 600;")));
     adminError->hide();
     essentialsLayout->addWidget(adminError);
     essentialsLayout->addStretch(1);
@@ -680,11 +620,11 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     auto *essentialActions = new QHBoxLayout();
     essentialActions->setSpacing(8);
     auto *clearButton = new QPushButton(tr("Clear"), essentials);
+    clearButton->setObjectName(QStringLiteral("clearCreateButton"));
     clearButton->setFixedSize(86, 44);
-    clearButton->setStyleSheet(GUIUtil::secondaryButtonStyle(QStringLiteral("6px 14px")));
     auto *estimateButton = new QPushButton(tr("Estimate fee →"), essentials);
+    estimateButton->setObjectName(QStringLiteral("estimateCreateButton"));
     estimateButton->setFixedSize(146, 44);
-    estimateButton->setStyleSheet(GUIUtil::secondaryButtonStyle(QStringLiteral("6px 14px")));
     essentialActions->addWidget(clearButton);
     essentialActions->addWidget(estimateButton);
     essentialActions->addStretch(1);
@@ -713,7 +653,6 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     metadataLayout->addWidget(metadata, 1);
     createAssetButton = new QPushButton(tr("Create Asset"), metadataCard);
     createAssetButton->setFixedHeight(44);
-    createAssetButton->setStyleSheet(GUIUtil::primaryButtonStyle(QStringLiteral("6px 16px")));
     metadataLayout->addWidget(createAssetButton);
     createLayout->addWidget(essentials, 1); createLayout->addWidget(metadataCard, 1);
     assetsTabs->addTab(create, tr("Create Asset"));
@@ -747,6 +686,172 @@ AssetsPage::AssetsPage(const PlatformStyle *, QWidget *parent) :
     connect(transferButton, &QPushButton::clicked, this, &AssetsPage::transferSelectedAsset);
     connect(receiveAssetButton, &QPushButton::clicked, this, &AssetsPage::receiveCreatedAsset);
     updateAdminField();
+
+    connect(&GUIUtil::ThemeNotifier::instance(), &GUIUtil::ThemeNotifier::themeChanged,
+            this, &AssetsPage::applyTheme, Qt::QueuedConnection);
+    applyTheme();
+}
+
+void AssetsPage::applyTheme()
+{
+    const auto paint = [](QWidget *widget, const QString& css) {
+        if (widget)
+            widget->setStyleSheet(GUIUtil::themed(css));
+    };
+
+    paint(findChild<QTabWidget*>(QStringLiteral("assetsTabs")), QStringLiteral(R"(
+        QTabWidget#assetsTabs { background: $BG; }
+        QTabWidget#assetsTabs::pane { border: none; background: $BG; }
+        QTabWidget#assetsTabs::tab-bar { alignment: left; }
+        QTabWidget#assetsTabs QTabBar { qproperty-drawBase: 0; background: $PANEL_SOFT; border-radius: 12px; padding: 4px; }
+        QTabWidget#assetsTabs QTabBar::tab {
+            min-width: 112px; min-height: 32px; padding: 0 16px; margin: 0 2px;
+            color: $INK_SOFT; background: transparent; border: none;
+            border-radius: 9px; font-weight: 600;
+        }
+        QTabWidget#assetsTabs QTabBar::tab:selected { color: #FFFFFF; background: $WINE_DEEP; }
+        QTabWidget#assetsTabs QTabBar::tab:hover:!selected { background: $PANEL; }
+    )"));
+
+    const QString tableStyle = GUIUtil::themed(QStringLiteral(R"(
+        QTableWidget { background: $PANEL; alternate-background-color: $PANEL_SOFT; border: none; color: $INK; selection-background-color: $WINE_TINT; selection-color: $INK; }
+        QTableWidget::item { padding: 8px; border-bottom: 1px solid $BORDER; }
+        QTableWidget::item:hover { background: $PANEL_SOFT; }
+        QHeaderView { background: $PANEL_SOFT; border: none; border-radius: 10px; }
+        QHeaderView::section { background: transparent; color: $INK_SOFT; border: none; padding: 8px 12px; font-size: 11px; font-weight: 700; }
+        QTableCornerButton::section { background: transparent; border: none; }
+    )"));
+    if (portfolioTable)
+        portfolioTable->setStyleSheet(tableStyle);
+    if (createdAssetsTable)
+        createdAssetsTable->setStyleSheet(tableStyle);
+    if (activityTable)
+        activityTable->setStyleSheet(tableStyle);
+
+    paint(portfolioSearch, QStringLiteral(R"(
+        QLineEdit { background: $PANEL; color: $INK; border: 1px solid $BORDER; border-radius: 8px; padding: 0 10px; }
+        QLineEdit:focus { border-color: $WINE; }
+    )"));
+    paint(createdSearch, QStringLiteral(R"(
+        QLineEdit { background: $PANEL_SOFT; color: $INK; border: 1px solid $BORDER; border-radius: 8px; padding: 0 10px; }
+        QLineEdit:focus { border-color: $WINE; }
+    )"));
+
+    if (QPushButton *refresh = findChild<QPushButton*>(QStringLiteral("refreshAssets"))) {
+        refresh->setIcon(assetRefreshIcon());
+        paint(refresh, QStringLiteral("QPushButton { background: $PANEL; color: $WINE; border: 1px solid $BORDER; border-radius: 9px; padding: 0 12px; font-weight: 600; } QPushButton:hover { background: $PANEL_SOFT; border-color: $WINE; }"));
+    }
+
+    paint(findChild<QFrame*>(QStringLiteral("assetPortfolioCard")), QStringLiteral("QFrame#assetPortfolioCard { background: $PANEL; border: 1px solid $BORDER; border-radius: 16px; }"));
+    paint(findChild<QFrame*>(QStringLiteral("assetDetailsCard")), QStringLiteral("QFrame#assetDetailsCard { background: $PANEL; border: 1px solid $BORDER; border-radius: 16px; }"));
+    paint(findChild<QFrame*>(QStringLiteral("creationFooter")), QStringLiteral("QFrame#creationFooter { background: transparent; border: none; }"));
+
+    const QString panelCard = QStringLiteral("QFrame { background: $PANEL; border: 1px solid $BORDER; border-radius: 16px; }");
+    paint(findChild<QFrame*>(QStringLiteral("createdAssetsCard")), panelCard);
+    paint(findChild<QFrame*>(QStringLiteral("activityCard")), panelCard);
+    for (QFrame *card : findChildren<QFrame*>(QStringLiteral("assetFormCard")))
+        paint(card, panelCard);
+    paint(findChild<QFrame*>(QStringLiteral("fungiblePanel")), QStringLiteral("QFrame { background: $PANEL_SOFT; border: 1px solid $BORDER; border-radius: 12px; }"));
+    paint(findChild<QFrame*>(QStringLiteral("portfolioActionsFooter")), QStringLiteral("QFrame { background: transparent; border-top: 1px solid $BORDER; }"));
+
+    const QString titleStyle = QStringLiteral("color: $INK; font-size: 19px; font-weight: 700; background: transparent; border: none;");
+    paint(findChild<QLabel*>(QStringLiteral("assetTitle")), titleStyle);
+    paint(findChild<QLabel*>(QStringLiteral("createdAssetsTitle")), titleStyle);
+    paint(findChild<QLabel*>(QStringLiteral("activityTitle")), titleStyle);
+    for (QLabel *title : findChildren<QLabel*>(QStringLiteral("assetCardTitle")))
+        paint(title, QStringLiteral("background: transparent; color: $INK; border: none; font-size: 19px; font-weight: 700;"));
+    paint(findChild<QLabel*>(QStringLiteral("assetDetailsTitle")), QStringLiteral("color: $INK; font-size: 20px; font-weight: 700; background: transparent; border: none;"));
+
+    const QString countStyle = QStringLiteral("background: $WINE_TINT; color: $WINE; border-radius: 14px; font-weight: 700;");
+    paint(portfolioCount, countStyle);
+    paint(createdAssetsCount, countStyle);
+
+    paint(findChild<QLabel*>(QStringLiteral("portfolioEmptyIcon")), QStringLiteral("background: $WINE_TINT; color: $WINE; border-radius: 36px; font-size: 30px; font-weight: 600;"));
+    paint(findChild<QLabel*>(QStringLiteral("portfolioEmptyTitle")), QStringLiteral("color: $INK; font-size: 17px; font-weight: 700; background: transparent; border: none;"));
+    paint(findChild<QLabel*>(QStringLiteral("portfolioEmptyDescription")), QStringLiteral("color: $INK_SOFT; font-size: 13px; background: transparent; border: none;"));
+    paint(findChild<QLabel*>(QStringLiteral("createdEmptyIcon")), QStringLiteral("background: transparent; color: $WINE; font-size: 32px; font-weight: 600;"));
+    paint(createdEmptyTitle, QStringLiteral("color: $INK; font-size: 16px; font-weight: 700; background: transparent; border: none;"));
+    paint(createdEmptyHint, QStringLiteral("color: $INK_SOFT; font-size: 13px; background: transparent; border: none;"));
+    paint(activitySubtitle, QStringLiteral("color: $INK_SOFT; font-size: 12px; font-weight: 600; background: transparent; border: none;"));
+    paint(activityEmpty, QStringLiteral("color: $INK_SOFT; font-size: 13px; background: transparent; border: none;"));
+    paint(findChild<QLabel*>(QStringLiteral("fungibleTitle")), QStringLiteral("color: $INK; font-size: 14px; font-weight: 700; background: transparent; border: none;"));
+    paint(findChild<QLabel*>(QStringLiteral("fungibleHint")), QStringLiteral("color: $INK_SOFT; font-size: 12px; background: transparent; border: none;"));
+    paint(adminError, QStringLiteral("background: transparent; color: $ERROR; border: none; font-size: 12px; font-weight: 600;"));
+
+    for (QWidget *row : findChildren<QWidget*>(QStringLiteral("assetDetailRow")))
+        paint(row, QStringLiteral("background: $PANEL_SOFT; border: none; border-radius: 9px;"));
+    for (QLabel *caption : findChildren<QLabel*>(QStringLiteral("assetDetailCaption")))
+        paint(caption, QStringLiteral("background: transparent; border: none; padding: 0; color: $INK_SOFT; font-size: 13px; font-weight: 600;"));
+    for (QLabel *value : portfolioDetails)
+        paint(value, QStringLiteral("background: transparent; color: $INK; border: none; padding: 0;"));
+
+    for (QLabel *label : findChildren<QLabel*>(QStringLiteral("assetFieldLabel")))
+        paint(label, QStringLiteral("background: transparent; color: $INK_SOFT; border: none; font-size: 13px; font-weight: 600;"));
+    for (QLabel *label : findChildren<QLabel*>(QStringLiteral("assetFieldLabelSmall")))
+        paint(label, QStringLiteral("background: transparent; color: $INK_SOFT; border: none; font-size: 12px; font-weight: 600;"));
+
+    const QString fieldStyle = QStringLiteral(R"(
+        QLineEdit, QComboBox { background: $PANEL; color: $INK; border: 1px solid $BORDER; border-radius: 10px; padding: 0 13px; selection-background-color: $WINE_TINT; }
+        QLineEdit:hover, QComboBox:hover { border-color: $INK_FAINT; }
+        QLineEdit:focus, QComboBox:focus { border: 1px solid $WINE; }
+        QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right; width: 32px; border: none; }
+        QComboBox QAbstractItemView { background: $PANEL; color: $INK; border: 1px solid $BORDER; selection-background-color: $WINE_TINT; selection-color: $INK; padding: 4px; }
+        QTextEdit { background: $PANEL; color: $INK; border: 1px solid $BORDER; border-radius: 10px; padding: 12px 13px; selection-background-color: $WINE_TINT; }
+        QTextEdit:hover { border-color: $INK_FAINT; }
+        QTextEdit:focus { border: 1px solid $WINE; }
+    )");
+    for (QWidget *field : {static_cast<QWidget*>(symbol), static_cast<QWidget*>(name), static_cast<QWidget*>(precision), static_cast<QWidget*>(supply), static_cast<QWidget*>(resupply), static_cast<QWidget*>(description), static_cast<QWidget*>(metadata)})
+        paint(field, fieldStyle);
+
+    const QString checkStyle = QStringLiteral(R"(
+        QCheckBox { spacing: 8px; color: $INK; font-size: %1px; font-weight: %2; background: transparent; }
+        QCheckBox::indicator { width: 22px; height: 22px; border: 1px solid $BORDER; border-radius: 6px; background: $PANEL; }
+        QCheckBox::indicator:checked { image: url(:/images/checkbox_checked_$ASSET_THEME); border: none; }
+    )");
+    paint(fungible, checkStyle.arg(14).arg(700));
+    paint(useDefaultAdmin, checkStyle.arg(13).arg(600));
+
+    const QString portfolioButtonExtra = QStringLiteral(" QPushButton { font-size: 12px; padding: 0 12px; border-radius: 9px; }");
+    if (sendButton)
+        sendButton->setStyleSheet(GUIUtil::primaryButtonStyle(QStringLiteral("0 12px")) + portfolioButtonExtra);
+    if (receiveButton)
+        receiveButton->setStyleSheet(GUIUtil::primaryButtonStyle(QStringLiteral("0 12px")) + portfolioButtonExtra);
+    if (mintButton)
+        mintButton->setStyleSheet(GUIUtil::primaryButtonStyle(QStringLiteral("0 10px")));
+    if (createAssetButton)
+        createAssetButton->setStyleSheet(GUIUtil::primaryButtonStyle(QStringLiteral("6px 16px")));
+    for (QPushButton *button : {burnButton, editButton, transferButton, receiveAssetButton}) {
+        if (button)
+            button->setStyleSheet(GUIUtil::secondaryButtonStyle(QStringLiteral("0 10px")));
+    }
+    if (QPushButton *clearButton = findChild<QPushButton*>(QStringLiteral("clearCreateButton")))
+        clearButton->setStyleSheet(GUIUtil::secondaryButtonStyle(QStringLiteral("6px 14px")));
+    if (QPushButton *estimateButton = findChild<QPushButton*>(QStringLiteral("estimateCreateButton")))
+        estimateButton->setStyleSheet(GUIUtil::secondaryButtonStyle(QStringLiteral("6px 14px")));
+
+    applyCreatedFilter();
+    if (useDefaultAdmin)
+        updateAdminField();
+
+    // Set the page sheet last, then repolish. A parent sheet applied first is
+    // resolved against the previous child sheets and can leave those dark.
+    setStyleSheet(GUIUtil::themed(QStringLiteral(R"(
+        QWidget#assetsPage,
+        QSplitter#portfolioSplit,
+        QWidget#assetsPortfolioPage,
+        QWidget#assetsCreatedPage,
+        QWidget#assetsCreatePage { background: $BG; }
+    )")));
+
+    const QList<QWidget*> styled = findChildren<QWidget*>();
+    const auto repolish = [](QWidget *widget) {
+        widget->style()->unpolish(widget);
+        widget->style()->polish(widget);
+        widget->update();
+    };
+    repolish(this);
+    for (QWidget *child : styled)
+        repolish(child);
 }
 
 void AssetsPage::setModel(WalletModel *model_)
