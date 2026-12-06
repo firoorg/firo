@@ -1461,7 +1461,9 @@ bool CheckSparkTransaction(
                 return false;
             }
 
-            if (!isVerifyDB || activeVerifyDBContext) {
+            // Name rules depend on the parent block's name state, which only the
+            // stateful pass has; a check against the tip would reject valid blocks.
+            if (fStatefulSigmaCheck && (!isVerifyDB || activeVerifyDBContext)) {
                 CSparkNameManager *sparkNameManager =
                     SparkNameManagerForValidation(isVerifyDB);
                 CSparkNameTxData sparkTxData;
