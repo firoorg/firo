@@ -718,6 +718,46 @@ BOOST_AUTO_TEST_CASE(general)
     BOOST_CHECK_EQUAL(chainActive.Height(), oldHeight);
 }
 
+BOOST_AUTO_TEST_CASE(sibling_block_is_checked_against_its_parent_name_state)
+{
+    Initialize();
+    constexpr int nBlockPerYear = 365*24*24;
+
+    std::string addrA = GenerateSparkAddress();
+    std::string addrB = GenerateSparkAddress();
+    CMutableTransaction txA = CreateSparkNameTx("forkname", addrA, nBlockPerYear, "a");
+    CMutableTransaction txB = CreateSparkNameTx("forkname", addrB, nBlockPerYear, "b");
+
+    // Both blocks build on the same parent and register the name to different addresses
+    CBlock sibling = CreateBlock({txB}, script);
+    CBlockIndex *pindexTip = GenerateBlock({txA});
+    BOOST_REQUIRE(pindexTip);
+    BOOST_REQUIRE(sibling.hashPrevBlock == pindexTip->pprev->GetBlockHash());
+
+    // The sibling is valid on its own parent and must be stored as a side branch
+    BOOST_CHECK(ProcessNewBlock(::Params(), std::make_shared<const CBlock>(sibling), true, nullptr));
+    BOOST_CHECK(chainActive.Tip() == pindexTip);
+    {
+        LOCK(cs_main);
+        auto it = mapBlockIndex.find(sibling.GetHash());
+        BOOST_REQUIRE(it != mapBlockIndex.end());
+        BOOST_CHECK(it->second->nStatus & BLOCK_HAVE_DATA);
+        BOOST_CHECK(!(it->second->nStatus & BLOCK_FAILED_MASK));
+    }
+
+    // Switching to the sibling connects it against its parent's state
+    CValidationState state;
+    {
+        LOCK(cs_main);
+        BOOST_REQUIRE(InvalidateBlock(state, ::Params(), pindexTip));
+    }
+    BOOST_REQUIRE(ActivateBestChain(state, ::Params()));
+    BOOST_CHECK(chainActive.Tip()->GetBlockHash() == sibling.GetHash());
+    std::string resolved;
+    BOOST_CHECK(sparkNameManager->GetSparkAddress("forkname", resolved));
+    BOOST_CHECK_EQUAL(resolved, addrB);
+}
+
 BOOST_AUTO_TEST_CASE(hfblocknumber)
 {
     Initialize(1000);   // stay below HF block number for a time being
