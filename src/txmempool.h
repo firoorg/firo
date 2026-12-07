@@ -29,7 +29,6 @@
 #include "bls/bls.h"
 #include "spark/state.h"
 
-#include "evo/spork.h"
 
 #undef foreach
 #include "boost/multi_index_container.hpp"
@@ -563,7 +562,6 @@ private:
 
     std::vector<indexed_transaction_set::const_iterator> GetSortedDepthAndScore() const;
 
-    CMempoolSporkManager sporkManager;
 
 public:
     indirectmap<COutPoint, const CTransaction*> mapNextTx;
@@ -629,8 +627,6 @@ public:
     void ApplyDeltas(const uint256 hash, double &dPriorityDelta, CAmount &nFeeDelta) const;
     void ClearPrioritisation(const uint256 hash);
 
-    bool IsTransactionAllowed(const CTransaction &tx, CValidationState &state) const;
-    ActiveSporkMap GetActiveSporks() const { return sporkManager.GetActiveSporks(); }
 
 public:
     /** Remove a set of transactions from the mempool.

@@ -714,19 +714,9 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
                 throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("Invalid address, wrong network type: ") + strAddress);
             }
             
-            // Ensure Spark is allowed
             EnsureSparkWalletIsAvailable();
-            if (!spark::IsSparkAllowed()) {
-                throw JSONRPCError(RPC_WALLET_ERROR, "Spark is not activated yet");
-            }
-            
             // Use transparent funds to send to Spark address
             try {
-                // First check if Spark is allowed
-                if (!spark::IsSparkAllowed()) {
-                    throw JSONRPCError(RPC_WALLET_ERROR, "Spark is not activated yet");
-                }
-                
                 // Check if we have enough transparent balance
                 if (pwallet->GetBalance() < nAmount) {
                     throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, 
@@ -981,10 +971,6 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
         // Handle Spark transactions
         if (!sparkRecipients.empty()) {
             EnsureSparkWalletIsAvailable();
-            if (!spark::IsSparkAllowed()) {
-                throw JSONRPCError(RPC_WALLET_ERROR, "Spark is not activated yet");
-            }
-            
             // Configure coin control to ensure transparent funds
             CCoinControl coinControl;
             coinControl.nCoinType = CoinType::ALL_COINS;  // Use all available coins
@@ -2462,7 +2448,7 @@ void ListTransactions(CWallet * const pwallet, const CWalletTx& wtx, const std::
                     bool its_znode_payment = false;
                     if (!fSkipMnpayoutCheck) {
                         std::vector<CTxOut> voutMasternodePaymentsRet;
-                        mnpayments.GetBlockTxOuts(txHeight, GetTime(), CAmount(), voutMasternodePaymentsRet);
+                        mnpayments.GetBlockTxOuts(txHeight, CAmount(), voutMasternodePaymentsRet);
                         //compare address of payee to addr.
                         for(CTxOut const & out : voutMasternodePaymentsRet) {
                             CTxDestination payeeDest;
@@ -4256,12 +4242,6 @@ UniValue mintspark(const JSONRPCRequest& request)
     EnsureWalletIsUnlocked(pwallet);
     EnsureSparkWalletIsAvailable();
 
-    // Ensure spark mints is already accepted by network so users will not lost their coins
-    // due to other nodes will treat it as garbage data.
-    if (!spark::IsSparkAllowed()) {
-        throw JSONRPCError(RPC_WALLET_ERROR, "Spark is not activated yet");
-    }
-
     UniValue sendTo = request.params[0].get_obj();
 
     std::vector<std::string> keys = sendTo.getKeys();
@@ -4357,12 +4337,6 @@ UniValue automintspark(const JSONRPCRequest& request) {
     EnsureWalletIsUnlocked(pwallet);
     EnsureSparkWalletIsAvailable();
 
-    // Ensure spark mints is already accepted by network so users will not lost their coins
-    // due to other nodes will treat it as garbage data.
-    if (!spark::IsSparkAllowed()) {
-        throw JSONRPCError(RPC_WALLET_ERROR, "Spark is not activated yet");
-    }
-
     std::vector<std::pair<CWalletTx, CAmount>> wtxAndFee;
     std::vector<spark::MintedCoinData> outputs;
     std::string strError = pwallet->MintAndStoreSpark(outputs, wtxAndFee, true, true, true);
@@ -4409,12 +4383,6 @@ UniValue spendspark(const JSONRPCRequest& request)
 
     EnsureWalletIsUnlocked(pwallet);
     EnsureSparkWalletIsAvailable();
-
-    // Ensure spark mints is already accepted by network so users will not lost their coins
-    // due to other nodes will treat it as garbage data.
-    if (!spark::IsSparkAllowed()) {
-        throw JSONRPCError(RPC_WALLET_ERROR, "Spark is not activated yet");
-    }
 
     std::vector<CRecipient> recipients;
     std::vector<std::pair<spark::OutputCoinData, bool>> privateRecipients;
@@ -4583,10 +4551,6 @@ UniValue spendsparksplit(const JSONRPCRequest& request)
 
     EnsureWalletIsUnlocked(pwallet);
     EnsureSparkWalletIsAvailable();
-
-    if (!spark::IsSparkAllowed()) {
-        throw JSONRPCError(RPC_WALLET_ERROR, "Spark is not activated yet");
-    }
 
     std::vector<CRecipient> recipients;
     std::vector<std::pair<spark::OutputCoinData, bool>> privateRecipients;
@@ -4928,18 +4892,7 @@ UniValue registersparkname(const JSONRPCRequest& request) {
 
     const auto &consensusParams = Params().GetConsensus();
 
-    // Ensure spark mints is already accepted by network so users will not lost their coins
-    // due to other nodes will treat it as garbage data.
-    if (!spark::IsSparkAllowed(chainHeight) ||
-        chainHeight < consensusParams.nSparkNamesStartBlock) {
-        throw JSONRPCError(RPC_WALLET_ERROR, "Spark names are not activated yet");
-    }
-
     bool fTransfer = request.params.size() > 4;
-    if (fTransfer && chainHeight < consensusParams.nSparkNamesV2StartBlock) {
-        throw JSONRPCError(RPC_WALLET_ERROR, "Spark name transfers are not activated yet");
-    }
-
     if (!fTransfer && request.params.size() > 4)
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameters");
 
@@ -4959,7 +4912,7 @@ UniValue registersparkname(const JSONRPCRequest& request) {
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid spark name");
 
     CSparkNameTxData    sparkNameData;
-    sparkNameData.nVersion = chainHeight >= consensusParams.nSparkNamesV2StartBlock ? CSparkNameTxData::CURRENT_VERSION : 1;
+    sparkNameData.nVersion = CSparkNameTxData::CURRENT_VERSION;
     sparkNameData.operationType = fTransfer ? CSparkNameTxData::opTransfer : CSparkNameTxData::opRegister;
     sparkNameData.name = sparkName;
     sparkNameData.sparkAddress = sparkAddress;
@@ -5014,19 +4967,6 @@ UniValue requestsparknametransfer(const JSONRPCRequest &request) {
     if (request.params.size() < 4 || request.params.size() > 5)
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameters");
 
-    // Use the next-block height: the resulting transfer transaction will be validated at
-    // chainActive.Height() + 1, so the v2.1 inputsHash decision must be made against that
-    // height (matching GetSparkNameFeeScript) to stay valid across the activation boundary.
-    int chainHeight;
-    {
-        LOCK(cs_main);
-        chainHeight = chainActive.Height() + 1;
-    }
-    const auto &consensusParams = Params().GetConsensus();
-    if (chainHeight < consensusParams.nSparkNamesV2StartBlock) {
-        throw JSONRPCError(RPC_WALLET_ERROR, "Spark name transfers are not activated yet");
-    }
-
     std::string sparkName = request.params[0].get_str();
     std::string sparkAddress = request.params[1].get_str();
     std::string additionalData;
@@ -5052,20 +4992,18 @@ UniValue requestsparknametransfer(const JSONRPCRequest &request) {
     sparkNameData.sparkNameValidityBlocks = numberOfYears * 365*24*24;
     sparkNameData.operationType = CSparkNameTxData::opTransfer;
 
-    // V2.1+: bind inputsHash to the name's current expiration height so the proof
+    // Bind inputsHash to the name's current expiration height so the proof
     // is specific to this registration cycle and cannot be replayed after the name
     // expires and is re-registered at the same address.
-    if (chainHeight >= consensusParams.nSparkNamesV21StartBlock) {
-        CSparkNameManager *sparkNameManager = CSparkNameManager::GetInstance();
-        try {
-            uint64_t expirationHeight = sparkNameManager->GetSparkNameBlockHeight(sparkName);
-            CHashWriter hw(SER_GETHASH, PROTOCOL_VERSION);
-            hw << expirationHeight;
-            sparkNameData.inputsHash = hw.GetHash();
-        } catch (const std::exception &x) {
-            throw JSONRPCError(RPC_INVALID_PARAMETER,
-                std::string("Spark name not found or not active: ") + x.what());
-        }
+    CSparkNameManager *sparkNameManager = CSparkNameManager::GetInstance();
+    try {
+        uint64_t expirationHeight = sparkNameManager->GetSparkNameBlockHeight(sparkName);
+        CHashWriter hw(SER_GETHASH, PROTOCOL_VERSION);
+        hw << expirationHeight;
+        sparkNameData.inputsHash = hw.GetHash();
+    } catch (const std::exception &x) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER,
+            std::string("Spark name not found or not active: ") + x.what());
     }
 
     CHashWriter ss(SER_GETHASH, PROTOCOL_VERSION);

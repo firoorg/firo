@@ -29,12 +29,6 @@
 #ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
 #endif // ENABLE_WALLET
-#include "definition.h"
-#include "crypto/scrypt.h"
-#include "crypto/MerkleTreeProof/mtp.h"
-#include "crypto/Lyra2Z/Lyra2Z.h"
-#include "crypto/Lyra2Z/Lyra2.h"
-#include "evo/spork.h"
 #include <algorithm>
 #include <boost/thread.hpp>
 #include <boost/tuple/tuple.hpp>
@@ -47,7 +41,6 @@
 #include "evo/cbtx.h"
 #include "evo/simplifiedmns.h"
 #include "evo/deterministicmns.h"
-#include "evo/spork.h"
 
 #include "llmq/quorums_blockprocessor.h"
 #include "llmq/quorums_chainlocks.h"
@@ -149,12 +142,6 @@ void BlockAssembler::resetBlock()
     lastFewTxs = 0;
     blockFinished = false;
 
-    nSigmaSpendAmount = 0;
-    nSigmaSpendInputs = 0;
-
-    nLelantusSpendAmount = 0;
-    nLelantusSpendInputs = 0;
-
     nSparkSpendAmount = 0;
     nSparkSpendInputs = 0;
 }
@@ -165,9 +152,6 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     LogPrintf("BlockAssembler::CreateNewBlock()\n");
 
     int64_t nTimeStart = GetTimeMicros();
-
-    // fMTP is always true currently
-    const Consensus::Params &params = chainparams.GetConsensus();
 
     resetBlock();
 
@@ -190,15 +174,13 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     bool fDIP0008Active_context = nHeight >= chainparams.GetConsensus().DIP0008Height;
 
     pblock->nTime = GetAdjustedTime();
-    bool fMTP = (pblock->nTime >= params.nMTPSwitchTime);
-    bool fShorterBlockDistance = nHeight >= params.stage3StartBlock;
     const int64_t nMedianTimePast = pindexPrev->GetMedianTimePast();
 
-    pblock->nVersion = ComputeBlockVersion(pindexPrev, chainparams.GetConsensus()) | (fMTP ? 0x1000 : 0);
+    pblock->nVersion = ComputeBlockVersion(pindexPrev, chainparams.GetConsensus()) | (pblock->IsMTP() ? 0x1000 : 0);
     // -regtest only: allow overriding block.nVersion with
     // -blockversion=N to test forking scenarios
     if (chainparams.MineBlocksOnDemand())
-        pblock->nVersion = GetArg("-blockversion", pblock->nVersion) | (fMTP ? 0x1000 : 0);
+        pblock->nVersion = GetArg("-blockversion", pblock->nVersion) | (pblock->IsMTP() ? 0x1000 : 0);
 
     nLockTimeCutoff = (STANDARD_LOCKTIME_VERIFY_FLAGS & LOCKTIME_MEDIAN_TIME_PAST)
                        ? nMedianTimePast
@@ -241,7 +223,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     nLastBlockSize = nBlockSize;
     nLastBlockWeight = nBlockWeight;
 
-    CAmount nBlockSubsidy = GetBlockSubsidy(nHeight, chainparams.GetConsensus(), pblock->nTime);
+    CAmount nBlockSubsidy = GetBlockSubsidy(nHeight, chainparams.GetConsensus());
 
     // Create coinbase transaction.
     CMutableTransaction coinbaseTx;
@@ -253,7 +235,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     coinbaseTx.vout[0].nValue = nFees + nBlockSubsidy;
     coinbaseTx.vin[0].scriptSig = CScript() << nHeight << OP_0;
 
-    FillFoundersReward(coinbaseTx, fMTP, fShorterBlockDistance);
+    FillFundsPayments(coinbaseTx, nBlockSubsidy);
 
     if (fDIP0003Active_context) {
         coinbaseTx.vin[0].scriptSig = CScript() << OP_RETURN;
@@ -286,7 +268,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     }
         
     std::vector<CTxOut> sbPayments;
-    FillBlockPayments(coinbaseTx, nHeight, pblock->nTime, nBlockSubsidy, pblocktemplate->voutMasternodePayments, sbPayments);
+    FillBlockPayments(coinbaseTx, nHeight, nBlockSubsidy, pblocktemplate->voutMasternodePayments, sbPayments);
 
     pblock->vtx[0] = MakeTransactionRef(std::move(coinbaseTx));
     pblocktemplate->vTxFees[0] = -nFees;
@@ -302,10 +284,6 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     pblock->nNonce64       = 0;
     pblock->nHeight        = nHeight;
     pblocktemplate->vTxSigOpsCost[0] = GetLegacySigOpCount(*pblock->vtx[0]);
-
-    // Firo - MTP
-    if (fMTP)
-        pblock->mtpHashData = std::make_shared<CMTPHashData>();
 
     CValidationState state;
     if (!TestBlockValidity(state, chainparams, *pblock, pindexPrev, false, false)) {
@@ -361,7 +339,7 @@ bool BlockAssembler::TestPackageTransactions(const CTxMemPool::setEntries& packa
 {
     uint64_t nPotentialBlockSize = nBlockSize; // only used with fNeedSizeAccounting
     BOOST_FOREACH (const CTxMemPool::txiter it, package) {
-        if (!spark::IsSparkSpendFormatAllowed(it->GetTx(), nHeight)) {
+        if (!spark::IsSparkSpendFormatAllowed(it->GetTx())) {
             return false;
         }
         if (!IsFinalTx(it->GetTx(), nHeight, nLockTimeCutoff))
@@ -384,7 +362,7 @@ bool BlockAssembler::TestPackageTransactions(const CTxMemPool::setEntries& packa
 
 bool BlockAssembler::TestForBlock(CTxMemPool::txiter iter)
 {
-    if (!spark::IsSparkSpendFormatAllowed(iter->GetTx(), nHeight)) {
+    if (!spark::IsSparkSpendFormatAllowed(iter->GetTx())) {
         return false;
     }
 
@@ -442,10 +420,10 @@ bool BlockAssembler::TestForBlock(CTxMemPool::txiter iter)
         CAmount spendAmount = spark::GetSpendTransparentAmount(tx);
         const auto &params = chainparams.GetConsensus();
 
-        if (spendAmount > params.GetMaxValueSparkSpendPerTransaction(nHeight))
+        if (spendAmount > params.nMaxValueSparkSpendPerTransaction)
             return false;
 
-        if (spendAmount + nSparkSpendAmount > params.GetMaxValueSparkSpendPerBlock(nHeight))
+        if (spendAmount + nSparkSpendAmount > params.nMaxValueSparkSpendPerBlock)
             return false;
     }
 
@@ -460,10 +438,10 @@ void BlockAssembler::AddToBlock(CTxMemPool::txiter iter)
         CAmount spendAmount = spark::GetSpendTransparentAmount(tx);
         const auto &params = chainparams.GetConsensus();
 
-        if (spendAmount > params.GetMaxValueSparkSpendPerTransaction(nHeight))
+        if (spendAmount > params.nMaxValueSparkSpendPerTransaction)
             return;
 
-        if ((nSparkSpendAmount += spendAmount) > params.GetMaxValueSparkSpendPerBlock(nHeight))
+        if ((nSparkSpendAmount += spendAmount) > params.nMaxValueSparkSpendPerBlock)
             return;
     }
 
@@ -779,122 +757,19 @@ void BlockAssembler::addPriorityTxs()
     fNeedSizeAccounting = fSizeAccounting;
 }
 
-void BlockAssembler::FillFoundersReward(CMutableTransaction &coinbaseTx, bool fMTP, bool fShorterBlockDistance) {
+void BlockAssembler::FillFundsPayments(CMutableTransaction &coinbaseTx, CAmount blockSubsidy)
+{
     const auto &params = chainparams.GetConsensus();
-    CAmount coin = COIN / (fMTP ? params.nMTPRewardReduction : 1);
-    if (fShorterBlockDistance)
-        coin /= 2;
 
-    if ((nHeight >= params.nSubsidyHalvingFirst && nHeight < params.nSubsidyHalvingSecond) || nHeight >= params.stage4StartBlock) {
-        if (fShorterBlockDistance) {
-            bool fStage3 = nHeight < params.nSubsidyHalvingSecond;
-            bool fStage4 = nHeight >= params.stage4StartBlock;
-            CAmount devPayoutValue = 0, communityPayoutValue = 0;
-            CScript devPayoutScript = GetScriptForDestination(CBitcoinAddress(params.GetStage4DevelopmentFundAddress(nHeight)).Get());
-            CScript communityPayoutScript = GetScriptForDestination(CBitcoinAddress(params.stage3CommunityFundAddress).Get());
+    const CAmount devPayoutValue = blockSubsidy * params.developmentFundShare / 100;
+    const CAmount communityPayoutValue = blockSubsidy * params.communityFundShare / 100;
 
-            // There is no dev/community payout for testnet for some time
-            if (fStage3 || fStage4) {
-                int devShare = fStage3 ? params.stage3DevelopmentFundShare : params.stage4DevelopmentFundShare;
-                int communityShare = fStage3 ? params.stage3CommunityFundShare : params.stage4CommunityFundShare;
-                devPayoutValue = (GetBlockSubsidyWithMTPFlag(nHeight, params, fMTP, true) * devShare) / 100;
-                communityPayoutValue = (GetBlockSubsidyWithMTPFlag(nHeight, params, fMTP, true) * communityShare) / 100;
-            }
-
-            if (devPayoutValue != 0) {
-                coinbaseTx.vout[0].nValue -= devPayoutValue;
-                coinbaseTx.vout.push_back(CTxOut(devPayoutValue, devPayoutScript));
-            }
-
-            if (communityPayoutValue != 0) {
-                coinbaseTx.vout[0].nValue -= communityPayoutValue;
-                coinbaseTx.vout.push_back(CTxOut(communityPayoutValue, communityPayoutScript));
-            }
-        }
-        else {
-            // Stage 2
-            CScript devPayoutScript = GetScriptForDestination(CBitcoinAddress(params.stage2DevelopmentFundAddress).Get());
-            CAmount devPayoutValue = (GetBlockSubsidyWithMTPFlag(nHeight, params, fMTP, false) * params.stage2DevelopmentFundShare) / 100;
-
-            coinbaseTx.vout[0].nValue -= devPayoutValue;
-            coinbaseTx.vout.push_back(CTxOut(devPayoutValue, devPayoutScript));
-        }
-    }
-
-    else if ((nHeight > 0) && (nHeight < params.nSubsidyHalvingFirst)) {
-        // Stage 1: To founders and investors
-        CScript FOUNDER_1_SCRIPT;
-        CScript FOUNDER_2_SCRIPT;
-        CScript FOUNDER_3_SCRIPT;
-        CScript FOUNDER_4_SCRIPT;
-        CScript FOUNDER_5_SCRIPT;
-        if (nHeight < params.nZnodePaymentsStartBlock) {
-            // Take some reward away from us
-            coinbaseTx.vout[0].nValue -= 10 * coin;
-
-            if (params.IsMain() && (GetAdjustedTime() > nStartRewardTime)) {
-                FOUNDER_1_SCRIPT = GetScriptForDestination(CBitcoinAddress("aCAgTPgtYcA4EysU4UKC86EQd5cTtHtCcr").Get());
-                if (nHeight + 1 < 14000) {
-                    FOUNDER_2_SCRIPT = GetScriptForDestination(CBitcoinAddress("aLrg41sXbXZc5MyEj7dts8upZKSAtJmRDR").Get());
-                } else {
-                    FOUNDER_2_SCRIPT = GetScriptForDestination(CBitcoinAddress("aHu897ivzmeFuLNB6956X6gyGeVNHUBRgD").Get());
-                }
-                FOUNDER_3_SCRIPT = GetScriptForDestination(CBitcoinAddress("aQ18FBVFtnueucZKeVg4srhmzbpAeb1KoN").Get());
-                FOUNDER_4_SCRIPT = GetScriptForDestination(CBitcoinAddress("a1HwTdCmQV3NspP2QqCGpehoFpi8NY4Zg3").Get());
-                FOUNDER_5_SCRIPT = GetScriptForDestination(CBitcoinAddress("a1kCCGddf5pMXSipLVD9hBG2MGGVNaJ15U").Get());
-            } else if (params.IsMain() && (GetAdjustedTime() <= nStartRewardTime)) {
-                throw std::runtime_error("CreateNewBlock() : Create new block too early");
-            } else if (!params.IsMain()) {
-                FOUNDER_1_SCRIPT = GetScriptForDestination(CBitcoinAddress("TDk19wPKYq91i18qmY6U9FeTdTxwPeSveo").Get());
-                FOUNDER_2_SCRIPT = GetScriptForDestination(CBitcoinAddress("TWZZcDGkNixTAMtRBqzZkkMHbq1G6vUTk5").Get());
-                FOUNDER_3_SCRIPT = GetScriptForDestination(CBitcoinAddress("TRZTFdNCKCKbLMQV8cZDkQN9Vwuuq4gDzT").Get());
-                FOUNDER_4_SCRIPT = GetScriptForDestination(CBitcoinAddress("TG2ruj59E5b1u9G3F7HQVs6pCcVDBxrQve").Get());
-                FOUNDER_5_SCRIPT = GetScriptForDestination(CBitcoinAddress("TCsTzQZKVn4fao8jDmB9zQBk9YQNEZ3XfS").Get());
-            }
-
-            // And give it to the founders
-            coinbaseTx.vout.push_back(CTxOut(2 * coin, CScript(FOUNDER_1_SCRIPT.begin(), FOUNDER_1_SCRIPT.end())));
-            coinbaseTx.vout.push_back(CTxOut(2 * coin, CScript(FOUNDER_2_SCRIPT.begin(), FOUNDER_2_SCRIPT.end())));
-            coinbaseTx.vout.push_back(CTxOut(2 * coin, CScript(FOUNDER_3_SCRIPT.begin(), FOUNDER_3_SCRIPT.end())));
-            coinbaseTx.vout.push_back(CTxOut(2 * coin, CScript(FOUNDER_4_SCRIPT.begin(), FOUNDER_4_SCRIPT.end())));
-            coinbaseTx.vout.push_back(CTxOut(2 * coin, CScript(FOUNDER_5_SCRIPT.begin(), FOUNDER_5_SCRIPT.end())));
-        } else if (nHeight >= Params().GetConsensus().nZnodePaymentsStartBlock) {
-            // Take some reward away from us
-            coinbaseTx.vout[0].nValue -= 7 * coin;
-
-            if (params.IsMain() && (GetAdjustedTime() > nStartRewardTime)) {
-                FOUNDER_1_SCRIPT = GetScriptForDestination(CBitcoinAddress("aCAgTPgtYcA4EysU4UKC86EQd5cTtHtCcr").Get());
-                if (nHeight + 1 < 14000) {
-                    FOUNDER_2_SCRIPT = GetScriptForDestination(CBitcoinAddress("aLrg41sXbXZc5MyEj7dts8upZKSAtJmRDR").Get());
-                } else {
-                    FOUNDER_2_SCRIPT = GetScriptForDestination(CBitcoinAddress("aHu897ivzmeFuLNB6956X6gyGeVNHUBRgD").Get());
-                }
-                FOUNDER_3_SCRIPT = GetScriptForDestination(CBitcoinAddress("aQ18FBVFtnueucZKeVg4srhmzbpAeb1KoN").Get());
-                FOUNDER_4_SCRIPT = GetScriptForDestination(CBitcoinAddress("a1HwTdCmQV3NspP2QqCGpehoFpi8NY4Zg3").Get());
-                FOUNDER_5_SCRIPT = GetScriptForDestination(CBitcoinAddress("a1kCCGddf5pMXSipLVD9hBG2MGGVNaJ15U").Get());
-            } else if (params.IsMain() && (GetAdjustedTime() <= nStartRewardTime)) {
-                throw std::runtime_error("CreateNewBlock() : Create new block too early");
-            } else if (!params.IsMain()) {
-                FOUNDER_1_SCRIPT = GetScriptForDestination(CBitcoinAddress("TDk19wPKYq91i18qmY6U9FeTdTxwPeSveo").Get());
-                FOUNDER_2_SCRIPT = GetScriptForDestination(CBitcoinAddress("TWZZcDGkNixTAMtRBqzZkkMHbq1G6vUTk5").Get());
-                FOUNDER_3_SCRIPT = GetScriptForDestination(CBitcoinAddress("TRZTFdNCKCKbLMQV8cZDkQN9Vwuuq4gDzT").Get());
-                FOUNDER_4_SCRIPT = GetScriptForDestination(CBitcoinAddress("TG2ruj59E5b1u9G3F7HQVs6pCcVDBxrQve").Get());
-                FOUNDER_5_SCRIPT = GetScriptForDestination(CBitcoinAddress("TCsTzQZKVn4fao8jDmB9zQBk9YQNEZ3XfS").Get());
-            }
-
-            // And give it to the founders
-            coinbaseTx.vout.push_back(CTxOut(1 * coin, CScript(FOUNDER_1_SCRIPT.begin(), FOUNDER_1_SCRIPT.end())));
-            coinbaseTx.vout.push_back(CTxOut(1 * coin, CScript(FOUNDER_2_SCRIPT.begin(), FOUNDER_2_SCRIPT.end())));
-            coinbaseTx.vout.push_back(CTxOut(1 * coin, CScript(FOUNDER_3_SCRIPT.begin(), FOUNDER_3_SCRIPT.end())));
-            coinbaseTx.vout.push_back(CTxOut(3 * coin, CScript(FOUNDER_4_SCRIPT.begin(), FOUNDER_4_SCRIPT.end())));
-            coinbaseTx.vout.push_back(CTxOut(1 * coin, CScript(FOUNDER_5_SCRIPT.begin(), FOUNDER_5_SCRIPT.end())));
-        }
-    }
+    coinbaseTx.vout[0].nValue -= devPayoutValue + communityPayoutValue;
+    coinbaseTx.vout.push_back(CTxOut(devPayoutValue, GetScriptForDestination(CBitcoinAddress(params.developmentFundAddress).Get())));
+    coinbaseTx.vout.push_back(CTxOut(communityPayoutValue, GetScriptForDestination(CBitcoinAddress(params.communityFundAddress).Get())));
 }
 
 void BlockAssembler::FillBlackListForBlockTemplate() {
-    CTxMemPool::setEntries sporkTxs;
-
     for (CTxMemPool::txiter mi = mempool.mapTx.begin(); mi != mempool.mapTx.end(); ++mi)
     {
         if (txBlackList.count(mi) > 0)
@@ -902,9 +777,9 @@ void BlockAssembler::FillBlackListForBlockTemplate() {
 
         const CTransaction &tx = mi->GetTx();
 
-        // transactions depending (directly or not) on sigma spends in the mempool cannot be included in the
+        // transactions depending (directly or not) on spark spends in the mempool cannot be included in the
         // same block with spend transaction
-        if (tx.IsSigmaSpend() || tx.IsLelantusJoinSplit() || tx.IsSparkSpend()) {
+        if (tx.IsSparkSpend()) {
             mempool.CalculateDescendants(mi, txBlackList);
             // remove privacy transaction itself
             txBlackList.erase(mi);
@@ -934,73 +809,7 @@ void BlockAssembler::FillBlackListForBlockTemplate() {
                 }
             }
         }
-
-        if (tx.nVersion == 3 && tx.nType == TRANSACTION_SPORK) {
-            CSporkTx sporkTx;
-            if (GetTxPayload<CSporkTx>(tx, sporkTx)) {
-                sporkTxs.insert(mi);
-            }
-        }
     }
-
-    // Update spork map with sporks to be included in block
-    std::vector<CTransactionRef> sporkTxRefs;
-    for (auto sporkTx: sporkTxs) {
-        if (txBlackList.count(sporkTx) == 0)
-            sporkTxRefs.push_back(sporkTx->GetSharedTx());
-    }
-    CSporkManager *sporkManager = CSporkManager::GetSporkManager();
-    ActiveSporkMap prevSporkMap = chainActive.Tip()->privacyData().activeDisablingSporks;
-    ActiveSporkMap sporkMap;
-    sporkManager->UpdateActiveSporkMap(sporkMap, prevSporkMap, chainActive.Tip()->nHeight+1, sporkTxRefs);
-
-    // blacklist all the transactions not allowed under the spork set
-    if (!sporkMap.empty()) {
-        for (CTxMemPool::txiter mi = mempool.mapTx.begin(); mi != mempool.mapTx.end(); ++mi) {
-            CValidationState state;
-            if (!sporkManager->IsTransactionAllowed(mi->GetTx(), sporkMap, state))
-                mempool.CalculateDescendants(mi, txBlackList);
-        }
-    }
-
-    // Same for spark spends
-    if (sporkMap.count(CSporkAction::featureSparkTransparentLimit) > 0) {
-        BlacklistTxsExceedingLimit(sporkMap[CSporkAction::featureSparkTransparentLimit].second,
-            [](const CTransaction &tx)->bool { return tx.IsSparkSpend(); },
-            [](const CTransaction &tx)->CAmount { return spark::GetSpendTransparentAmount(tx); });
-    }
-}
-
-void BlockAssembler::BlacklistTxsExceedingLimit(CAmount limit,
-                                    std::function<bool (const CTransaction &)> txTypeFilter,
-                                    std::function<CAmount (const CTransaction &)> txAmount) {
-
-    std::vector<CTxMemPool::txiter> txList;
-    for (CTxMemPool::txiter mi = mempool.mapTx.begin(); mi != mempool.mapTx.end(); ++mi) {
-        if (txBlackList.count(mi) == 0 && txTypeFilter(mi->GetTx()))
-            txList.push_back(mi);
-    }
-
-    // sort transactions in order of their transparent outputs so large txs won't block smaller ones
-    // from getting into the mempool
-    std::sort(txList.begin(), txList.end(), 
-        [=](CTxMemPool::txiter a, CTxMemPool::txiter b) -> bool {
-            return txAmount(a->GetTx()) < txAmount(b->GetTx());
-        });
-
-    CAmount transparentAmount = 0;
-    std::vector<CTxMemPool::txiter>::const_iterator it;
-    for (it = txList.cbegin(); it != txList.cend(); ++it) {
-        CAmount output = txAmount((*it)->GetTx());
-        if (transparentAmount + output > limit)
-            break;
-        transparentAmount += output;
-    }
-
-    // found all the private transaction fitting in the limit, blacklist the rest
-    while (it != txList.cend())
-        mempool.CalculateDescendants(*it++, txBlackList);
-
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -1149,31 +958,9 @@ void static FiroMiner(const CChainParams &chainparams) {
                 while (true) {
                     if (pblock->IsProgPow()) {
                         thash = pblock->GetProgPowHashFull(mix_hash);
-                    } else if (pblock->IsMTP()) {
-                        thash = mtp::hash(*pblock, Params().GetConsensus().powLimit);
-                        pblock->mtpHashValue = thash;
-                    } else if (!fTestNet && pindexPrev->nHeight + 1 >= HF_LYRA2Z_HEIGHT) {
-                        lyra2z_hash(BEGIN(pblock->nVersion), BEGIN(thash));
-                    } else if (!fTestNet && pindexPrev->nHeight + 1 >= HF_LYRA2_HEIGHT) {
-                        LYRA2(BEGIN(thash), 32, BEGIN(pblock->nVersion), 80, BEGIN(pblock->nVersion), 80, 2, 8192, 256);
-                    } else if (!fTestNet && pindexPrev->nHeight + 1 >= HF_LYRA2VAR_HEIGHT) {
-                        LYRA2(BEGIN(thash), 32, BEGIN(pblock->nVersion), 80, BEGIN(pblock->nVersion), 80, 2,
-                              pindexPrev->nHeight + 1, 256);
-                    } else if (fTestNet && pindexPrev->nHeight + 1 >= HF_LYRA2Z_HEIGHT_TESTNET) { // testnet
-                        lyra2z_hash(BEGIN(pblock->nVersion), BEGIN(thash));
-                    } else if (fTestNet && pindexPrev->nHeight + 1 >= HF_LYRA2_HEIGHT_TESTNET) { // testnet
-                        LYRA2(BEGIN(thash), 32, BEGIN(pblock->nVersion), 80, BEGIN(pblock->nVersion), 80, 2, 8192, 256);
-                    } else if (fTestNet && pindexPrev->nHeight + 1 >= HF_LYRA2VAR_HEIGHT_TESTNET) { // testnet
-                        LYRA2(BEGIN(thash), 32, BEGIN(pblock->nVersion), 80, BEGIN(pblock->nVersion), 80, 2, pindexPrev->nHeight + 1, 256);
                     } else {
-                        unsigned long int scrypt_scratpad_size_current_block =
-                                ((1 << (GetNfactor(pblock->nTime) + 1)) * 128) + 63;
-                        char *scratchpad = (char *) malloc(scrypt_scratpad_size_current_block * sizeof(char));
-                        scrypt_N_1_1_256_sp_generic(BEGIN(pblock->nVersion), BEGIN(thash), scratchpad,
-                                                    GetNfactor(pblock->nTime));
-//                        LogPrintf("scrypt thash: %s\n", thash.ToString().c_str());
-//                        LogPrintf("hashTarget: %s\n", hashTarget.ToString().c_str());
-                        free(scratchpad);
+                        pblock->cachedPoWHash.SetNull();
+                        thash = pblock->GetPoWHash(pindexPrev->nHeight + 1);
                     }
 
                     boost::this_thread::interruption_point();

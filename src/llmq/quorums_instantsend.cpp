@@ -5,7 +5,6 @@
 #include "quorums_chainlocks.h"
 #include "quorums_instantsend.h"
 #include "quorums_utils.h"
-#include "evo/spork.h"
 
 #include "bls/bls_batchverifier.h"
 #include "chainparams.h"
@@ -358,7 +357,7 @@ void CInstantSendManager::Start()
     {
         LOCK(cs_main);
         if (chainActive.Tip())
-            isNewInstantSendEnabled = CSporkManager::GetSporkManager()->IsFeatureEnabled(CSporkAction::featureInstantSend, chainActive.Tip());
+            isNewInstantSendEnabled = true;
     }
 
     workThread = std::thread(&TraceThread<std::function<void()> >, "instantsend", std::function<void()>(std::bind(&CInstantSendManager::WorkThreadMain, this)));
@@ -1171,7 +1170,7 @@ void CInstantSendManager::UpdatedBlockTip(const CBlockIndex* pindexNew)
 {
     bool fDIP0008Active = pindexNew->pprev && pindexNew->pprev->nHeight >= Params().GetConsensus().DIP0008Height;
 
-    if (fDIP0008Active && IsChainlocksEnabled()) {
+    if (fDIP0008Active) {
         // Nothing to do here. We should keep all islocks and let chainlocks handle them.
         return;
     }

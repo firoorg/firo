@@ -96,113 +96,13 @@ void Chaum::prove_v1(
     }
 }
 
-bool Chaum::verify_v1(
-    const Scalar& mu,
-    const std::vector<GroupElement>& S,
-    const std::vector<GroupElement>& T,
-    ChaumProofV1& proof
-) {
-    // Check proof semantics
-    std::size_t n = S.size();
-    if (n == 0 || !(T.size() == n && proof.A2.size() == n && proof.t1.size() == n)) {
-        throw std::invalid_argument("Bad Chaum semantics!");
-    }
-    for (std::size_t i = 0; i < n; i++) {
-        if (S[i].isInfinity()) {
-            throw std::invalid_argument("Bad Chaum input!");
-        }
-        if (T[i].isInfinity()) {
-            throw std::invalid_argument("Bad Chaum input!");
-        }
-    }
-
-    Scalar c = challenge_v1(mu, S, T, proof.A1, proof.A2);
-    if (c.isZero()) {
-        throw std::invalid_argument("Unexpected challenge!");
-    }
-    std::vector<Scalar> c_powers;
-    c_powers.emplace_back(c);
-    for (std::size_t i = 1; i < n; i++) {
-        c_powers.emplace_back(c_powers[i-1]*c);
-        if (c_powers[i].isZero()) {
-            throw std::invalid_argument("Unexpected challenge!");
-        }
-    }
-
-    // Weight the verification equations
-    Scalar w;
-    while (w.isZero()) {
-        w.randomize();
-    }
-
-    std::vector<Scalar> scalars;
-    std::vector<GroupElement> points;
-    scalars.reserve(3*n + 5);
-    points.reserve(3*n + 5);
-
-    // F
-    Scalar F_scalar;
-    for (std::size_t i = 0; i < n; i++) {
-        F_scalar -= proof.t1[i];
-    }
-    scalars.emplace_back(F_scalar);
-    points.emplace_back(F);
-
-    // G
-    scalars.emplace_back(proof.t2.negate() - w*proof.t2);
-    points.emplace_back(G);
-
-    // H
-    scalars.emplace_back(proof.t3.negate());
-    points.emplace_back(H);
-
-    // U
-    Scalar U_scalar;
-    for (std::size_t i = 0; i < n; i++) {
-        U_scalar += c_powers[i];
-    }
-    U_scalar *= w;
-    scalars.emplace_back(U_scalar);
-    points.emplace_back(U);
-
-    // A1
-    scalars.emplace_back(Scalar((uint64_t) 1));
-    points.emplace_back(proof.A1);
-
-    // {A2}
-    GroupElement A2_sum = proof.A2[0];
-    for (std::size_t i = 1; i < n; i++) {
-        A2_sum += proof.A2[i];
-    }
-    scalars.emplace_back(w);
-    points.emplace_back(A2_sum);
-
-    // {S}
-    for (std::size_t i = 0; i < n; i++) {
-        scalars.emplace_back(c_powers[i]);
-        points.emplace_back(S[i]);
-    }
-
-    // {T}
-    for (std::size_t i = 0; i < n; i++) {
-        scalars.emplace_back(w.negate()*proof.t1[i]);
-        points.emplace_back(T[i]);
-    }
-
-    secp_primitives::MultiExponent multiexp(points, scalars);
-    // merged equalities and doing check in one multiexponentation,
-    // for weighting we use random w
-    return multiexp.get_multiple().isInfinity();
-}
-
 bool Chaum::verify_single_input(
     const Scalar& mu,
     const std::vector<GroupElement>& S,
     const std::vector<GroupElement>& T,
     ChaumProofV1& proof
 ) {
-    // The current path accepts only the single-input statement shape.
-    // Pre-activation blocks use the explicit historical compatibility path.
+    // Only the single-input statement shape is accepted.
     if (S.size() != 1 || T.size() != 1) {
         return false;
     }

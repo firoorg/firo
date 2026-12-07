@@ -13,7 +13,6 @@
 #include "cbtx.h"
 #include "deterministicmns.h"
 #include "specialtx.h"
-#include "spork.h"
 
 #include "llmq/quorums_commitment.h"
 #include "llmq/quorums_blockprocessor.h"
@@ -22,10 +21,6 @@ bool CheckSpecialTx(const CTransaction& tx, const CBlockIndex* pindexPrev, CVali
 {
     if (tx.nVersion != 3 || tx.nType == TRANSACTION_NORMAL)
         return true;
-
-    if (pindexPrev && pindexPrev->nHeight + 1 < Params().GetConsensus().DIP0003Height) {
-        return state.DoS(10, false, REJECT_INVALID, "bad-tx-type");
-    }
 
     switch (tx.nType) {
     case TRANSACTION_PROVIDER_REGISTER:
@@ -40,8 +35,6 @@ bool CheckSpecialTx(const CTransaction& tx, const CBlockIndex* pindexPrev, CVali
         return CheckCbTx(tx, pindexPrev, state);
     case TRANSACTION_QUORUM_COMMITMENT:
         return llmq::CheckLLMQCommitment(tx, pindexPrev, state);
-    case TRANSACTION_SPORK:
-        return CheckSporkTx(tx, pindexPrev, state);
     case TRANSACTION_LELANTUS:
         return true;
     case TRANSACTION_SPARK:
@@ -130,9 +123,10 @@ bool ProcessSpecialTxsInBlock(
 
     int64_t nTime1 = GetTimeMicros();
 
+    const bool fTrusted = Params().GetConsensus().IsTrustedHeight(pindex->nHeight);
     for (int i = 0; i < (int)block.vtx.size(); i++) {
         const CTransaction& tx = *block.vtx[i];
-        if (!CheckSpecialTx(tx, pindex->pprev, state)) {
+        if (!fTrusted && !CheckSpecialTx(tx, pindex->pprev, state)) {
             return false;
         }
         if (!ProcessSpecialTx(tx, pindex, state)) {

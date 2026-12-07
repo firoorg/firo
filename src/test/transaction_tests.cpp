@@ -796,30 +796,21 @@ BOOST_AUTO_TEST_CASE(negative_version_encodings)
     const CTransaction canonical(canonicalTx);
     BOOST_CHECK(raw.GetHash() == canonical.GetHash());
 
-    Consensus::Params consensus = Params().GetConsensus();
-    consensus.DIP0003Height = 100;
-
-    // Empty when the transaction is valid in a block at this height.
-    const auto rejectReason = [&](const CTransaction& t, int height) {
-        CBlockIndex prev;
-        prev.nHeight = height - 1;
+    // Empty when the transaction is valid.
+    const auto rejectReason = [](const CTransaction& t) {
         CValidationState state;
-        return ContextualCheckTransaction(t, state, consensus, &prev) ? std::string() : state.GetRejectReason();
+        return ContextualCheckTransaction(t, state) ? std::string() : state.GetRejectReason();
     };
 
-    // Before DIP3 the type is not checked below version 3.
-    BOOST_CHECK_EQUAL(rejectReason(raw, consensus.DIP0003Height - 1), "");
-    BOOST_CHECK_EQUAL(rejectReason(canonical, consensus.DIP0003Height - 1), "");
-
-    // From DIP3 on, both encodings get the same result.
-    BOOST_CHECK_EQUAL(rejectReason(raw, consensus.DIP0003Height), "bad-txns-type");
-    BOOST_CHECK_EQUAL(rejectReason(canonical, consensus.DIP0003Height), "bad-txns-type");
+    // Both encodings get the same result.
+    BOOST_CHECK_EQUAL(rejectReason(raw), "bad-txns-type");
+    BOOST_CHECK_EQUAL(rejectReason(canonical), "bad-txns-type");
 
     CMutableTransaction edge(rawTx);
     edge.nVersion = -1;
-    BOOST_CHECK_EQUAL(rejectReason(CTransaction(edge), consensus.DIP0003Height), "bad-txns-type");
+    BOOST_CHECK_EQUAL(rejectReason(CTransaction(edge)), "bad-txns-type");
     edge.nVersion = 0;
-    BOOST_CHECK_EQUAL(rejectReason(CTransaction(edge), consensus.DIP0003Height), "");
+    BOOST_CHECK_EQUAL(rejectReason(CTransaction(edge)), "");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

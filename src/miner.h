@@ -166,15 +166,7 @@ private:
     int lastFewTxs;
     bool blockFinished;
 
-    // sigma spend limits
-    CAmount nSigmaSpendAmount;
-    size_t nSigmaSpendInputs;
-
-    // lelantus spend limits
-    CAmount nLelantusSpendAmount;
-    size_t nLelantusSpendInputs;
-
-    // lelantus spend limits
+    // spark spend limits
     CAmount nSparkSpendAmount;
     size_t nSparkSpendInputs;
 
@@ -227,16 +219,11 @@ private:
       * of updated descendants. */
     int UpdatePackagesForAdded(const CTxMemPool::setEntries& alreadyAdded, indexed_modified_transaction_set &mapModifiedTx);
 
-    /** Firo: fill in founders' reward and znode payout outputs */
-    void FillFoundersReward(CMutableTransaction &coinbaseTx, bool fMTP, bool fShorterBlockDistance);
+    /** Firo: fill in developer and community fund outputs */
+    void FillFundsPayments(CMutableTransaction &coinbaseTx, CAmount blockSubsidy);
 
     /** Fill txBlackList set */
     void FillBlackListForBlockTemplate();
-
-    /** Ensure spark/lelantus txs don't exceed specific limit */
-    void BlacklistTxsExceedingLimit(CAmount limit,
-                                    std::function<bool (const CTransaction &)> txTypeFilter,
-                                    std::function<CAmount (const CTransaction &)> txAmount);
 };
 
 /** Modify the extranonce in a block */

@@ -135,7 +135,7 @@ public:
     // V2 maps the transaction digest into the scalar field deterministically,
     // so ownership-proof construction never mutates already-committed name
     // metadata to retry an out-of-range digest. V1 retains deployed SetHex
-    // semantics for historical validation.
+    // semantics.
     static spark::Scalar GetSparkNameOwnershipMessage(
         const uint256& digest,
         bool useChaumV2);
@@ -193,19 +193,18 @@ public:
     // get the size of the spark name transaction metadata
     size_t GetSparkNameTxDataSize(const CSparkNameTxData &sparkNameData);
 
-    // Populate height-dependent fields before a Spark V2 spend commits to
+    // Populate state-dependent fields before a Spark V2 spend commits to
     // the canonical name extension.
-    void PrepareSparkNameTxData(CSparkNameTxData &sparkNameData, int nHeight);
+    void PrepareSparkNameTxData(CSparkNameTxData &sparkNameData);
 
     // The V2 spend proof commits to name semantics without the ownership
     // proofs, which are produced only after the spend itself exists.
     static uint256 GetSparkNameCommitment(const CSparkNameTxData &sparkNameData);
 
     // fill missing CSparkNameTxData fields and append spark name tx data to the transaction
-    void AppendSparkNameTxData(CMutableTransaction &txSparkSpend, CSparkNameTxData &sparkNameData, const spark::SpendKey &spendKey, const spark::IncomingViewKey &incomingViewKey, int nHeight);
+    void AppendSparkNameTxData(CMutableTransaction &txSparkSpend, CSparkNameTxData &sparkNameData, const spark::SpendKey &spendKey, const spark::IncomingViewKey &incomingViewKey);
 
-    // Build a fee output scriptPubKey tagged with spark name and address (for v2.1+).
-    // Falls back to a plain P2PKH script if the current height is before nSparkNamesV21StartBlock.
+    // Build a fee output scriptPubKey tagged with spark name and address.
     static CScript GetSparkNameFeeScript(const std::string &feeAddress, const std::string &sparkName, const std::string &sparkAddress);
 
     // add and remove spark name
@@ -235,7 +234,6 @@ public:
 
 private:
     // check if at payment of at least "amount" is made to the transparent address
-    bool CheckPaymentToTransparentAddress(const CTransaction &tx, const std::string &address, CAmount amount) const;
 };
 
 #endif // FIRO_SPARKNAME_H

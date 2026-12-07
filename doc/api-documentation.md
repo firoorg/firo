@@ -1356,7 +1356,7 @@ This index is derived from the RPC command registration tables in the current br
 
 #### `evo`
 
-`bls`, `protx`, `quorum`, `removeislock`, `spork`
+`bls`, `protx`, `quorum`, `removeislock`
 
 #### `firo`
 

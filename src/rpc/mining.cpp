@@ -167,18 +167,6 @@ UniValue generateBlocks(boost::shared_ptr<CReserveScript> coinbaseScript, int nG
                 ++pblock->nNonce64;
                 --nMaxTries;
             }
-        } else if (pblock->IsMTP()) {
-            while (nMaxTries > 0 && pblock->nNonce < nInnerLoopCount) {
-                // Note from @AndreaLanfranchi for future devs
-                // Not sure about this but my strong guess is 
-                // pblock->mtpHashValue should be valued only on positive validation
-                // of proof. As it's code I'm not involved into I'm leaving for reference
-                pblock->mtpHashValue = mtp::hash(*pblock, Params().GetConsensus().powLimit);
-                if (CheckProofOfWork(pblock->mtpHashValue, pblock->nBits, Params().GetConsensus()))
-                    break;
-                ++pblock->nNonce;
-                --nMaxTries;
-            }
         } else {
             while (nMaxTries > 0 && pblock->nNonce < nInnerLoopCount && !CheckProofOfWork(pblock->GetPoWHash(nHeight+1), pblock->nBits, Params().GetConsensus())) {
                 ++pblock->nNonce;
@@ -865,7 +853,7 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
     // Get expected MN/superblock payees. The call to GetBlockTxOuts might fail on regtest/devnet or when
     // testnet is reset. This is fine and we ignore failure (blocks will be accepted)
     std::vector<CTxOut> voutMasternodePayments;
-    mnpayments.GetBlockTxOuts(chainActive.Height() + 1, pblock->nTime, 0, voutMasternodePayments);
+    mnpayments.GetBlockTxOuts(chainActive.Height() + 1, 0, voutMasternodePayments);
 
     UniValue masternodeObj(UniValue::VARR);
     for (const auto& txout : pblocktemplate->voutMasternodePayments) {
