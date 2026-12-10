@@ -12,6 +12,7 @@ on:
     - '**/README.md'
     branches:
     - master
+    - spats-integration
 env:
   SOURCE_ARTIFACT: source
   SOURCE_ARTIFACT_DIR: source
