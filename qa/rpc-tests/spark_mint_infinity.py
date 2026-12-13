@@ -14,6 +14,7 @@ OP_SPARKMINT = 0xd1
 POINT_SIZE = 34
 S_OFFSET = 2  # script: OP_SPARKMINT, coin type, S, K, C, ...
 K_OFFSET = S_OFFSET + POINT_SIZE
+C_OFFSET = K_OFFSET + POINT_SIZE
 INFINITY = bytes(33) + b"\x07"  # any non-zero last byte marks infinity
 
 
@@ -26,14 +27,14 @@ class SparkMintInfinityTest(BitcoinTestFramework):
         node = self.nodes[0]
         node.generate(801)  # past Spark V2 activation on regtest
 
-        # The value proof of a mint covers only C, so S and K of an honest
-        # mint can be replaced without invalidating it.
+        # The mempool checks for the point at infinity before it verifies the
+        # mint, so each of S, K and C of an honest mint can be replaced in turn.
         mint_txid = node.mintspark({node.getnewsparkaddress()[0]: {"amount": 1, "memo": ""}})[0]
         node.generate(1)
         mint = FromHex(CTransaction(), node.getrawtransaction(mint_txid))
         out = next(o for o in mint.vout if o.scriptPubKey[0] == OP_SPARKMINT)
 
-        for offset in (S_OFFSET, K_OFFSET):
+        for offset in (S_OFFSET, K_OFFSET, C_OFFSET):
             script = bytearray(out.scriptPubKey)
             script[offset:offset + POINT_SIZE] = INFINITY
             assert_raises_message(JSONRPCException, "spark-coin-infinity",
