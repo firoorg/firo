@@ -220,6 +220,67 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const CWallet *
         if(wtx.tx->IsSigmaMint() && !wtx.tx->IsSigmaSpend())
             fAllToMe = ISMINE_SPENDABLE;
 
+        if (fAllFromMe && wtx.tx->IsSparkMint()) {
+            bool hasSparkOutput = false;
+            bool hasTransparentOutput = false;
+            for (const CTxOut& txout : wtx.tx->vout) {
+                if (wtx.IsChange(txout)) {
+                    continue;
+                }
+                hasSparkOutput |= txout.scriptPubKey.IsSparkMint();
+                CTxDestination address;
+                hasTransparentOutput |=
+                    !txout.scriptPubKey.IsSparkMint() &&
+                    ExtractDestination(txout.scriptPubKey, address);
+            }
+
+            if (hasSparkOutput && hasTransparentOutput) {
+                CAmount nTxFee = nDebit - wtx.tx->GetValueOut();
+                for (unsigned int nOut = 0; nOut < wtx.tx->vout.size(); ++nOut) {
+                    const CTxOut& txout = wtx.tx->vout[nOut];
+                    if (wtx.IsChange(txout)) {
+                        continue;
+                    }
+
+                    TransactionRecord sub(hash, nTime);
+                    sub.idx = nOut;
+                    sub.involvesWatchAddress = involvesWatchAddress;
+                    if (txout.scriptPubKey.IsSparkMint()) {
+                        if (wallet->IsMine(txout, *wtx.tx)) {
+                            sub.type = TransactionRecord::MintSparkToSelf;
+                        } else {
+                            sub.type = TransactionRecord::MintSparkTo;
+                            CSparkOutputTx output;
+                            if (wallet->GetSparkOutputTx(
+                                    txout.scriptPubKey, output)) {
+                                sub.address = output.address;
+                            }
+                        }
+                    } else {
+                        CTxDestination address;
+                        if (!ExtractDestination(txout.scriptPubKey, address)) {
+                            continue;
+                        }
+                        if (wallet->IsMine(txout, *wtx.tx)) {
+                            sub.type = TransactionRecord::SendToSelf;
+                            sub.credit = txout.nValue;
+                        } else {
+                            sub.type = TransactionRecord::SendToAddress;
+                            sub.address = CBitcoinAddress(address).ToString();
+                        }
+                    }
+
+                    sub.debit = -txout.nValue;
+                    if (nTxFee > 0) {
+                        sub.debit -= nTxFee;
+                        nTxFee = 0;
+                    }
+                    parts.append(sub);
+                }
+                return parts;
+            }
+        }
+
         if (fAllFromMe && fAllToMe)
         {
             CAmount nChange = wtx.GetChange();

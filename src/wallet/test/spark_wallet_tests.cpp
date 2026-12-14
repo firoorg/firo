@@ -345,6 +345,161 @@ BOOST_AUTO_TEST_CASE(mint_subtract_fee)
     sparkState->Reset();
 }
 
+BOOST_AUTO_TEST_CASE(create_mixed_spark_and_transparent_mint_transaction)
+{
+    GenerateBlocks(1001);
+
+    uint160 externalKey;
+    GetRandBytes(externalKey.begin(), externalKey.size());
+    const CScript transparentScript =
+        GetScriptForDestination(CKeyID(externalKey));
+    const CRecipient transparentRecipient{
+        transparentScript, COIN, false, {}, {}};
+    CScript opReturnScript;
+    opReturnScript << OP_RETURN << std::vector<unsigned char>{1};
+    const CRecipient opReturnRecipient{
+        opReturnScript, 0, false, {}, {}};
+
+    spark::MintedCoinData sparkOutput;
+    sparkOutput.address = pwalletMain->sparkWallet->getDefaultAddress();
+    sparkOutput.v = COIN;
+    sparkOutput.memo = "mixed payment";
+
+    std::vector<std::pair<CWalletTx, CAmount>> wtxAndFee;
+    const std::vector<CRecipient> transparentRecipients{
+        transparentRecipient, opReturnRecipient};
+    CAmount fee = 0;
+    std::list<CReserveKey> reservekeys;
+    int changePos = -1;
+    std::string error;
+    BOOST_REQUIRE(pwalletMain->CreateSparkMintTransactions(
+        {sparkOutput}, wtxAndFee, fee, reservekeys, changePos, true, error,
+        false, nullptr, false, &transparentRecipients));
+    BOOST_REQUIRE_EQUAL(wtxAndFee.size(), 1);
+
+    const CWalletTx& walletTx = wtxAndFee.front().first;
+    const CTransaction& tx = *walletTx.tx;
+    const auto transparentOutput = std::find_if(
+        tx.vout.begin(), tx.vout.end(),
+        [&transparentScript](const CTxOut& output) {
+            return output.scriptPubKey == transparentScript;
+        });
+    BOOST_REQUIRE(transparentOutput != tx.vout.end());
+    BOOST_CHECK_LT(transparentOutput->nValue, COIN);
+    BOOST_CHECK_GT(transparentOutput->nValue, 0);
+
+    BOOST_CHECK(std::any_of(
+        tx.vout.begin(), tx.vout.end(),
+        [&opReturnScript](const CTxOut& output) {
+            return output.scriptPubKey == opReturnScript;
+        }));
+
+    const auto sparkOutputTx = std::find_if(
+        tx.vout.begin(), tx.vout.end(),
+        [](const CTxOut& output) {
+            return output.scriptPubKey.IsSparkMint();
+        });
+    BOOST_REQUIRE(sparkOutputTx != tx.vout.end());
+    BOOST_CHECK_LT(sparkOutputTx->nValue, COIN);
+    BOOST_CHECK_GT(sparkOutputTx->nValue, 0);
+    BOOST_REQUIRE_EQUAL(walletTx.pendingSparkOutputRecords.size(), 1);
+    BOOST_CHECK_EQUAL(
+        walletTx.pendingSparkOutputRecords.front().second.amount,
+        sparkOutputTx->nValue);
+
+    {
+        LOCK(cs_main);
+        CValidationState state;
+        BOOST_REQUIRE(AcceptToMemoryPool(
+            mempool, state, walletTx.tx, false, nullptr));
+    }
+    BOOST_REQUIRE(GenerateBlock({CMutableTransaction(tx)}));
+}
+
+BOOST_AUTO_TEST_CASE(mixed_mint_subtracts_fee_only_from_selected_recipients)
+{
+    GenerateBlocks(1001);
+
+    uint160 firstExternalKey;
+    GetRandBytes(firstExternalKey.begin(), firstExternalKey.size());
+    uint160 secondExternalKey;
+    GetRandBytes(secondExternalKey.begin(), secondExternalKey.size());
+    const CScript firstTransparentScript =
+        GetScriptForDestination(CKeyID(firstExternalKey));
+    const CScript secondTransparentScript =
+        GetScriptForDestination(CKeyID(secondExternalKey));
+
+    spark::MintedCoinData selectedSparkOutput;
+    selectedSparkOutput.address =
+        pwalletMain->sparkWallet->getDefaultAddress();
+    selectedSparkOutput.v = COIN;
+    spark::MintedCoinData unselectedSparkOutput = selectedSparkOutput;
+    unselectedSparkOutput.memo = "unselected";
+
+    const std::vector<CRecipient> transparentRecipients{
+        {firstTransparentScript, COIN, false, {}, {}},
+        {secondTransparentScript, COIN, true, {}, {}}};
+    const std::vector<bool> subtractFeeFromMintOutputs{true, false};
+
+    std::vector<std::pair<CWalletTx, CAmount>> wtxAndFee;
+    CAmount fee = 0;
+    std::list<CReserveKey> reservekeys;
+    int changePos = -1;
+    std::string error;
+    BOOST_REQUIRE(pwalletMain->CreateSparkMintTransactions(
+        {selectedSparkOutput, unselectedSparkOutput}, wtxAndFee, fee,
+        reservekeys, changePos, true, error, false, nullptr, false,
+        &transparentRecipients, &subtractFeeFromMintOutputs));
+    BOOST_REQUIRE_EQUAL(wtxAndFee.size(), 1);
+    BOOST_CHECK_GT(fee, 0);
+
+    const CTransaction& tx = *wtxAndFee.front().first.tx;
+    std::vector<CAmount> sparkAmounts;
+    for (const CTxOut& output : tx.vout) {
+        if (output.scriptPubKey.IsSparkMint()) {
+            sparkAmounts.push_back(output.nValue);
+        }
+    }
+    BOOST_REQUIRE_EQUAL(sparkAmounts.size(), 2);
+    BOOST_CHECK_LT(sparkAmounts[0], COIN);
+    BOOST_CHECK_EQUAL(sparkAmounts[1], COIN);
+
+    const auto findOutputAmount = [&tx](const CScript& script) {
+        const auto output = std::find_if(
+            tx.vout.begin(), tx.vout.end(),
+            [&script](const CTxOut& txout) {
+                return txout.scriptPubKey == script;
+            });
+        return output == tx.vout.end() ? CAmount{0} : output->nValue;
+    };
+    BOOST_CHECK_EQUAL(findOutputAmount(firstTransparentScript), COIN);
+    BOOST_CHECK_LT(findOutputAmount(secondTransparentScript), COIN);
+}
+
+BOOST_AUTO_TEST_CASE(mixed_mint_rejects_exchange_address_recipient)
+{
+    uint160 externalKey;
+    GetRandBytes(externalKey.begin(), externalKey.size());
+    const std::vector<CRecipient> transparentRecipients{
+        {GetScriptForDestination(CExchangeKeyID(externalKey)), COIN, false, {}, {}}};
+
+    spark::MintedCoinData sparkOutput;
+    sparkOutput.address = pwalletMain->sparkWallet->getDefaultAddress();
+    sparkOutput.v = COIN;
+
+    // Consensus rejects exchange-address outputs in a Spark transaction
+    // ("bad-exchange-address"), so the builder has to refuse them up front.
+    std::vector<std::pair<CWalletTx, CAmount>> wtxAndFee;
+    CAmount fee = 0;
+    std::list<CReserveKey> reservekeys;
+    int changePos = -1;
+    std::string error;
+    BOOST_CHECK(!pwalletMain->CreateSparkMintTransactions(
+        {sparkOutput}, wtxAndFee, fee, reservekeys, changePos, false, error,
+        false, nullptr, false, &transparentRecipients));
+    BOOST_CHECK_EQUAL(error, "Exchange addresses cannot be paid together with Spark addresses. Send to them separately");
+}
+
 BOOST_AUTO_TEST_CASE(list_spark_mints)
 {
     GenerateBlocks(1001);
