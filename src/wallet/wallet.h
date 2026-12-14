@@ -1025,7 +1025,8 @@ public:
         bool fSplit,
         const CCoinControl *coinControl,
         bool autoMintAll = false,
-        const std::vector<CRecipient>* transparentRecipients = nullptr);
+        const std::vector<CRecipient>* transparentRecipients = nullptr,
+        const std::vector<bool>* subtractFeeFromMintOutputs = nullptr);
 
     std::string SendMoney(CScript scriptPubKey, int64_t nValue, CWalletTx& wtxNew, bool fAskFee=false);
     std::string SendMoneyToDestination(const CTxDestination &address, int64_t nValue, CWalletTx& wtxNew, bool fAskFee=false);

@@ -228,10 +228,21 @@ QString TransactionDesc::toHTML(CWallet *wallet, CWalletTx &wtx, TransactionReco
             BOOST_FOREACH(const CTxOut& txout, wtx.tx->vout)
             {
                 if (isMixedSparkSend && txout.scriptPubKey.IsSparkMint()) {
+                    if (wtx.IsChange(txout)) {
+                        continue;
+                    }
                     CSparkOutputTx sparkOutput;
                     strHTML += "<b>" + tr("Spark output") + ":</b> ";
-                    if (wallet->GetSparkOutputTx(txout.scriptPubKey, sparkOutput))
+                    if (wallet->GetSparkOutputTx(txout.scriptPubKey, sparkOutput)) {
+                        const auto addressEntry =
+                            wallet->mapSparkAddressBook.find(sparkOutput.address);
+                        if (addressEntry != wallet->mapSparkAddressBook.end() &&
+                            !addressEntry->second.name.empty()) {
+                            strHTML += GUIUtil::HtmlEscape(
+                                addressEntry->second.name) + " ";
+                        }
                         strHTML += GUIUtil::HtmlEscape(sparkOutput.address) + " ";
+                    }
                     strHTML += BitcoinUnits::formatHtmlWithUnit(unit, txout.nValue) + "<br>";
                     continue;
                 }

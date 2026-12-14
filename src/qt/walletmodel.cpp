@@ -1316,6 +1316,7 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
 
     QSet<QString> setAddress; // Used to detect duplicates
     std::vector<spark::MintedCoinData> outputs;
+    std::vector<bool> subtractFeeFromMintOutputs;
     std::vector<CRecipient> transparentOutputs;
     bool hasRosenMetadata = false;
     const spark::Params* params = spark::Params::get_default();
@@ -1328,7 +1329,11 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
             total > MAX_MONEY - rcp.amount) {
             return InvalidAmount;
         }
-        setAddress.insert(rcp.address);
+        const QString addressForDuplicateCheck =
+            validateSparkAddress(rcp.address)
+                ? rcp.address.toLower()
+                : rcp.address;
+        setAddress.insert(addressForDuplicateCheck);
         total += rcp.amount;
 
         if (validateAddress(rcp.address)) {
@@ -1360,6 +1365,8 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
             data.memo = rcp.message.toStdString();
             data.v = rcp.amount;
             outputs.push_back(data);
+            subtractFeeFromMintOutputs.push_back(
+                rcp.fSubtractFeeFromAmount);
         } else {
             return InvalidAddress;
         }
@@ -1389,8 +1396,9 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
             outputs, wtxAndFees, nFeeRequired, reservekeys, nChangePosRet,
             fSubtractFeeFromAmount, strFailReason,
             hasTransparentOutputs ? false : optionsModel->getfSplit(),
-            coinControl, false, &transparentOutputs);
-        if (!fCreated && hasTransparentOutputs && !hasRosenMetadata) {
+            coinControl, false, &transparentOutputs,
+            &subtractFeeFromMintOutputs);
+        if (!fCreated && hasTransparentOutputs) {
             transactions.clear();
             wtxAndFees.clear();
             reservekeys.clear();
@@ -1400,7 +1408,7 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
             fCreated = wallet->CreateSparkMintTransactions(
                 outputs, wtxAndFees, nFeeRequired, reservekeys, nChangePosRet,
                 fSubtractFeeFromAmount, strFailReason, true, coinControl, false,
-                &transparentOutputs);
+                &transparentOutputs, &subtractFeeFromMintOutputs);
         }
 
         transactions.clear();

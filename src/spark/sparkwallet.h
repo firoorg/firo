@@ -147,7 +147,8 @@ public:
             bool fSplit,
             const CCoinControl *coinControl,
             bool autoMintAll = false,
-            const std::vector<CRecipient>* transparentRecipients = nullptr);
+            const std::vector<CRecipient>* transparentRecipients = nullptr,
+            const std::vector<bool>* subtractFeeFromMintOutputs = nullptr);
 
     /**
      * Build a Spark spend. Chaum V2 is selected when the next block is at or

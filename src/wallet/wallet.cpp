@@ -6216,12 +6216,13 @@ bool CWallet::CreateSparkMintTransactions(
     bool fSplit,
     const CCoinControl *coinControl,
     bool autoMintAll,
-    const std::vector<CRecipient>* transparentRecipients)
+    const std::vector<CRecipient>* transparentRecipients,
+    const std::vector<bool>* subtractFeeFromMintOutputs)
 {
     return sparkWallet->CreateSparkMintTransactions(
         outputs, wtxAndFee, nAllFeeRet, reservekeys, nChangePosInOut,
         subtractFeeFromAmount, strFailReason, fSplit, coinControl, autoMintAll,
-        transparentRecipients);
+        transparentRecipients, subtractFeeFromMintOutputs);
 }
 
 std::pair<CAmount, CAmount> CWallet::GetSparkBalance()

@@ -416,6 +416,66 @@ BOOST_AUTO_TEST_CASE(create_mixed_spark_and_transparent_mint_transaction)
     BOOST_REQUIRE(GenerateBlock({CMutableTransaction(tx)}));
 }
 
+BOOST_AUTO_TEST_CASE(mixed_mint_subtracts_fee_only_from_selected_recipients)
+{
+    GenerateBlocks(1001);
+
+    uint160 firstExternalKey;
+    GetRandBytes(firstExternalKey.begin(), firstExternalKey.size());
+    uint160 secondExternalKey;
+    GetRandBytes(secondExternalKey.begin(), secondExternalKey.size());
+    const CScript firstTransparentScript =
+        GetScriptForDestination(CKeyID(firstExternalKey));
+    const CScript secondTransparentScript =
+        GetScriptForDestination(CKeyID(secondExternalKey));
+
+    spark::MintedCoinData selectedSparkOutput;
+    selectedSparkOutput.address =
+        pwalletMain->sparkWallet->getDefaultAddress();
+    selectedSparkOutput.v = COIN;
+    spark::MintedCoinData unselectedSparkOutput = selectedSparkOutput;
+    unselectedSparkOutput.memo = "unselected";
+
+    const std::vector<CRecipient> transparentRecipients{
+        {firstTransparentScript, COIN, false, {}, {}},
+        {secondTransparentScript, COIN, true, {}, {}}};
+    const std::vector<bool> subtractFeeFromMintOutputs{true, false};
+
+    std::vector<std::pair<CWalletTx, CAmount>> wtxAndFee;
+    CAmount fee = 0;
+    std::list<CReserveKey> reservekeys;
+    int changePos = -1;
+    std::string error;
+    BOOST_REQUIRE(pwalletMain->CreateSparkMintTransactions(
+        {selectedSparkOutput, unselectedSparkOutput}, wtxAndFee, fee,
+        reservekeys, changePos, true, error, false, nullptr, false,
+        &transparentRecipients, &subtractFeeFromMintOutputs));
+    BOOST_REQUIRE_EQUAL(wtxAndFee.size(), 1);
+    BOOST_CHECK_GT(fee, 0);
+
+    const CTransaction& tx = *wtxAndFee.front().first.tx;
+    std::vector<CAmount> sparkAmounts;
+    for (const CTxOut& output : tx.vout) {
+        if (output.scriptPubKey.IsSparkMint()) {
+            sparkAmounts.push_back(output.nValue);
+        }
+    }
+    BOOST_REQUIRE_EQUAL(sparkAmounts.size(), 2);
+    BOOST_CHECK_LT(sparkAmounts[0], COIN);
+    BOOST_CHECK_EQUAL(sparkAmounts[1], COIN);
+
+    const auto findOutputAmount = [&tx](const CScript& script) {
+        const auto output = std::find_if(
+            tx.vout.begin(), tx.vout.end(),
+            [&script](const CTxOut& txout) {
+                return txout.scriptPubKey == script;
+            });
+        return output == tx.vout.end() ? CAmount{0} : output->nValue;
+    };
+    BOOST_CHECK_EQUAL(findOutputAmount(firstTransparentScript), COIN);
+    BOOST_CHECK_LT(findOutputAmount(secondTransparentScript), COIN);
+}
+
 BOOST_AUTO_TEST_CASE(mixed_mint_rejects_exchange_address_recipient)
 {
     uint160 externalKey;

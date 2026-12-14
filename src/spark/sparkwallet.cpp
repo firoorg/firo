@@ -1154,7 +1154,8 @@ bool CSparkWallet::CreateSparkMintTransactions(
         bool fSplit,
         const CCoinControl *coinControl,
         bool autoMintAll,
-        const std::vector<CRecipient>* transparentRecipients)
+        const std::vector<CRecipient>* transparentRecipients,
+        const std::vector<bool>* subtractFeeFromMintOutputs)
 {
 
     int nChangePosRequest = nChangePosInOut;
@@ -1175,9 +1176,32 @@ bool CSparkWallet::CreateSparkMintTransactions(
     assert(txNew.nLockTime <= static_cast<unsigned int>(nHeight));
     assert(txNew.nLockTime < LOCKTIME_THRESHOLD);
     std::vector<spark::MintedCoinData> outputs_ = outputs;
+    std::vector<bool> mintOutputSubtractFee;
+    if (subtractFeeFromMintOutputs) {
+        if (subtractFeeFromMintOutputs->size() != outputs_.size()) {
+            strFailReason = _("Invalid Spark fee-subtraction flags");
+            return false;
+        }
+        mintOutputSubtractFee = *subtractFeeFromMintOutputs;
+    } else {
+        mintOutputSubtractFee.assign(outputs_.size(), subtractFeeFromAmount);
+    }
     std::vector<CRecipient> sendOutputs = transparentRecipients
         ? *transparentRecipients
         : std::vector<CRecipient>{};
+    if (!subtractFeeFromMintOutputs && subtractFeeFromAmount) {
+        for (CRecipient& recipient : sendOutputs) {
+            recipient.fSubtractFeeFromAmount = true;
+        }
+    }
+    subtractFeeFromAmount =
+        subtractFeeFromAmount ||
+        std::any_of(mintOutputSubtractFee.begin(), mintOutputSubtractFee.end(),
+                    [](bool subtractFee) { return subtractFee; }) ||
+        std::any_of(sendOutputs.begin(), sendOutputs.end(),
+                    [](const CRecipient& recipient) {
+                        return recipient.fSubtractFeeFromAmount;
+                    });
     CAmount valueToMint = 0;
     CAmount valueToSend = 0;
 
@@ -1308,7 +1332,10 @@ bool CSparkWallet::CreateSparkMintTransactions(
                     wtx.changes.clear();
                     setCoins.clear();
                     std::vector<spark::MintedCoinData>  remainingOutputs = outputs_;
+                    std::vector<bool> remainingMintOutputSubtractFee =
+                        mintOutputSubtractFee;
                     std::vector<spark::MintedCoinData> singleTxOutputs;
+                    std::vector<bool> singleTxMintOutputSubtractFee;
                     std::vector<CRecipient> remainingSendOutputs = sendOutputs;
                     std::vector<CRecipient> singleTxSendOutputs;
                     CAmount remainingRecipientValue = mintedValue;
@@ -1319,6 +1346,8 @@ bool CSparkWallet::CreateSparkMintTransactions(
                         mintedCoinData.memo = "";
                         mintedCoinData.address = getDefaultAddress();
                         singleTxOutputs.push_back(mintedCoinData);
+                        singleTxMintOutputSubtractFee.push_back(
+                            subtractFeeFromAmount);
                     } else {
                         uint64_t remainingMintValue = std::min<CAmount>(
                             remainingRecipientValue, valueToMint);
@@ -1330,14 +1359,19 @@ bool CSparkWallet::CreateSparkMintTransactions(
                             mintedCoinData.address = remainingOutputs.begin()->address;
                             mintedCoinData.memo = remainingOutputs.begin()->memo;
                             singleTxOutputs.push_back(mintedCoinData);
+                            singleTxMintOutputSubtractFee.push_back(
+                                remainingMintOutputSubtractFee.front());
 
                             // subtract minted amount from remaining value
                             remainingMintValue -= singleMintValue;
                             remainingRecipientValue -= static_cast<CAmount>(singleMintValue);
                             remainingOutputs.begin()->v -= singleMintValue;
 
-                            if (remainingOutputs.begin()->v == 0)
+                            if (remainingOutputs.begin()->v == 0) {
                                 remainingOutputs.erase(remainingOutputs.begin());
+                                remainingMintOutputSubtractFee.erase(
+                                    remainingMintOutputSubtractFee.begin());
+                            }
                         }
 
                         while (remainingRecipientValue > 0 && !remainingSendOutputs.empty()) {
@@ -1374,7 +1408,19 @@ bool CSparkWallet::CreateSparkMintTransactions(
                             break;
                         }
 
-                        if (subtractFeeFromAmount) {
+                        const bool subtractFeeFromThisTx =
+                            std::any_of(
+                                singleTxMintOutputSubtractFee.begin(),
+                                singleTxMintOutputSubtractFee.end(),
+                                [](bool subtractFee) { return subtractFee; }) ||
+                            std::any_of(
+                                singleTxSendOutputs.begin(),
+                                singleTxSendOutputs.end(),
+                                [](const CRecipient& recipient) {
+                                    return recipient.fSubtractFeeFromAmount &&
+                                        recipient.nAmount > 0;
+                                });
+                        if (subtractFeeFromThisTx) {
                             nValueToSelect = mintedValue;
                         } else {
                             if (nFeeRet > 0 &&
@@ -1387,25 +1433,29 @@ bool CSparkWallet::CreateSparkMintTransactions(
                         }
                     }
 
-                    if (subtractFeeFromAmount) {
-                        const size_t outputCount = singleTxOutputs.size() +
-                            std::count_if(
-                                singleTxSendOutputs.begin(),
-                                singleTxSendOutputs.end(),
-                                [](const CRecipient& recipient) {
-                                    return recipient.nAmount > 0;
-                                });
-                        if (outputCount == 0) {
-                            strFailReason = _("Transaction amount too small");
-                            return false;
-                        }
+                    const size_t mintOutputCount = static_cast<size_t>(
+                        std::count(singleTxMintOutputSubtractFee.begin(),
+                                   singleTxMintOutputSubtractFee.end(), true));
+                    const size_t transparentOutputCount = static_cast<size_t>(
+                        std::count_if(
+                            singleTxSendOutputs.begin(),
+                            singleTxSendOutputs.end(),
+                            [](const CRecipient& recipient) {
+                                return recipient.nAmount > 0 &&
+                                    recipient.fSubtractFeeFromAmount;
+                            }));
+                    const size_t outputCount =
+                        mintOutputCount + transparentOutputCount;
+                    if (outputCount > 0) {
                         const CAmount singleFee =
                             nFeeRet / static_cast<CAmount>(outputCount);
                         CAmount remainder =
                             nFeeRet % static_cast<CAmount>(outputCount);
                         for (size_t i = 0; i < singleTxOutputs.size(); ++i) {
+                            if (!singleTxMintOutputSubtractFee[i])
+                                continue;
                             CAmount feeToSubtract = singleFee;
-                            if (i == 0 && remainder > 0) {
+                            if (remainder > 0) {
                                 feeToSubtract += remainder;
                                 remainder = 0;
                             }
@@ -1416,10 +1466,11 @@ bool CSparkWallet::CreateSparkMintTransactions(
                             singleTxOutputs[i].v -= feeToSubtract;
                         }
                         for (size_t i = 0; i < singleTxSendOutputs.size(); ++i) {
-                            if (singleTxSendOutputs[i].nAmount == 0)
+                            if (singleTxSendOutputs[i].nAmount == 0 ||
+                                !singleTxSendOutputs[i].fSubtractFeeFromAmount)
                                 continue;
                             CAmount feeToSubtract = singleFee;
-                            if (singleTxOutputs.empty() && remainder > 0) {
+                            if (remainder > 0) {
                                 feeToSubtract += remainder;
                                 remainder = 0;
                             }
@@ -1655,6 +1706,7 @@ bool CSparkWallet::CreateSparkMintTransactions(
 
                         //remove output from outputs_ vector if it got all requested value
                         outputs_ = remainingOutputs;
+                        mintOutputSubtractFee = remainingMintOutputSubtractFee;
                         sendOutputs = remainingSendOutputs;
 
                         break; // Done, enough fee included.
