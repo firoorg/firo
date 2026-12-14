@@ -304,6 +304,23 @@ BOOST_AUTO_TEST_CASE(sigsharesinv_max_inv_size)
     BOOST_CHECK_THROW(invalid_stream >> invalid_inv, std::ios_base::failure);
 }
 
+BOOST_AUTO_TEST_CASE(varints_bitset_out_of_bounds)
+{
+    const size_t size = 400;
+    for (uint32_t offset : {1u, 400u, 401u, 0x7fffffffu, 0x80000000u, 0x80000001u, 0xffffffffu}) {
+        CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+        WriteVarInt(stream, offset);
+        WriteVarInt(stream, (uint32_t)0);
+        std::vector<bool> vec;
+        if (offset <= size) {
+            stream >> FIXEDVARINTSBITSET(vec, size);
+            BOOST_CHECK(vec[offset - 1]);
+        } else {
+            BOOST_CHECK_THROW(stream >> FIXEDVARINTSBITSET(vec, size), std::ios_base::failure);
+        }
+    }
+}
+
 
 BOOST_AUTO_TEST_CASE(noncanonical)
 {

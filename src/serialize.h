@@ -575,14 +575,14 @@ public:
     {
         vec.assign(size, false);
 
-        int32_t last = -1;
+        int64_t last = -1;
         while(true) {
             uint32_t offset = ReadVarInt<Stream, uint32_t>(s);
             if (offset == 0) {
                 break;
             }
-            int32_t idx = last + offset;
-            if (idx >= (int32_t)size) {
+            int64_t idx = last + offset;
+            if (idx >= (int64_t)size) {
                 throw std::ios_base::failure("out of bounds index");
             }
             if (last != -1 && idx <= last) {
