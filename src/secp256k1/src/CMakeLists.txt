@@ -61,6 +61,17 @@ target_link_libraries(secp256k1pp
   PUBLIC secp256k1 ${GMP_LIBRARIES}
 )
 
+# The 384-bit versions use the secp384r1 library, which exists only where
+# s2n-bignum does.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+  target_sources(secp256k1pp PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/cpp/GroupElement384.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/cpp/MultiExponent384.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/cpp/Scalar384.cpp
+  )
+  target_link_libraries(secp256k1pp PUBLIC secp384r1 OpenSSL::Crypto)
+endif()
+
 add_library(secp256k1_asm INTERFACE)
 target_link_libraries(secp256k1_asm INTERFACE ${GMP_LIBRARIES} ${S2N_BIGNUM_LIBRARY})
 target_include_directories(secp256k1_asm SYSTEM INTERFACE ${S2N_BIGNUM_INCLUDE_DIR})

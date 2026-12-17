@@ -18,12 +18,12 @@
 
 namespace secp_primitives {
 
-Scalar::Scalar()
+ScalarT<256>::ScalarT()
    : value_(new secp256k1_scalar()) {
     secp256k1_scalar_clear(reinterpret_cast<secp256k1_scalar *>(value_));
 }
 
-Scalar::Scalar(uint64_t value)
+ScalarT<256>::ScalarT(uint64_t value)
    : value_(new secp256k1_scalar()) {
     unsigned char b32[32];
     for(int i = 0; i < 24; i++)
@@ -39,51 +39,51 @@ Scalar::Scalar(uint64_t value)
     secp256k1_scalar_set_b32(reinterpret_cast<secp256k1_scalar *>(value_), b32, 0);
 }
 
-Scalar::Scalar(const unsigned char* str)
+ScalarT<256>::ScalarT(const unsigned char* str)
      : value_(new secp256k1_scalar()) {
     secp256k1_scalar_set_b32(reinterpret_cast<secp256k1_scalar *>(value_), str, 0);
 }
 
-Scalar::Scalar(const void *value)
+ScalarT<256>::ScalarT(const void *value)
    : value_(new secp256k1_scalar(*reinterpret_cast<const secp256k1_scalar *>(value))) {
 
 }
 
-Scalar::Scalar(const Scalar& other)
+ScalarT<256>::ScalarT(const Scalar& other)
    : value_(new secp256k1_scalar(*reinterpret_cast<const secp256k1_scalar *>(other.value_))) {
 
 }
 
-Scalar::~Scalar() {
+ScalarT<256>::~ScalarT() {
     delete reinterpret_cast<secp256k1_scalar *>(value_);
 }
 
-Scalar& Scalar::operator=(const Scalar& other) {
+Scalar& ScalarT<256>::operator=(const Scalar& other) {
     return set(other);
 }
 
-Scalar& Scalar::operator=(unsigned int i) {
+Scalar& ScalarT<256>::operator=(unsigned int i) {
     secp256k1_scalar_set_int(reinterpret_cast<secp256k1_scalar *>(value_), i);
     return *this;
 }
 
-Scalar& Scalar::operator=(const unsigned char *bin){
+Scalar& ScalarT<256>::operator=(const unsigned char *bin){
     secp256k1_scalar_set_b32(reinterpret_cast<secp256k1_scalar *>(value_), bin, NULL);
     return *this;
 }
 
-Scalar& Scalar::set(const Scalar& other) {
+Scalar& ScalarT<256>::set(const Scalar& other) {
     *reinterpret_cast<secp256k1_scalar *>(value_) = *reinterpret_cast<const secp256k1_scalar *>(other.value_);
     return *this;
 }
 
-Scalar Scalar::operator*(const Scalar& other) const {
+Scalar ScalarT<256>::operator*(const Scalar& other) const {
     secp256k1_scalar result;
     secp256k1_scalar_mul(&result, reinterpret_cast<const secp256k1_scalar *>(value_), reinterpret_cast<const secp256k1_scalar *>(other.value_));
     return &result;
 }
 
-Scalar& Scalar::operator*=(const Scalar& other) {
+Scalar& ScalarT<256>::operator*=(const Scalar& other) {
     secp256k1_scalar result;
 
     secp256k1_scalar_mul(&result, reinterpret_cast<const secp256k1_scalar *>(value_), reinterpret_cast<const secp256k1_scalar *>(other.value_));
@@ -92,13 +92,13 @@ Scalar& Scalar::operator*=(const Scalar& other) {
     return *this;
 }
 
-Scalar Scalar::operator+(const Scalar& other) const {
+Scalar ScalarT<256>::operator+(const Scalar& other) const {
     secp256k1_scalar result;
     secp256k1_scalar_add(&result, reinterpret_cast<const secp256k1_scalar *>(value_), reinterpret_cast<const secp256k1_scalar *>(other.value_));
     return &result;
 }
 
-Scalar& Scalar::operator+=(const Scalar& other) {
+Scalar& ScalarT<256>::operator+=(const Scalar& other) {
     secp256k1_scalar result;
 
     secp256k1_scalar_add(&result, reinterpret_cast<const secp256k1_scalar *>(value_), reinterpret_cast<const secp256k1_scalar *>(other.value_));
@@ -107,7 +107,7 @@ Scalar& Scalar::operator+=(const Scalar& other) {
     return *this;
 }
 
-Scalar Scalar::operator-(const Scalar& other) const {
+Scalar ScalarT<256>::operator-(const Scalar& other) const {
     secp256k1_scalar negated, result;
 
     secp256k1_scalar_negate(&negated, reinterpret_cast<const secp256k1_scalar *>(other.value_));
@@ -116,7 +116,7 @@ Scalar Scalar::operator-(const Scalar& other) const {
     return &result;
 }
 
-Scalar& Scalar::operator-=(const Scalar& other) {
+Scalar& ScalarT<256>::operator-=(const Scalar& other) {
     secp256k1_scalar negated, result;
 
     secp256k1_scalar_negate(&negated, reinterpret_cast<const secp256k1_scalar *>(other.value_));
@@ -126,37 +126,37 @@ Scalar& Scalar::operator-=(const Scalar& other) {
     return *this;
 }
 
-bool Scalar::operator==(const Scalar& other) const {
+bool ScalarT<256>::operator==(const Scalar& other) const {
     return secp256k1_scalar_eq(reinterpret_cast<const secp256k1_scalar *>(value_), reinterpret_cast<const secp256k1_scalar *>(other.value_));
 }
 
-bool Scalar::operator!=(const Scalar& other) const {
+bool ScalarT<256>::operator!=(const Scalar& other) const {
     return !(secp256k1_scalar_eq(reinterpret_cast<const secp256k1_scalar *>(value_), reinterpret_cast<const secp256k1_scalar *>(other.value_)));
 }
 
-const void * Scalar::get_value() const {
+const void * ScalarT<256>::get_value() const {
     return value_;
 }
 
-Scalar Scalar::inverse() const {
+Scalar ScalarT<256>::inverse() const {
     secp256k1_scalar result;
     secp256k1_scalar_inverse(&result, reinterpret_cast<const secp256k1_scalar *>(value_));
  return &result;
 }
 
-Scalar Scalar::negate() const {
+Scalar ScalarT<256>::negate() const {
     secp256k1_scalar result;
     secp256k1_scalar_negate(&result, reinterpret_cast<const secp256k1_scalar *>(value_));
     return &result;
 }
 
-Scalar Scalar::square() const{
+Scalar ScalarT<256>::square() const{
     secp256k1_scalar result;
     secp256k1_scalar_sqr(&result, reinterpret_cast<const secp256k1_scalar *>(value_));
  return &result;
 }
 
-Scalar Scalar::exponent(const Scalar& exp) const {
+Scalar ScalarT<256>::exponent(const Scalar& exp) const {
     secp256k1_scalar value(*reinterpret_cast<const secp256k1_scalar *>(value_));
     secp256k1_scalar exp_(*reinterpret_cast<const secp256k1_scalar *>(exp.value_));
     secp256k1_scalar result;
@@ -180,23 +180,23 @@ Scalar Scalar::exponent(const Scalar& exp) const {
     return &result;
 }
 
-Scalar Scalar::exponent(uint64_t exp) const {
+Scalar ScalarT<256>::exponent(uint64_t exp) const {
     Scalar exp_(exp);
     return exponent(exp_);
 
 }
 
-bool Scalar::isMember() const {
+bool ScalarT<256>::isMember() const {
     Scalar temp(*this);
     temp.mod_p();
     return *this == temp;
 }
 
-bool Scalar::isZero() const {
+bool ScalarT<256>::isZero() const {
     return secp256k1_scalar_is_zero(reinterpret_cast<const secp256k1_scalar *>(value_));
 }
 
-Scalar& Scalar::memberFromSeed(unsigned char* seed) {
+Scalar& ScalarT<256>::memberFromSeed(unsigned char* seed) {
     // buffer -> object
     deserialize(seed);
     do {
@@ -209,7 +209,7 @@ Scalar& Scalar::memberFromSeed(unsigned char* seed) {
     return *this;
 }
 
-Scalar& Scalar::randomize() {
+Scalar& ScalarT<256>::randomize() {
     unsigned char temp[32] = { 0 };
 
     do {
@@ -222,7 +222,7 @@ Scalar& Scalar::randomize() {
     return *this;
 }
 
-Scalar& Scalar::generate(unsigned char* buff) {
+Scalar& ScalarT<256>::generate(unsigned char* buff) {
     secp256k1_scalar zero, result;
 
     secp256k1_scalar_set_b32(reinterpret_cast<secp256k1_scalar *>(value_), buff, nullptr);
@@ -234,7 +234,7 @@ Scalar& Scalar::generate(unsigned char* buff) {
     return *this;
 }
 
-Scalar& Scalar::mod_p() {
+Scalar& ScalarT<256>::mod_p() {
     secp256k1_scalar zero, result;
 
     secp256k1_scalar_clear(&zero);
@@ -244,7 +244,7 @@ Scalar& Scalar::mod_p() {
     return *this;
 }
 
-Scalar Scalar::hash(const unsigned char* data, size_t len) {
+Scalar ScalarT<256>::hash(const unsigned char* data, size_t len) {
     unsigned char hash[32];
 
     secp256k1_sha256_t sha256;
@@ -263,12 +263,12 @@ Scalar Scalar::hash(const unsigned char* data, size_t len) {
     return result_;
 }
 
-std::size_t Scalar::get_hash() const {
+std::size_t ScalarT<256>::get_hash() const {
     auto scalar = reinterpret_cast<const secp256k1_scalar *>(value_);
     return scalar->d[0] ^ (scalar->d[1] << 8);
 }
 
-std::string Scalar::tostring() const {
+std::string ScalarT<256>::tostring() const {
     unsigned char buffer[32];
     std::stringstream ss;
 
@@ -281,12 +281,12 @@ std::string Scalar::tostring() const {
     return ss.str();
 }
 
-unsigned char* Scalar::serialize(unsigned char* buffer) const {
+unsigned char* ScalarT<256>::serialize(unsigned char* buffer) const {
     secp256k1_scalar_get_b32(buffer, reinterpret_cast<const secp256k1_scalar *>(value_));
     return buffer + 32;
 }
 
-unsigned const char* Scalar::deserialize(unsigned const char* buffer) {
+unsigned const char* ScalarT<256>::deserialize(unsigned const char* buffer) {
     int overflow = 0;
 
     secp256k1_scalar_set_b32(reinterpret_cast<secp256k1_scalar *>(value_), buffer, &overflow);
@@ -298,7 +298,7 @@ unsigned const char* Scalar::deserialize(unsigned const char* buffer) {
     return buffer + 32;
 }
 
-std::string Scalar::GetHex() const {
+std::string ScalarT<256>::GetHex() const {
     std::array<unsigned char, 32> buffer;
     secp256k1_scalar_get_b32(buffer.data(), reinterpret_cast<const secp256k1_scalar *>(value_));
 
@@ -312,7 +312,7 @@ std::string Scalar::GetHex() const {
     return ss.str();
 }
 
-void Scalar::SetHex(const std::string& str) {
+void ScalarT<256>::SetHex(const std::string& str) {
     if (str.size() != 64) {
         throw std::runtime_error("Scalar: decoding invalid length");
     }
@@ -338,7 +338,7 @@ void Scalar::SetHex(const std::string& str) {
     }
 }
 
-void Scalar::get_bits(std::vector<bool>& bits) const {
+void ScalarT<256>::get_bits(std::vector<bool>& bits) const {
     unsigned char bin[32];
 
     secp256k1_scalar_get_b32(bin, reinterpret_cast<const secp256k1_scalar *>(value_));

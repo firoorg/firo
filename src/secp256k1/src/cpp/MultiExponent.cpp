@@ -27,7 +27,7 @@ int ecmult_multi_callback(secp256k1_scalar *sc, secp256k1_gej *pt, size_t idx, v
 
 namespace secp_primitives {
 
-MultiExponent::MultiExponent(const MultiExponent& other)
+MultiExponentT<256>::MultiExponentT(const MultiExponent& other)
         : sc_(new secp256k1_scalar[other.n_points])
         , pt_(new secp256k1_gej[other.n_points])
         , n_points(other.n_points)
@@ -39,7 +39,7 @@ MultiExponent::MultiExponent(const MultiExponent& other)
     }
 }
 
-MultiExponent::MultiExponent(const std::vector<GroupElement>& generators, const std::vector<Scalar>& powers){
+MultiExponentT<256>::MultiExponentT(const std::vector<GroupElement>& generators, const std::vector<Scalar>& powers){
     sc_ = new secp256k1_scalar[powers.size()];
     pt_ = new secp256k1_gej[generators.size()];
     n_points = generators.size();
@@ -50,12 +50,12 @@ MultiExponent::MultiExponent(const std::vector<GroupElement>& generators, const 
     }
 }
 
-MultiExponent::~MultiExponent(){
+MultiExponentT<256>::~MultiExponentT(){
     delete []reinterpret_cast<secp256k1_scalar *>(sc_);
     delete []reinterpret_cast<secp256k1_gej *>(pt_);
 }
 
-GroupElement MultiExponent::get_multiple() {
+GroupElement MultiExponentT<256>::get_multiple() {
 #ifndef USE_ENDOMORPHISM
     // Sizes that secp256k1 would hand to one Pippenger batch are run here
     // directly, to convert the points to affine form with a single field
