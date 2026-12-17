@@ -301,7 +301,14 @@ else()
 endif()
 
 # Select field implementation
-if(MINGW)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+  # s2n-bignum provides formally verified field arithmetic for these architectures.
+  find_library(S2N_BIGNUM_LIBRARY NAMES s2nbignum REQUIRED)
+  find_path(S2N_BIGNUM_INCLUDE_DIR NAMES s2n-bignum.h REQUIRED)
+  message(STATUS "Found s2n-bignum library: ${S2N_BIGNUM_LIBRARY}")
+  add_compile_definitions(USE_FIELD_4X64=1)   # Use s2n-bignum FIELD_4X64 implementation
+  add_compile_definitions(USE_SCALAR_4X64=1)    # Use 4x64 scalar implementation
+elseif(MINGW)
   if(MINGW_ARCH STREQUAL "32")
     # 32 bits
     add_compile_definitions(USE_FIELD_10X26=1)    # Use FIELD_10X26 implementation

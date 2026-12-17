@@ -10,6 +10,7 @@ set_property(TARGET secp256k1 PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(secp256k1
   PUBLIC
     ${GMP_LIBRARIES}
+    ${S2N_BIGNUM_LIBRARY}
   PRIVATE
     OpenSSL::Crypto
 )
@@ -17,6 +18,7 @@ target_link_libraries(secp256k1
 target_include_directories(secp256k1
   SYSTEM PUBLIC
     ${GMP_INCLUDES}
+    ${S2N_BIGNUM_INCLUDE_DIR}
 )
 
 #=============================
@@ -60,7 +62,8 @@ target_link_libraries(secp256k1pp
 )
 
 add_library(secp256k1_asm INTERFACE)
-target_link_libraries(secp256k1_asm INTERFACE ${GMP_LIBRARIES})
+target_link_libraries(secp256k1_asm INTERFACE ${GMP_LIBRARIES} ${S2N_BIGNUM_LIBRARY})
+target_include_directories(secp256k1_asm SYSTEM INTERFACE ${S2N_BIGNUM_INCLUDE_DIR})
 if(SECP256K1_ASM STREQUAL "arm32")
   add_library(secp256k1_asm_arm OBJECT EXCLUDE_FROM_ALL)
   target_sources(secp256k1_asm_arm PUBLIC

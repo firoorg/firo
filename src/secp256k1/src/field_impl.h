@@ -17,6 +17,8 @@
 #include "field_10x26_impl.h"
 #elif defined(USE_FIELD_5X52)
 #include "field_5x52_impl.h"
+#elif defined(USE_FIELD_4X64)
+#include "field_4x64_impl.h"
 #else
 #error "Please select field implementation"
 #endif

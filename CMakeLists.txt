@@ -513,13 +513,6 @@ else()
   message(STATUS "Found bls-dash library: ${BLS_DASH_LIBRARY}")
 endif()
 
-# Find s2n-bignum library
-find_library(S2N_BIGNUM_LIBRARY
-  NAMES s2nbignum
-  REQUIRED
-)
-message(STATUS "Found s2n-bignum library: ${S2N_BIGNUM_LIBRARY}")
-
 # Find tor library
 find_library(TOR_LIBRARY
   NAMES tor
