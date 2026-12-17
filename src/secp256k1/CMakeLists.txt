@@ -315,7 +315,7 @@ elseif(MINGW)
     add_compile_definitions(USE_SCALAR_8X32=1)      # Use 8x32 scalar implementation
   elseif(MINGW_ARCH STREQUAL "64")
     # 64 bits
-    add_compile_definitions(USE_FIELD_5X52=1)   # Use FIELD_5X52 implementation
+    add_compile_definitions(USE_FIELD_10X26=1)    # Use FIELD_10X26 implementation
     add_compile_definitions(USE_SCALAR_4X64=1)    # Use 4x64 scalar implementation
   else()
     message(FATAL_ERROR "Invalid architecture.")
@@ -323,7 +323,7 @@ elseif(MINGW)
 else()
   if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     # 64 bits
-    add_compile_definitions(USE_FIELD_5X52=1)   # Use FIELD_5X52 implementation
+    add_compile_definitions(USE_FIELD_10X26=1)    # Use FIELD_10X26 implementation
     add_compile_definitions(USE_SCALAR_4X64=1)    # Use 4x64 scalar implementation
   elseif(CMAKE_SIZEOF_VOID_P EQUAL 4)
     # 32 bits
