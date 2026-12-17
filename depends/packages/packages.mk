@@ -1,4 +1,4 @@
-packages:=boost openssl libevent gmp zlib backtrace tor bls-dash immer
+packages:=boost openssl libevent gmp zlib backtrace tor bls-dash immer s2n-bignum
 darwin_packages:=zeromq
 linux_packages:=zeromq
 native_packages :=
