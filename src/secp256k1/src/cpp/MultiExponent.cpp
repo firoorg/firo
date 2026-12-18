@@ -81,4 +81,49 @@ GroupElement MultiExponent::get_multiple() {
     return  reinterpret_cast<secp256k1_scalar *>(&r);
 }
 
+GroupElement MultiExponent::get_multiple_public()
+{
+#ifdef USE_ENDOMORPHISM
+    // The 128-bit WNAF configuration requires the ordinary scalar split.
+    return get_multiple();
+#else
+    if (n_points < ECMULT_PIPPENGER_THRESHOLD || n_points > ECMULT_MAX_POINTS_PER_BATCH)
+        return get_multiple();
+
+    const auto count = static_cast<std::size_t>(n_points);
+    const auto* points = static_cast<const secp256k1_gej*>(pt_);
+    const auto* scalars = static_cast<const secp256k1_scalar*>(sc_);
+    std::vector<secp256k1_ge> affine(count);
+    {
+        // Keep point and scalar indices aligned, excluding identities from
+        // the product of Z coordinates used for the single field inversion.
+        std::vector<secp256k1_fe> z;
+        z.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!points[i].infinity)
+                z.push_back(points[i].z);
+        }
+        std::vector<secp256k1_fe> inverse(z.size());
+        secp256k1_fe_inv_all_var(inverse.data(), z.data(), z.size());
+        std::size_t j = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (points[i].infinity)
+                secp256k1_ge_set_infinity(&affine[i]);
+            else
+                secp256k1_ge_set_gej_zinv(&affine[i], &points[i], &inverse[j++]);
+        }
+    }
+
+    // Reuse secp256k1's signed Pippenger kernel with the affine inputs.
+    const int window = secp256k1_pippenger_bucket_window(count);
+    std::vector<secp256k1_gej> buckets(std::size_t{1} << window);
+    std::vector<secp256k1_pippenger_point_state> states(count);
+    std::vector<int> digits(count * WNAF_SIZE(window + 1));
+    secp256k1_pippenger_state state{digits.data(), states.data()};
+    secp256k1_gej result;
+    secp256k1_ecmult_pippenger_wnaf(buckets.data(), window, &state, &result, scalars, affine.data(), count);
+    return GroupElement(&result);
+#endif
+}
+
 }// namespace secp_primitives

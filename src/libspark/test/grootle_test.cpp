@@ -16,12 +16,11 @@ static std::vector<GroupElement> random_group_vector(const std::size_t n) {
 
 BOOST_FIXTURE_TEST_SUITE(spark_grootle_tests, BasicTestingSetup)
 
-BOOST_AUTO_TEST_CASE(batch)
+static void check_batch(std::size_t m)
 {
-    // Parameters
     const std::size_t n = 4;
-    const std::size_t m = 3;
-    FIRO_UNUSED const std::size_t N = (std::size_t) std::pow(n, m); // N = 64
+    const auto capacity = static_cast<std::size_t>(std::pow(n, m));
+    const std::size_t commit_size = capacity - capacity / 16;
 
     // Generators
     GroupElement H;
@@ -30,13 +29,12 @@ BOOST_AUTO_TEST_CASE(batch)
     std::vector<GroupElement> Hi = random_group_vector(n*m);
 
     // Commitments
-    std::size_t commit_size = 60; // require padding
     std::vector<GroupElement> S = random_group_vector(commit_size);
     std::vector<GroupElement> V = random_group_vector(commit_size);
 
     // Generate valid commitments to zero
-    std::vector<std::size_t> indexes = { 0, 1, 3, 59 };
-    std::vector<std::size_t> sizes = { 60, 60, 59, 16 };
+    std::vector<std::size_t> indexes = { 0, 1, 3, commit_size - 1 };
+    std::vector<std::size_t> sizes = { commit_size, commit_size, commit_size - 1, 16 };
     std::vector<GroupElement> S1, V1;
     std::vector<std::vector<unsigned char>> roots;
     std::vector<Scalar> s, v;
@@ -56,8 +54,7 @@ BOOST_AUTO_TEST_CASE(batch)
         // Prepare random data in place of Merkle root
         Scalar temp;
         temp.randomize();
-        std::vector<unsigned char> root;
-        root.reserve(SCALAR_ENCODING);
+        std::vector<unsigned char> root(SCALAR_ENCODING);
         temp.serialize(root.data());
         roots.emplace_back(root);
     }
@@ -88,11 +85,35 @@ BOOST_AUTO_TEST_CASE(batch)
 
     BOOST_CHECK(grootle.verify(S, S1, V, V1, roots, sizes, proofs));
 
+    // The last proof covers only the suffix, while the batch includes the prefix.
+    const std::size_t first = V.size() - sizes.back();
+    auto changed_values = V;
+    changed_values[first - 1] += H;
+    BOOST_CHECK(grootle.verify(S, S1.back(), changed_values, V1.back(), roots.back(), sizes.back(), proofs.back()));
+    BOOST_CHECK(!grootle.verify(S, S1, changed_values, V1, roots, sizes, proofs));
+
+    // Both the first suffix value and the final value used for padding must bind.
+    for (const std::size_t i : {first, V.size() - 1}) {
+        changed_values = V;
+        changed_values[i] += H;
+        BOOST_CHECK(!grootle.verify(S, S1.back(), changed_values, V1.back(), roots.back(), sizes.back(), proofs.back()));
+        BOOST_CHECK(!grootle.verify(S, S1, changed_values, V1, roots, sizes, proofs));
+    }
+    changed_values.pop_back();
+    BOOST_CHECK(!grootle.verify(S, S1, changed_values, V1, roots, sizes, proofs));
+
     auto invalid_sizes = sizes;
     invalid_sizes[0] = 0;
     BOOST_CHECK(!grootle.verify(S, S1, V, V1, roots, invalid_sizes, proofs));
     invalid_sizes[0] = S.size() + 1;
     BOOST_CHECK(!grootle.verify(S, S1, V, V1, roots, invalid_sizes, proofs));
+}
+
+BOOST_AUTO_TEST_CASE(batch)
+{
+    // Both sets require padding. The larger set also exercises Pippenger.
+    check_batch(3); // 60 entries
+    check_batch(4); // 240 entries
 }
 
 BOOST_AUTO_TEST_CASE(invalid_batch)
