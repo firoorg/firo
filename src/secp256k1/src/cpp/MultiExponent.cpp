@@ -59,19 +59,19 @@ MultiExponent::~MultiExponent(){
 
 GroupElement MultiExponent::get_multiple() {
 #ifndef USE_ENDOMORPHISM
-    // Sizes that secp256k1 would hand to one Pippenger batch are run here
-    // directly, to convert the points to affine form with a single field
-    // inversion in place of one per point. Like the path below, this is
-    // variable-time. With the endomorphism the kernel needs split scalars,
-    // which only the path below provides.
+    // The callback path converts one Jacobian point at a time. For a single
+    // Pippenger batch we can share the inversion and call the same kernel.
+    // Leave small inputs, batch splitting and endomorphism scalar splitting
+    // to the dispatcher below. Both paths are variable-time.
     if (n_points >= ECMULT_PIPPENGER_THRESHOLD && n_points <= ECMULT_MAX_POINTS_PER_BATCH) {
         const auto count = static_cast<std::size_t>(n_points);
         const auto* points = static_cast<const secp256k1_gej*>(pt_);
         const auto* scalars = static_cast<const secp256k1_scalar*>(sc_);
         std::vector<secp256k1_ge> affine(count);
         {
-            // Keep point and scalar indices aligned, excluding identities from
-            // the product of Z coordinates used for the single field inversion.
+            // Affine coordinates are (X/Z^2, Y/Z^3). Skip points at infinity
+            // when inverting Z, since their Z may be zero. Keep their slots
+            // in affine so each point stays paired with its original scalar.
             std::vector<secp256k1_fe> z;
             z.reserve(count);
             for (std::size_t i = 0; i < count; ++i) {
@@ -89,7 +89,9 @@ GroupElement MultiExponent::get_multiple() {
             }
         }
 
-        // Reuse secp256k1's signed Pippenger kernel with the affine inputs.
+        // Match secp256k1_ecmult_pippenger_wnaf's workspace. There is no
+        // extra generator term, so we need one state and digit array per
+        // input. The odd magnitudes below 2^(window + 1) use 2^window buckets.
         const int window = secp256k1_pippenger_bucket_window(count);
         std::vector<secp256k1_gej> buckets(std::size_t{1} << window);
         std::vector<secp256k1_pippenger_point_state> states(count);
