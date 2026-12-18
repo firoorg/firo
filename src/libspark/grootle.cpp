@@ -3,12 +3,20 @@
 
 namespace spark {
 
-// Useful scalar constants
-const Scalar ZERO = Scalar(uint64_t(0));
-const Scalar ONE = Scalar(uint64_t(1));
-const Scalar TWO = Scalar(uint64_t(2));
+namespace {
 
-Grootle::Grootle(
+// Useful scalar constants
+template <unsigned Bits>
+const ScalarT<Bits> ZERO = ScalarT<Bits>(uint64_t(0));
+template <unsigned Bits>
+const ScalarT<Bits> ONE = ScalarT<Bits>(uint64_t(1));
+template <unsigned Bits>
+const ScalarT<Bits> TWO = ScalarT<Bits>(uint64_t(2));
+
+}
+
+template <unsigned Bits>
+GrootleT<Bits>::GrootleT(
         const GroupElement& H_,
         const std::vector<GroupElement>& Gi_,
         const std::vector<GroupElement>& Hi_,
@@ -29,16 +37,17 @@ Grootle::Grootle(
 }
 
 // Compute a delta function vector
-static inline std::vector<Scalar> convert_to_sigma(std::size_t num, const std::size_t n, const std::size_t m) {
-    std::vector<Scalar> result;
+template <unsigned Bits>
+static inline std::vector<ScalarT<Bits>> convert_to_sigma(std::size_t num, const std::size_t n, const std::size_t m) {
+    std::vector<ScalarT<Bits>> result;
     result.reserve(n*m);
 
     for (std::size_t j = 0; j < m; j++) {
         for (std::size_t i = 0; i < n; i++) {
             if (i == (num % n)) {
-                result.emplace_back(ONE);
+                result.emplace_back(ONE<Bits>);
             } else {
-                result.emplace_back(ZERO);
+                result.emplace_back(ZERO<Bits>);
             }
         }
         num /= n;
@@ -62,15 +71,17 @@ static inline std::vector<std::size_t> decompose(std::size_t num, const std::siz
 }
 
 // Compute a double Pedersen vector commitment
-static inline GroupElement vector_commit(const std::vector<GroupElement>& Gi, const std::vector<GroupElement>& Hi, const std::vector<Scalar>& a, const std::vector<Scalar>& b, const GroupElement& H, const Scalar& r) {
+template <unsigned Bits>
+static inline GroupElementT<Bits> vector_commit(const std::vector<GroupElementT<Bits>>& Gi, const std::vector<GroupElementT<Bits>>& Hi, const std::vector<ScalarT<Bits>>& a, const std::vector<ScalarT<Bits>>& b, const GroupElementT<Bits>& H, const ScalarT<Bits>& r) {
     if (Gi.size() != a.size() || Hi.size() != b.size()) {
         throw std::runtime_error("Vector commitment size mismatch!");
     }
-    return secp_primitives::MultiExponent(Gi, a).get_multiple() + secp_primitives::MultiExponent(Hi, b).get_multiple() + H*r;
+    return MultiExponentT<Bits>(Gi, a).get_multiple() + MultiExponentT<Bits>(Hi, b).get_multiple() + H*r;
 }
 
 // Compute a convolution with a degree-one polynomial
-static inline void convolve(const Scalar& x_1, const Scalar& x_0, std::vector<Scalar>& coefficients) {
+template <unsigned Bits>
+static inline void convolve(const ScalarT<Bits>& x_1, const ScalarT<Bits>& x_0, std::vector<ScalarT<Bits>>& coefficients) {
     if (coefficients.empty()) {
         throw std::runtime_error("Empty convolution coefficient vector!");
     }
@@ -83,12 +94,15 @@ static inline void convolve(const Scalar& x_1, const Scalar& x_0, std::vector<Sc
     coefficients[0] *= x_0;
 }
 
+template <unsigned Bits>
 static bool compute_fs(
-        const GrootleProof& proof,
-        const Scalar& x,
-        std::vector<Scalar>& f_,
+        const GrootleProofT<Bits>& proof,
+        const ScalarT<Bits>& x,
+        std::vector<ScalarT<Bits>>& f_,
         const std::size_t n,
         const std::size_t m) {
+    using Scalar = ScalarT<Bits>;
+
     for (std::size_t j = 0; j < proof.f.size(); ++j) {
         if(proof.f[j] == x)
             return false;
@@ -110,15 +124,16 @@ static bool compute_fs(
     return true;
 }
 
+template <unsigned Bits>
 static void compute_batch_fis(
-        Scalar& f_sum,
-        const Scalar& f_i,
+        ScalarT<Bits>& f_sum,
+        const ScalarT<Bits>& f_i,
         int j,
-        const std::vector<Scalar>& f,
-        const Scalar& y,
-        std::vector<Scalar>::iterator& ptr,
-        std::vector<Scalar>::iterator start_ptr,
-        std::vector<Scalar>::iterator end_ptr,
+        const std::vector<ScalarT<Bits>>& f,
+        const ScalarT<Bits>& y,
+        typename std::vector<ScalarT<Bits>>::iterator& ptr,
+        typename std::vector<ScalarT<Bits>>::iterator start_ptr,
+        typename std::vector<ScalarT<Bits>>::iterator end_ptr,
         const std::size_t n) {
     j--;
     if (j == -1)
@@ -130,7 +145,7 @@ static void compute_batch_fis(
         return;
     }
 
-    Scalar t;
+    ScalarT<Bits> t;
 
     for (std::size_t i = 0; i < n; i++)
     {
@@ -141,7 +156,8 @@ static void compute_batch_fis(
     }
 }
 
-void Grootle::prove(
+template <unsigned Bits>
+void GrootleT<Bits>::prove(
         const std::size_t l,
         const Scalar& s,
         const std::vector<GroupElement>& S,
@@ -200,11 +216,11 @@ void Grootle::prove(
     proof.A = vector_commit(Gi, Hi, a, d, H, rA);
 
     // Compute B
-    std::vector<Scalar> sigma = convert_to_sigma(l, n, m);
+    std::vector<Scalar> sigma = convert_to_sigma<Bits>(l, n, m);
     std::vector<Scalar> c;
     c.resize(n*m);
     for (std::size_t i = 0; i < n*m; i++) {
-        c[i] = a[i]*(ONE - TWO*sigma[i]);
+        c[i] = a[i]*(ONE<Bits> - TWO<Bits>*sigma[i]);
     }
     Scalar rB;
     rB.randomize();
@@ -246,7 +262,7 @@ void Grootle::prove(
     std::vector<std::size_t> lj = decompose(l, n, m);
 
     std::vector<Scalar> p_i_sum;
-    p_i_sum.emplace_back(ONE);
+    p_i_sum.emplace_back(ONE<Bits>);
     std::vector<std::vector<Scalar>> partial_p_s;
 
     // Pre-calculate product parts and calculate p_s(x) at the same time, put the latter into p_i_sum
@@ -308,11 +324,11 @@ void Grootle::prove(
         }
         
         // S
-        secp_primitives::MultiExponent mult_S(S_offset, P_i);
+        MultiExponent mult_S(S_offset, P_i);
         proof.X.emplace_back(mult_S.get_multiple() + H*rho_S[j]);
         
         // V
-        secp_primitives::MultiExponent mult_V(V_offset, P_i);
+        MultiExponent mult_V(V_offset, P_i);
         proof.X1.emplace_back(mult_V.get_multiple() + H*rho_V[j]);
     }
 
@@ -354,7 +370,8 @@ void Grootle::prove(
 }
 
 // Verify a single proof
-bool Grootle::verify(
+template <unsigned Bits>
+bool GrootleT<Bits>::verify(
         const std::vector<GroupElement>& S,
         const GroupElement& S1,
         const std::vector<GroupElement>& V,
@@ -372,7 +389,8 @@ bool Grootle::verify(
 }
 
 // Verify a batch of proofs
-bool Grootle::verify(
+template <unsigned Bits>
+bool GrootleT<Bits>::verify(
         const std::vector<GroupElement>& S,
         const std::vector<GroupElement>& S1,
         const std::vector<GroupElement>& V,
@@ -431,8 +449,8 @@ bool Grootle::verify(
     }
 
     // Commitment binding weight (must be nonzero for S/V equation binding)
-    Scalar bind_weight(ZERO);
-    while (bind_weight == ZERO) {
+    Scalar bind_weight(ZERO<Bits>);
+    while (bind_weight == ZERO<Bits>) {
         bind_weight.randomize();
     }
 
@@ -508,7 +526,7 @@ bool Grootle::verify(
         Scalar f_sum;
         Scalar f_i(uint64_t(1));
         auto ptr = commit_scalars.end() - static_cast<std::ptrdiff_t>(size);
-        compute_batch_fis(f_sum, f_i, m, f_, w2, ptr, ptr, ptr + size - 1, n);
+        compute_batch_fis<Bits>(f_sum, f_i, m, f_, w2, ptr, ptr, ptr + size - 1, n);
 
         // Only the last index of this proof's suffix is needed for padding.
         const auto last = decompose(size - 1, n, m);
@@ -564,9 +582,14 @@ bool Grootle::verify(
 
     // The same binding weight applies to every V. Multiply their weighted
     // sum once instead of computing S[i] + bind_weight * V[i] for each row.
-    GroupElement result = secp_primitives::MultiExponent(points, scalars).get_multiple();
-    result += secp_primitives::MultiExponent(V, commit_scalars).get_multiple() * bind_weight;
+    GroupElement result = MultiExponent(points, scalars).get_multiple();
+    result += MultiExponent(V, commit_scalars).get_multiple() * bind_weight;
     return result.isInfinity();
 }
+
+template class GrootleT<256>;
+#ifdef HAVE_SECP384R1
+template class GrootleT<384>;
+#endif
 
 }

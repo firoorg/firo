@@ -5,8 +5,12 @@
 
 namespace spark {
 
-class SchnorrProof{
+template <unsigned Bits>
+class SchnorrProofT{
 public:
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+
     inline std::size_t memoryRequired() const {
         return Scalar::memoryRequired() + GroupElement::memoryRequired();
     }
@@ -22,6 +26,8 @@ public:
     GroupElement A;
     Scalar t;
 };
+
+using SchnorrProof = SchnorrProofT<256>;
 }
 
 #endif

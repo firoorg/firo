@@ -5,8 +5,12 @@
 
 namespace spark {
 
-class OwnershipProof{
+template <unsigned Bits>
+class OwnershipProofT{
 public:
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+
     static constexpr std::size_t memoryRequired() {
         return Scalar::memoryRequired() * 3 + GroupElement::memoryRequired();
     }
@@ -26,6 +30,8 @@ public:
     Scalar t2;
     Scalar t3;
 };
+
+using OwnershipProof = OwnershipProofT<256>;
 }
 
 #endif

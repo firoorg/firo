@@ -11,7 +11,8 @@ const unsigned char FLAG_VECTOR = 2;
 const unsigned char FLAG_CHALLENGE = 3;
 
 // Initialize a transcript with a domain separator
-Transcript::Transcript(const std::string domain) {
+template <unsigned Bits>
+TranscriptT<Bits>::TranscriptT(const std::string domain) {
     // Prepare the state
     this->ctx = EVP_MD_CTX_new();
     EVP_DigestInit_ex(this->ctx, EVP_sha512(), NULL);
@@ -26,11 +27,13 @@ Transcript::Transcript(const std::string domain) {
     include_label(domain);
 }
 
-Transcript::~Transcript() {
+template <unsigned Bits>
+TranscriptT<Bits>::~TranscriptT() {
     EVP_MD_CTX_free(this->ctx);
 }
 
-Transcript& Transcript::operator=(const Transcript& t) {
+template <unsigned Bits>
+TranscriptT<Bits>& TranscriptT<Bits>::operator=(const TranscriptT& t) {
     if (this == &t) {
         return *this;
     }
@@ -41,7 +44,8 @@ Transcript& Transcript::operator=(const Transcript& t) {
 }
 
 // Add a group element
-void Transcript::add(const std::string label, const GroupElement& group_element) {
+template <unsigned Bits>
+void TranscriptT<Bits>::add(const std::string label, const GroupElement& group_element) {
     std::vector<unsigned char> data;
     data.resize(GroupElement::serialize_size);
     group_element.serialize(data.data());
@@ -52,7 +56,8 @@ void Transcript::add(const std::string label, const GroupElement& group_element)
 }
 
 // Add a vector of group elements
-void Transcript::add(const std::string label, const std::vector<GroupElement>& group_elements) {
+template <unsigned Bits>
+void TranscriptT<Bits>::add(const std::string label, const std::vector<GroupElement>& group_elements) {
     include_flag(FLAG_VECTOR);
     size(group_elements.size());
     include_label(label);
@@ -65,9 +70,10 @@ void Transcript::add(const std::string label, const std::vector<GroupElement>& g
 }
 
 // Add a scalar
-void Transcript::add(const std::string label, const Scalar& scalar) {
+template <unsigned Bits>
+void TranscriptT<Bits>::add(const std::string label, const Scalar& scalar) {
     std::vector<unsigned char> data;
-    data.resize(SCALAR_ENCODING);
+    data.resize(Scalar::memoryRequired());
     scalar.serialize(data.data());
 
     include_flag(FLAG_DATA);
@@ -76,27 +82,30 @@ void Transcript::add(const std::string label, const Scalar& scalar) {
 }
 
 // Add a vector of scalars
-void Transcript::add(const std::string label, const std::vector<Scalar>& scalars) {
+template <unsigned Bits>
+void TranscriptT<Bits>::add(const std::string label, const std::vector<Scalar>& scalars) {
     include_flag(FLAG_VECTOR);
     size(scalars.size());
     include_label(label);
     for (std::size_t i = 0; i < scalars.size(); i++) {
         std::vector<unsigned char> data;
-        data.resize(SCALAR_ENCODING);
+        data.resize(Scalar::memoryRequired());
         scalars[i].serialize(data.data());
         include_data(data);
     }
 }
 
 // Add arbitrary data
-void Transcript::add(const std::string label, const std::vector<unsigned char>& data) {
+template <unsigned Bits>
+void TranscriptT<Bits>::add(const std::string label, const std::vector<unsigned char>& data) {
     include_flag(FLAG_DATA);
     include_label(label);
     include_data(data);
 }
 
 // Add arbitrary data, such as serialized group elements or scalars
-void Transcript::add(const std::string label, const std::vector<std::vector<unsigned char>>& data) {
+template <unsigned Bits>
+void TranscriptT<Bits>::add(const std::string label, const std::vector<std::vector<unsigned char>>& data) {
     include_flag(FLAG_VECTOR);
     size(data.size());
     include_label(label);
@@ -106,9 +115,10 @@ void Transcript::add(const std::string label, const std::vector<std::vector<unsi
 }
 
 // Produce a challenge
-Scalar Transcript::challenge(const std::string label) {
+template <unsigned Bits>
+ScalarT<Bits> TranscriptT<Bits>::challenge(const std::string label) {
     // Ensure we can properly populate a scalar
-    if (cmp::less(EVP_MD_size(EVP_sha512()), SCALAR_ENCODING)) {
+    if (cmp::less(EVP_MD_size(EVP_sha512()), Scalar::memoryRequired())) {
         throw std::runtime_error("Bad hash size!");
     }
 
@@ -156,32 +166,41 @@ Scalar Transcript::challenge(const std::string label) {
 }
 
 // Encode and include a size
-void Transcript::size(const std::size_t size_) {
+template <unsigned Bits>
+void TranscriptT<Bits>::size(const std::size_t size_) {
     Scalar size_scalar(size_);
     std::vector<unsigned char> size_data;
-    size_data.resize(SCALAR_ENCODING);
+    size_data.resize(Scalar::memoryRequired());
     size_scalar.serialize(size_data.data());
     EVP_DigestUpdate(this->ctx, size_data.data(), size_data.size());
 }
 
 // Include a flag
-void Transcript::include_flag(const unsigned char flag) {
+template <unsigned Bits>
+void TranscriptT<Bits>::include_flag(const unsigned char flag) {
     EVP_DigestUpdate(this->ctx, &flag, sizeof(flag));
 }
 
 // Encode and include a label
-void Transcript::include_label(const std::string label) {
+template <unsigned Bits>
+void TranscriptT<Bits>::include_label(const std::string label) {
     std::vector<unsigned char> bytes(label.begin(), label.end());
     include_data(bytes);
 }
 
 // Encode and include data
-void Transcript::include_data(const std::vector<unsigned char>& data) {
+template <unsigned Bits>
+void TranscriptT<Bits>::include_data(const std::vector<unsigned char>& data) {
     // Include size
     size(data.size());
 
     // Include data
     EVP_DigestUpdate(this->ctx, data.data(), data.size());
 }
+
+template class TranscriptT<256>;
+#ifdef HAVE_SECP384R1
+template class TranscriptT<384>;
+#endif
 
 }

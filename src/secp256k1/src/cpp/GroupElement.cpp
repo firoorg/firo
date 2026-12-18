@@ -1,6 +1,5 @@
-#include "../../../compat_layer.h"
-
 #include "include/GroupElement.h"
+#include "convert.h"
 #include "include/secp256k1.h"
 
 #include "../field.h"
@@ -106,64 +105,7 @@ static void indifferent_hash(secp256k1_ge* ge, const secp256k1_fe* t)
 
 namespace secp_primitives {
 
-template<class Value, class Iter, std::size_t Len>
-static int _convertBase(
-    Iter begin,
-    Iter end,
-    int from,
-    Value(&dst)[Len],
-    int to)
-{
-    memset(dst, 0, sizeof(Value) * Len);
-
-    int resLen = 0;
-    for (auto iter = begin; iter != end; iter++) {
-        int carry = *iter;
-
-        for (int i = 0; i < resLen || carry != 0; i++) {
-            if (i == resLen) {
-                resLen++;
-            }
-
-            if (cmp::greater(resLen, Len)) {
-                throw std::overflow_error("GroupElement::GroupElement: invalid count");
-            }
-
-            int sum = carry + from * dst[i];
-            dst[i] = sum % to;
-            carry = sum / to;
-        }
-    }
-
-    for (int i = 0; cmp::less(i, Len / 2); i++) {
-        unsigned char tmp = dst[i];
-        dst[i] = dst[Len - i - 1];
-        dst[Len - i - 1] = tmp;
-    }
-
-    return resLen;
-}
-
-template<int Len>
-static void _negate (uint8_t(&num) [Len])
-{
-    for (uint8_t& v : num) {
-        v ^= 0xFF;
-    }
-
-    int carry = 1;
-    for (int i = Len - 1; i >= 0 && carry > 0; i--) {
-        auto sum = carry + num[i];
-        num[i] = sum % 256;
-        carry = sum / 256;
-    }
-
-    if (carry != 0) {
-        throw std::overflow_error("GroupElement::GroupElement: overflow while negate");
-    }
-}
-
-GroupElement::GroupElement()
+GroupElementT<256>::GroupElementT()
         : g_(new secp256k1_gej())
 {
     auto g = reinterpret_cast<secp256k1_gej *>(g_);
@@ -171,64 +113,23 @@ GroupElement::GroupElement()
     g->infinity = 1;
 }
 
-GroupElement::GroupElement(const GroupElement& other)
+GroupElementT<256>::GroupElementT(const GroupElement& other)
         : g_(new secp256k1_gej(*reinterpret_cast<secp256k1_gej *>(other.g_)))
 {
 }
 
-GroupElement::GroupElement(const void *g)
+GroupElementT<256>::GroupElementT(const void *g)
         : g_(new secp256k1_gej(*reinterpret_cast<const secp256k1_gej *>(g)))
 {
 }
 
 static void _convertToFieldElement(secp256k1_fe *r, const char* str, int base) {
     uint8_t buffer[32];
-    auto negative = *str == '-';
-    if (negative) {
-        str++;
-    }
-
-    auto strLen = strlen(str);
-    std::vector<uint8_t> src(strLen, 0);
-
-    for (int i = 0; cmp::less(i, strLen); i++) {
-        char ch = str[i];
-
-        switch (base) {
-        case 10:
-            if (ch >= '0' && ch <= '9') {
-                src[i] = ch - '0';
-            } else {
-                throw std::invalid_argument("invalid number base 10");
-            }
-            break;
-
-        case 16:
-            if (ch >= '0' && ch <= '9') {
-                src[i] = ch - '0';
-            } else if (ch >= 'a' && ch <= 'f') {
-                src[i] = 10 + ch - 'a';
-            } else if (ch >= 'A' && ch <= 'F') {
-                src[i] = 10 + ch - 'A';
-            } else {
-                throw std::invalid_argument("invalid number base 16");
-            }
-            break;
-
-        default:
-            break;
-        }
-    }
-
-    _convertBase(src.begin(), src.end(), base, buffer, 256);
-    if (negative) {
-        _negate(buffer);
-    }
-
+    _convertToBytes(buffer, str, base);
     secp256k1_fe_set_b32(r, buffer);
 }
 
-GroupElement::GroupElement(const char* x,const char* y, int base)
+GroupElementT<256>::GroupElementT(const char* x,const char* y, int base)
         : g_(new secp256k1_gej())
 {
     auto g = reinterpret_cast<secp256k1_gej *>(g_);
@@ -241,23 +142,23 @@ GroupElement::GroupElement(const char* x,const char* y, int base)
     secp256k1_gej_set_ge(g,&element);
 }
 
-GroupElement::~GroupElement()
+GroupElementT<256>::~GroupElementT()
 {
     delete reinterpret_cast<secp256k1_gej *>(g_);
 }
 
-GroupElement& GroupElement::operator=(const GroupElement &other)
+GroupElement& GroupElementT<256>::operator=(const GroupElement &other)
 {
     return set(other);
 }
 
-GroupElement& GroupElement::set(const GroupElement &other)
+GroupElement& GroupElementT<256>::set(const GroupElement &other)
 {
     *reinterpret_cast<secp256k1_gej *>(g_) = *reinterpret_cast<secp256k1_gej *>(other.g_);
     return *this;
 }
 
-GroupElement GroupElement::operator*(const Scalar& multiplier) const
+GroupElement GroupElementT<256>::operator*(const Scalar& multiplier) const
 {
     secp256k1_gej result;
     secp256k1_scalar ng;
@@ -266,7 +167,7 @@ GroupElement GroupElement::operator*(const Scalar& multiplier) const
     return &result;
 }
 
-GroupElement& GroupElement::operator*=(const Scalar& multiplier)
+GroupElement& GroupElementT<256>::operator*=(const Scalar& multiplier)
 {
     auto g = reinterpret_cast<secp256k1_gej *>(g_);
     secp256k1_scalar ng;
@@ -275,34 +176,34 @@ GroupElement& GroupElement::operator*=(const Scalar& multiplier)
     return *this;
 }
 
-GroupElement GroupElement::operator+(const GroupElement &other) const
+GroupElement GroupElementT<256>::operator+(const GroupElement &other) const
 {
     secp256k1_gej result_gej;
     secp256k1_gej_add_var(&result_gej, reinterpret_cast<secp256k1_gej *>(g_), reinterpret_cast<secp256k1_gej *>(other.g_), NULL);
     return &result_gej;
 }
 
-GroupElement& GroupElement::operator+=(const GroupElement& other)
+GroupElement& GroupElementT<256>::operator+=(const GroupElement& other)
 {
     auto g = reinterpret_cast<secp256k1_gej *>(g_);
     secp256k1_gej_add_var(g, g, reinterpret_cast<secp256k1_gej *>(other.g_), NULL);
     return *this;
 }
 
-GroupElement GroupElement::inverse() const
+GroupElement GroupElementT<256>::inverse() const
 {
     secp256k1_gej result_gej;
     secp256k1_gej_neg(&result_gej,reinterpret_cast<secp256k1_gej *>(g_));
     return &result_gej;
 }
 
-void GroupElement::square()
+void GroupElementT<256>::square()
 {
     auto g = reinterpret_cast<secp256k1_gej *>(g_);
     secp256k1_gej_double_var(g, g, NULL);
 }
 
-bool GroupElement::operator==(const  GroupElement& other) const
+bool GroupElementT<256>::operator==(const  GroupElement& other) const
 {
     auto g = reinterpret_cast<secp256k1_gej *>(g_);
     auto og = reinterpret_cast<secp256k1_gej *>(other.g_);
@@ -321,12 +222,12 @@ bool GroupElement::operator==(const  GroupElement& other) const
     return true;
 }
 
-bool GroupElement::operator!=(const  GroupElement& other) const
+bool GroupElementT<256>::operator!=(const  GroupElement& other) const
 {
     return !(*this == other);
 }
 
-bool GroupElement::isMember() const
+bool GroupElementT<256>::isMember() const
 {
     secp256k1_ge v1 = gej_to_ge(*reinterpret_cast<secp256k1_gej *>(g_));
     if (secp256k1_ge_is_infinity(&v1)) {
@@ -335,12 +236,12 @@ bool GroupElement::isMember() const
     return secp256k1_ge_is_valid_var(&v1);
 }
 
-bool GroupElement::isInfinity() const
+bool GroupElementT<256>::isInfinity() const
 {
     return secp256k1_gej_is_infinity(reinterpret_cast<const secp256k1_gej *>(g_));
 }
 
-void GroupElement::randomize() {
+void GroupElementT<256>::randomize() {
     unsigned char temp[32] = { 0 };
 
     do {
@@ -351,7 +252,7 @@ void GroupElement::randomize() {
     } while (!(this->isMember()));
 }
 
-GroupElement& GroupElement::generate(unsigned char* seed){
+GroupElement& GroupElementT<256>::generate(unsigned char* seed){
     static const unsigned char prefix1[16] = "1st generationn";
     static const unsigned char prefix2[16] = "2nd generationn";
     secp256k1_fe t = SECP256K1_FE_CONST(0, 0, 0, 0, 0, 0, 0, 4);
@@ -382,7 +283,7 @@ GroupElement& GroupElement::generate(unsigned char* seed){
     return *this;
 }
 
-void GroupElement::normalSha256(unsigned char* result) const {
+void GroupElementT<256>::normalSha256(unsigned char* result) const {
     GroupElement tmp = *this;
     auto g = reinterpret_cast<secp256k1_gej *>(tmp.g_);
     secp256k1_fe_normalize(&g->x);
@@ -390,7 +291,7 @@ void GroupElement::normalSha256(unsigned char* result) const {
     tmp.sha256(result);
 }
 
-void GroupElement::sha256(unsigned char* result) const {
+void GroupElementT<256>::sha256(unsigned char* result) const {
     auto g = reinterpret_cast<secp256k1_gej *>(g_);
     unsigned char buff[64];
     secp256k1_fe_get_b32(&buff[0], &g->x);
@@ -400,55 +301,7 @@ void GroupElement::sha256(unsigned char* result) const {
     secp256k1_rfc6979_hmac_sha256_generate(&sha256,  result, 32);
 }
 
-template<std::size_t Len>
-std::string _convertToString(const unsigned char(&buffer) [Len], int base) {
-    if (Len != 32) {
-        throw std::invalid_argument("invalid buffer size");
-    }
-
-    uint8_t val[32];
-    memcpy(val, buffer, sizeof(val));
-
-    std::stringstream str;
-    auto negative = base == 10 && (buffer[0] & 0x80);
-    if (negative) {
-        _negate(val);
-        str << '-';
-    }
-
-    unsigned char dst[128];
-    int strLen = _convertBase(val, &val[std::extent<decltype(val)>::value], 256, dst, base);
-
-    int startAt = 0;
-    while (dst[startAt] == 0) {
-        startAt++;
-    }
-
-    for (int i = 0; i < strLen; i++) {
-        unsigned char v = dst[startAt + i];
-        char ch{};
-        switch (base) {
-        case 10:
-            ch = '0' + v;
-            break;
-        case 16:
-            if (v <= 9) {
-                ch = '0' + v;
-            } else {
-                ch = 'a' + v - 10;
-            }
-            break;
-        default:
-            break;
-        }
-
-        str << ch;
-    }
-
-    return str.str();
-}
-
-std::string GroupElement::tostring() const {
+std::string GroupElementT<256>::tostring() const {
     int base = 10;
     secp256k1_ge ge = gej_to_ge(*reinterpret_cast<secp256k1_gej *>(g_));
 
@@ -470,7 +323,7 @@ std::string GroupElement::tostring() const {
     return str.str();
 }
 
-std::string GroupElement::GetHex() const {
+std::string GroupElementT<256>::GetHex() const {
     int base = 16;
     secp256k1_ge ge = gej_to_ge(*reinterpret_cast<secp256k1_gej *>(g_));
 
@@ -492,7 +345,7 @@ std::string GroupElement::GetHex() const {
     return str.str();
 }
 
-unsigned char* GroupElement::serialize() const {
+unsigned char* GroupElementT<256>::serialize() const {
     auto g = reinterpret_cast<secp256k1_gej *>(g_);
     unsigned char* data = new unsigned char[ 2 * sizeof(secp256k1_fe)];
     memcpy(&data[0], &g->x.n[0], sizeof(secp256k1_fe));
@@ -500,7 +353,7 @@ unsigned char* GroupElement::serialize() const {
     return data;
 }
 
-unsigned char* GroupElement::serialize(unsigned char* buffer) const {
+unsigned char* GroupElementT<256>::serialize(unsigned char* buffer) const {
     secp256k1_ge value = gej_to_ge(*reinterpret_cast<secp256k1_gej *>(g_));
     secp256k1_fe x = value.x;
     secp256k1_fe y = value.y;
@@ -514,7 +367,7 @@ unsigned char* GroupElement::serialize(unsigned char* buffer) const {
     return buffer + memoryRequired();
 }
 
-const unsigned char* GroupElement::deserialize(const unsigned char* buffer) {
+const unsigned char* GroupElementT<256>::deserialize(const unsigned char* buffer) {
     secp256k1_fe x;
     secp256k1_fe_set_b32(&x, buffer);
     unsigned char oddness = buffer[32];
@@ -531,7 +384,7 @@ const unsigned char* GroupElement::deserialize(const unsigned char* buffer) {
     return buffer + memoryRequired();
 }
 
-std::vector<unsigned char> GroupElement::getvch() const {
+std::vector<unsigned char> GroupElementT<256>::getvch() const {
     unsigned char buffer[memoryRequired()];
     serialize(buffer);
     std::vector<unsigned char> result;
@@ -539,7 +392,7 @@ std::vector<unsigned char> GroupElement::getvch() const {
     return result;
 }
 
-std::size_t GroupElement::hash() const
+std::size_t GroupElementT<256>::hash() const
 {
     auto ge = gej_to_ge(*reinterpret_cast<secp256k1_gej *>(g_));
     std::array<unsigned char, 32 * 2> coord;
@@ -554,17 +407,17 @@ std::size_t GroupElement::hash() const
     return std::hash<std::string>()(std::string(coord.begin(), coord.end()));
 }
 
-std::size_t GroupElement::get_hash() const {
+std::size_t GroupElementT<256>::get_hash() const {
     secp256k1_fe x = reinterpret_cast<secp256k1_gej *>(g_)->x;
     secp256k1_fe_normalize(&x);
     return x.n[0] ^ (x.n[1] << 16);
 }
 
-const void* GroupElement::get_value() const {
+const void* GroupElementT<256>::get_value() const {
     return g_;
 }
 
-GroupElement& GroupElement::set_base_g() {
+GroupElement& GroupElementT<256>::set_base_g() {
     secp256k1_gej_set_ge(reinterpret_cast<secp256k1_gej *>(g_), &secp256k1_ge_const_g);
     return *this;
 }

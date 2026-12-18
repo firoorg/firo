@@ -6,34 +6,47 @@
 #include "util.h"
 #include "../uint256.h"
 #include "ownership_proof.h"
+#include "transcript.h"
 
 namespace spark {
 
 using namespace secp_primitives;
 
-class SpendKey {
+template <unsigned Bits>
+class SpendKeyT {
 public:
-	SpendKey(const Params* params);
-    SpendKey(const Params* params, const Scalar& r_);
+	using Scalar = ScalarT<Bits>;
+	using Params = ParamsT<Bits>;
+
+	SpendKeyT(const Params* params);
+    SpendKeyT(const Params* params, const Scalar& r_);
 	const Params* get_params() const;
 	const Scalar& get_s1() const;
 	const Scalar& get_s2() const;
 	const Scalar& get_r() const;
 
-	SpendKey(const SpendKey&) = default;
-    SpendKey& operator=(const SpendKey& other);
-    bool operator==(const SpendKey& other) const;
+	SpendKeyT(const SpendKeyT&) = default;
+    SpendKeyT& operator=(const SpendKeyT& other);
+    bool operator==(const SpendKeyT& other) const;
 
 private:
 	const Params* params;
 	Scalar s1, s2, r;
 };
 
-class FullViewKey {
+using SpendKey = SpendKeyT<256>;
+
+template <unsigned Bits>
+class FullViewKeyT {
 public:
-	FullViewKey();
-    FullViewKey(const Params* params);
-	FullViewKey(const SpendKey& spend_key);
+	using Scalar = ScalarT<Bits>;
+	using GroupElement = GroupElementT<Bits>;
+	using Params = ParamsT<Bits>;
+	using SpendKey = SpendKeyT<Bits>;
+
+	FullViewKeyT();
+    FullViewKeyT(const Params* params);
+	FullViewKeyT(const SpendKey& spend_key);
 	const Params* get_params() const;
 	const Scalar& get_s1() const;
 	const Scalar& get_s2() const;
@@ -56,11 +69,20 @@ private:
 	GroupElement D, P2;
 };
 
-class IncomingViewKey {
+using FullViewKey = FullViewKeyT<256>;
+
+template <unsigned Bits>
+class IncomingViewKeyT {
 public:
-	IncomingViewKey();
-    IncomingViewKey(const Params* params);
-	IncomingViewKey(const FullViewKey& full_view_key);
+	using Scalar = ScalarT<Bits>;
+	using GroupElement = GroupElementT<Bits>;
+	using Params = ParamsT<Bits>;
+	using FullViewKey = FullViewKeyT<Bits>;
+	using SparkUtils = SparkUtilsT<Bits>;
+
+	IncomingViewKeyT();
+    IncomingViewKeyT(const Params* params);
+	IncomingViewKeyT(const FullViewKey& full_view_key);
 	const Params* get_params() const;
 	const Scalar& get_s1() const;
 	const GroupElement& get_P2() const;
@@ -72,11 +94,23 @@ private:
 	GroupElement P2;
 };
 
-class Address {
+using IncomingViewKey = IncomingViewKeyT<256>;
+
+template <unsigned Bits>
+class AddressT {
 public:
-    Address();
-	Address(const Params* params);
-	Address(const IncomingViewKey& incoming_view_key, const uint64_t i);
+	using Scalar = ScalarT<Bits>;
+	using GroupElement = GroupElementT<Bits>;
+	using Params = ParamsT<Bits>;
+	using SpendKey = SpendKeyT<Bits>;
+	using IncomingViewKey = IncomingViewKeyT<Bits>;
+	using OwnershipProof = OwnershipProofT<Bits>;
+	using SparkUtils = SparkUtilsT<Bits>;
+	using Transcript = TranscriptT<Bits>;
+
+    AddressT();
+	AddressT(const Params* params);
+	AddressT(const IncomingViewKey& incoming_view_key, const uint64_t i);
 	const Params* get_params() const;
 	const std::vector<unsigned char>& get_d() const;
 	const GroupElement& get_Q1() const;
@@ -94,7 +128,7 @@ public:
     bool verify_own(const Scalar& m,
                     OwnershipProof& proof) const;
 
-	bool operator < (const Address &other) const {
+	bool operator < (const AddressT &other) const {
 		return encode(0) < other.encode(0);
 	}
 
@@ -105,6 +139,8 @@ private:
 
 	static std::string get_checksum(const std::string data);
 };
+
+using Address = AddressT<256>;
 
 }
 

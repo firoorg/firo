@@ -2,6 +2,7 @@
 #define FIRO_LIBSPARK_CHAUM_H
 
 #include "chaum_proof.h"
+#include "transcript.h"
 #include "uint256.h"
 #include <secp256k1/include/MultiExponent.h>
 
@@ -15,9 +16,17 @@ struct ChaumV2Context {
     std::vector<unsigned char> serialized_cover_set_references;
 };
 
-class Chaum {
+template <unsigned Bits>
+class ChaumT {
 public:
-    Chaum(const GroupElement& F, const GroupElement& G, const GroupElement& H, const GroupElement& U);
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+    using ChaumProofV1 = ChaumProofV1T<Bits>;
+    using ChaumProofV2 = ChaumProofV2T<Bits>;
+    using MultiExponent = MultiExponentT<Bits>;
+    using Transcript = TranscriptT<Bits>;
+
+    ChaumT(const GroupElement& F, const GroupElement& G, const GroupElement& H, const GroupElement& U);
 
     void prove_v1(
         const Scalar& mu,
@@ -81,6 +90,8 @@ private:
     const GroupElement& H;
     const GroupElement& U;
 };
+
+using Chaum = ChaumT<256>;
 
 }
 

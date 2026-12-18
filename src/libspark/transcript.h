@@ -7,11 +7,15 @@ namespace spark {
 
 using namespace secp_primitives;
 
-class Transcript {
+template <unsigned Bits>
+class TranscriptT {
 public:
-    Transcript(const std::string);
-    Transcript& operator=(const Transcript&);
-    ~Transcript();
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+
+    TranscriptT(const std::string);
+    TranscriptT& operator=(const TranscriptT&);
+    ~TranscriptT();
     void add(const std::string, const Scalar&);
     void add(const std::string, const std::vector<Scalar>&);
     void add(const std::string, const GroupElement&);
@@ -27,6 +31,8 @@ private:
     void include_data(const std::vector<unsigned char>&);
     EVP_MD_CTX* ctx;
 };
+
+using Transcript = TranscriptT<256>;
 
 }
 

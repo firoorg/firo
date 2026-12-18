@@ -3,7 +3,8 @@
 
 namespace {
 
-	std::string DecodeMemoOrThrow(const std::string& padded_memo, const spark::Params* params)
+	template <unsigned Bits>
+	std::string DecodeMemoOrThrow(const std::string& padded_memo, const spark::ParamsT<Bits>* params)
 	{
 		const std::size_t max_memo = params->get_memo_bytes();
 
@@ -28,14 +29,17 @@ namespace spark {
 
 using namespace secp_primitives;
 
-Coin::Coin() {}
+template <unsigned Bits>
+CoinT<Bits>::CoinT() {}
 
-Coin::Coin(const Params* params)
+template <unsigned Bits>
+CoinT<Bits>::CoinT(const Params* params)
 {
     this->params = params;
 }
 
-Coin::Coin(
+template <unsigned Bits>
+CoinT<Bits>::CoinT(
 	const Params* params,
 	const char type,
 	const Scalar& k,
@@ -108,7 +112,8 @@ Coin::Coin(
 
 // Validate a coin for identification
 // NOTE: This assumes the coin has a valid associated range proof, which MUST be separately checked as part of the valid transaction that produced it
-bool Coin::validate(
+template <unsigned Bits>
+bool CoinT<Bits>::validate(
 	const IncomingViewKey& incoming_view_key,
 	IdentifiedCoinData& data
 ) {
@@ -133,7 +138,8 @@ bool Coin::validate(
 }
 
 // Recover a coin
-RecoveredCoinData Coin::recover(const FullViewKey& full_view_key, const IdentifiedCoinData& data) {
+template <unsigned Bits>
+RecoveredCoinDataT<Bits> CoinT<Bits>::recover(const FullViewKey& full_view_key, const IdentifiedCoinData& data) {
 	RecoveredCoinData recovered_data;
 	recovered_data.s = SparkUtils::hash_ser(data.k, this->serial_context) + SparkUtils::hash_Q2(full_view_key.get_s1(), data.i) + full_view_key.get_s2();
 	recovered_data.T = (this->params->get_U() + full_view_key.get_D().inverse())*recovered_data.s.inverse();
@@ -142,7 +148,8 @@ RecoveredCoinData Coin::recover(const FullViewKey& full_view_key, const Identifi
 }
 
 // Identify a coin
-IdentifiedCoinData Coin::identify(const IncomingViewKey& incoming_view_key) {
+template <unsigned Bits>
+IdentifiedCoinDataT<Bits> CoinT<Bits>::identify(const IncomingViewKey& incoming_view_key) {
 	IdentifiedCoinData data;
 
 	// Deserialization means this process depends on the coin type
@@ -186,12 +193,14 @@ IdentifiedCoinData Coin::identify(const IncomingViewKey& incoming_view_key) {
 	return data;
 }
 
-std::size_t Coin::memoryRequired() {
-    secp_primitives::GroupElement groupElement;
+template <unsigned Bits>
+std::size_t CoinT<Bits>::memoryRequired() {
+    GroupElement groupElement;
     return 1 + groupElement.memoryRequired() * 3 + 32 + AEAD_TAG_SIZE;
 }
 
-bool Coin::operator==(const Coin& other) const {
+template <unsigned Bits>
+bool CoinT<Bits>::operator==(const CoinT& other) const {
     if(this->S != other.S)
         return false;
 
@@ -213,23 +222,32 @@ bool Coin::operator==(const Coin& other) const {
     return true;
 }
 
-bool Coin::operator!=(const Coin& right) const {
+template <unsigned Bits>
+bool CoinT<Bits>::operator!=(const CoinT& right) const {
     return !operator==(right);
 }
 
-uint256 Coin::getHash() const {
+template <unsigned Bits>
+uint256 CoinT<Bits>::getHash() const {
     CDataStream ss(SER_GETHASH, 0);
     ss << "coin_hash";
     ss << *this;
     return ::Hash(ss.begin(), ss.end());
 }
 
-void Coin::setSerialContext(const std::vector<unsigned char>& serial_context_) {
+template <unsigned Bits>
+void CoinT<Bits>::setSerialContext(const std::vector<unsigned char>& serial_context_) {
     serial_context = serial_context_;
 }
 
-void Coin::setParams(const Params* params) {
+template <unsigned Bits>
+void CoinT<Bits>::setParams(const Params* params) {
     this->params = params;
 }
+
+template class CoinT<256>;
+#ifdef HAVE_SECP384R1
+template class CoinT<384>;
+#endif
 
 }

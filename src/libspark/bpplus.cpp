@@ -3,12 +3,20 @@
 
 namespace spark {
 
+namespace {
+
 // Useful scalar constants
-const Scalar ZERO = Scalar((uint64_t) 0);
-const Scalar ONE = Scalar((uint64_t) 1);
-const Scalar TWO = Scalar((uint64_t) 2);
+template <unsigned Bits>
+const ScalarT<Bits> ZERO = ScalarT<Bits>((uint64_t) 0);
+template <unsigned Bits>
+const ScalarT<Bits> ONE = ScalarT<Bits>((uint64_t) 1);
+template <unsigned Bits>
+const ScalarT<Bits> TWO = ScalarT<Bits>((uint64_t) 2);
+
+}
     
-BPPlus::BPPlus(
+template <unsigned Bits>
+BPPlusT<Bits>::BPPlusT(
         const GroupElement& G_,
         const GroupElement& H_,
         const std::vector<GroupElement>& Gi_,
@@ -30,11 +38,11 @@ BPPlus::BPPlus(
     }
 
     // Compute 2**N-1 for optimized verification
-    TWO_N_MINUS_ONE = TWO;
+    TWO_N_MINUS_ONE = TWO<Bits>;
     for (int i = 0; cmp::less(i, log2(N)); i++) {
         TWO_N_MINUS_ONE *= TWO_N_MINUS_ONE;
     }
-    TWO_N_MINUS_ONE -= ONE;
+    TWO_N_MINUS_ONE -= ONE<Bits>;
 }
 
 // The floor function of log2
@@ -52,7 +60,8 @@ bool is_nonzero_power_of_2(std::size_t n) {
     return n > 0 && (n & (n - 1)) == 0;
 }
 
-void BPPlus::prove(
+template <unsigned Bits>
+void BPPlusT<Bits>::prove(
         const std::vector<Scalar>& unpadded_v,
         const std::vector<Scalar>& unpadded_r,
         const std::vector<GroupElement>& unpadded_C,  
@@ -126,7 +135,7 @@ void BPPlus::prove(
         for (std::size_t i = 1; i <= N; ++i)
         {
             aL.emplace_back(uint64_t(bits[j][bits[j].size() - i]));
-            aR.emplace_back(Scalar(uint64_t(bits[j][bits[j].size() - i])) - ONE);
+            aR.emplace_back(Scalar(uint64_t(bits[j][bits[j].size() - i])) - ONE<Bits>);
         }
     }
 
@@ -147,7 +156,7 @@ void BPPlus::prove(
         A_points.emplace_back(Hi[i]);
         A_scalars.emplace_back(aR[i]);
     }
-    secp_primitives::MultiExponent A_multiexp(A_points, A_scalars);
+    MultiExponent A_multiexp(A_points, A_scalars);
     proof.A = A_multiexp.get_multiple();
     transcript.add("A", proof.A);
 
@@ -159,7 +168,7 @@ void BPPlus::prove(
     // Challenge powers
     std::vector<Scalar> y_powers;
     y_powers.resize(M*N + 2);
-    y_powers[0] = ZERO;
+    y_powers[0] = ZERO<Bits>;
     y_powers[1] = y;
     for (std::size_t i = 2; i < M*N + 2; i++) {
         y_powers[i] = y_powers[i-1]*y;
@@ -170,7 +179,7 @@ void BPPlus::prove(
     d.resize(M*N);
     d[0] = z_square;
     for (std::size_t i = 1; i < N; i++) {
-        d[i] = TWO*d[i-1];
+        d[i] = TWO<Bits>*d[i-1];
     }
     for (std::size_t j = 1; j < M; j++) {
         for (std::size_t i = 0; i < N; i++) {
@@ -243,8 +252,8 @@ void BPPlus::prove(
         R_points.emplace_back(H);
         R_scalars.emplace_back(dR);
 
-        secp_primitives::MultiExponent L_multiexp(L_points, L_scalars);
-        secp_primitives::MultiExponent R_multiexp(R_points, R_scalars);
+        MultiExponent L_multiexp(L_points, L_scalars);
+        MultiExponent R_multiexp(R_points, R_scalars);
         L_ = L_multiexp.get_multiple();
         R_ = R_multiexp.get_multiple();
         proof.L.emplace_back(L_);
@@ -290,14 +299,16 @@ void BPPlus::prove(
     proof.d1 = eta_ + d_*e1 + alpha1*e1.square();
 }
 
-bool BPPlus::verify(const std::vector<GroupElement>& unpadded_C, const BPPlusProof& proof) {
+template <unsigned Bits>
+bool BPPlusT<Bits>::verify(const std::vector<GroupElement>& unpadded_C, const BPPlusProof& proof) {
     std::vector<std::vector<GroupElement>> unpadded_C_batch = {unpadded_C};
     std::vector<BPPlusProof> proof_batch = {proof};
 
     return verify(unpadded_C_batch, proof_batch);
 }
 
-bool BPPlus::verify(const std::vector<std::vector<GroupElement>>& unpadded_C, const std::vector<BPPlusProof>& proofs) {
+template <unsigned Bits>
+bool BPPlusT<Bits>::verify(const std::vector<std::vector<GroupElement>>& unpadded_C, const std::vector<BPPlusProof>& proofs) {
     // Preprocess all proofs
     if (!(unpadded_C.size() == proofs.size())) {
         return false;
@@ -356,9 +367,9 @@ bool BPPlus::verify(const std::vector<std::vector<GroupElement>>& unpadded_C, co
     // Interleave the Gi and Hi scalars
     for (std::size_t i = 0; i < max_M*N; i++) {
         points.emplace_back(Gi[i]);
-        scalars.emplace_back(ZERO);
+        scalars.emplace_back(ZERO<Bits>);
         points.emplace_back(Hi[i]);
-        scalars.emplace_back(ZERO);
+        scalars.emplace_back(ZERO<Bits>);
     }
 
     std::vector<std::vector<unsigned char>> serialized_Gi;
@@ -380,8 +391,8 @@ bool BPPlus::verify(const std::vector<std::vector<GroupElement>>& unpadded_C, co
         const std::size_t rounds = proof.L.size();
 
         // Weight this proof in the batch
-        Scalar w = ZERO;
-        while (w == ZERO) {
+        Scalar w = ZERO<Bits>;
+        while (w == ZERO<Bits>) {
             w.randomize();
         }
 
@@ -407,7 +418,7 @@ bool BPPlus::verify(const std::vector<std::vector<GroupElement>>& unpadded_C, co
 
         // Get challenges
         Scalar y = transcript.challenge("y");
-        if (y == ZERO) {
+        if (y == ZERO<Bits>) {
             return false;
         }
         Scalar y_inverse = y.inverse();
@@ -418,7 +429,7 @@ bool BPPlus::verify(const std::vector<std::vector<GroupElement>>& unpadded_C, co
         Scalar y_NM_1 = y_NM*y;
 
         Scalar z = transcript.challenge("z");
-        if (z == ZERO) {
+        if (z == ZERO<Bits>) {
             return false;
         }
         Scalar z_square = z.square();
@@ -429,7 +440,7 @@ bool BPPlus::verify(const std::vector<std::vector<GroupElement>>& unpadded_C, co
             transcript.add("L", proof.L[j]);
             transcript.add("R", proof.R[j]);
             Scalar e_ = transcript.challenge("e");
-            if (e_ == ZERO) {
+            if (e_ == ZERO<Bits>) {
                 return false;
             }
             e.emplace_back(e_);
@@ -439,7 +450,7 @@ bool BPPlus::verify(const std::vector<std::vector<GroupElement>>& unpadded_C, co
         transcript.add("A1", proof.A1);
         transcript.add("B", proof.B);
         Scalar e1 = transcript.challenge("e1");
-        if (e1 == ZERO) {
+        if (e1 == ZERO<Bits>) {
             return false;
         }
         Scalar e1_square = e1.square();
@@ -504,7 +515,7 @@ bool BPPlus::verify(const std::vector<std::vector<GroupElement>>& unpadded_C, co
         G_scalar += w*(proof.r1*y*proof.s1 + e1_square*(y_NM_1*z*sum_d + (z_square - z)*sum_y));
 
         // Track some iterated exponential terms
-        Scalar iter_y_inv = ONE; // y.inverse()**i
+        Scalar iter_y_inv = ONE<Bits>; // y.inverse()**i
         Scalar iter_y_NM = y_NM; // y**(N*M - i)
 
         // Gi, Hi
@@ -548,8 +559,13 @@ bool BPPlus::verify(const std::vector<std::vector<GroupElement>>& unpadded_C, co
     scalars.emplace_back(H_scalar);
 
     // Test the batch
-    secp_primitives::MultiExponent multiexp(points, scalars);
+    MultiExponent multiexp(points, scalars);
     return multiexp.get_multiple().isInfinity();
 }
+
+template class BPPlusT<256>;
+#ifdef HAVE_SECP384R1
+template class BPPlusT<384>;
+#endif
 
 }

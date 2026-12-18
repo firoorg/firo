@@ -1,5 +1,6 @@
 #include "keys.h"
 #include "../hash.h"
+#include "../crypto/sha512.h"
 #include "../support/cleanse.h"
 #include "transcript.h"
 
@@ -7,14 +8,16 @@ namespace spark {
 
 using namespace secp_primitives;
 
-SpendKey::SpendKey(const Params* params) {
+template <unsigned Bits>
+SpendKeyT<Bits>::SpendKeyT(const Params* params) {
 	this->params = params;
 	this->s1.randomize();
 	this->s2.randomize();
 	this->r.randomize();
 }
 
-SpendKey::SpendKey(const Params* params, const Scalar& r_) {
+template <>
+SpendKeyT<256>::SpendKeyT(const Params* params, const Scalar& r_) {
     this->params = params;
     this->r = r_;
     std::vector<unsigned char> data(32);
@@ -44,30 +47,60 @@ SpendKey::SpendKey(const Params* params, const Scalar& r_) {
     memory_cleanse(result.data(), result.size());
 }
 
-const Params* SpendKey::get_params() const {
+#ifdef HAVE_SECP384R1
+// secp384r1 has no deployed wallets, so unlike on secp256k1 both seeds commit
+// to r. SHA-512 gives enough bytes for its 48-byte scalars.
+template <>
+SpendKeyT<384>::SpendKeyT(const Params* params, const Scalar& r_) {
+    this->params = params;
+    this->r = r_;
+    std::vector<unsigned char> data(Scalar::memoryRequired());
+    r.serialize(data.data());
+    std::vector<unsigned char> result(CSHA512::OUTPUT_SIZE);
+
+    const std::string prefix1 = "s1_generation";
+    CSHA512().Write(reinterpret_cast<const unsigned char*>(prefix1.data()), prefix1.size()).Write(data.data(), data.size()).Finalize(result.data());
+    this->s1.memberFromSeed(result.data());
+
+    const std::string prefix2 = "s2_generation";
+    CSHA512().Write(reinterpret_cast<const unsigned char*>(prefix2.data()), prefix2.size()).Write(data.data(), data.size()).Finalize(result.data());
+    this->s2.memberFromSeed(result.data());
+
+    memory_cleanse(data.data(), data.size());
+    memory_cleanse(result.data(), result.size());
+}
+#endif
+
+template <unsigned Bits>
+const ParamsT<Bits>* SpendKeyT<Bits>::get_params() const {
 	return this->params;
 }
 
-const Scalar& SpendKey::get_s1() const {
+template <unsigned Bits>
+const ScalarT<Bits>& SpendKeyT<Bits>::get_s1() const {
 	return this->s1;
 }
 
-const Scalar& SpendKey::get_s2() const {
+template <unsigned Bits>
+const ScalarT<Bits>& SpendKeyT<Bits>::get_s2() const {
 	return this->s2;
 }
 
-const Scalar& SpendKey::get_r() const {
+template <unsigned Bits>
+const ScalarT<Bits>& SpendKeyT<Bits>::get_r() const {
 	return this->r;
 }
 
-SpendKey& SpendKey::operator=(const SpendKey& other) {
+template <unsigned Bits>
+SpendKeyT<Bits>& SpendKeyT<Bits>::operator=(const SpendKeyT& other) {
     this->s1 = other.s1;
     this->s2 = other.s2;
     this->r = other.r;
     return *this;
 }
 
-bool SpendKey::operator==(const SpendKey& other) const {
+template <unsigned Bits>
+bool SpendKeyT<Bits>::operator==(const SpendKeyT& other) const {
     if (this->s1 != other.s1 ||
     this->s2 != other.s2 ||
     this->r != other.r)
@@ -75,11 +108,14 @@ bool SpendKey::operator==(const SpendKey& other) const {
     return true;
 }
 
-FullViewKey::FullViewKey() {}
-FullViewKey::FullViewKey(const Params* params) {
+template <unsigned Bits>
+FullViewKeyT<Bits>::FullViewKeyT() {}
+template <unsigned Bits>
+FullViewKeyT<Bits>::FullViewKeyT(const Params* params) {
     this->params = params;
 }
-FullViewKey::FullViewKey(const SpendKey& spend_key) {
+template <unsigned Bits>
+FullViewKeyT<Bits>::FullViewKeyT(const SpendKey& spend_key) {
 	this->params = spend_key.get_params();
 	this->s1 = spend_key.get_s1();
 	this->s2 = spend_key.get_s2();
@@ -87,51 +123,63 @@ FullViewKey::FullViewKey(const SpendKey& spend_key) {
 	this->P2 = this->params->get_F()*this->s2 + this->D;
 }
 
-const Params* FullViewKey::get_params() const {
+template <unsigned Bits>
+const ParamsT<Bits>* FullViewKeyT<Bits>::get_params() const {
 	return this->params;
 }
 
-const Scalar& FullViewKey::get_s1() const {
+template <unsigned Bits>
+const ScalarT<Bits>& FullViewKeyT<Bits>::get_s1() const {
 	return this->s1;
 }
 
-const Scalar& FullViewKey::get_s2() const {
+template <unsigned Bits>
+const ScalarT<Bits>& FullViewKeyT<Bits>::get_s2() const {
 	return this->s2;
 }
 
-const GroupElement& FullViewKey::get_D() const {
+template <unsigned Bits>
+const GroupElementT<Bits>& FullViewKeyT<Bits>::get_D() const {
 	return this->D;
 }
 
-const GroupElement& FullViewKey::get_P2() const {
+template <unsigned Bits>
+const GroupElementT<Bits>& FullViewKeyT<Bits>::get_P2() const {
 	return this->P2;
 }
 
-IncomingViewKey::IncomingViewKey() {}
+template <unsigned Bits>
+IncomingViewKeyT<Bits>::IncomingViewKeyT() {}
 
-IncomingViewKey::IncomingViewKey(const Params* params) {
+template <unsigned Bits>
+IncomingViewKeyT<Bits>::IncomingViewKeyT(const Params* params) {
     this->params = params;
 }
 
-IncomingViewKey::IncomingViewKey(const FullViewKey& full_view_key) {
+template <unsigned Bits>
+IncomingViewKeyT<Bits>::IncomingViewKeyT(const FullViewKey& full_view_key) {
 	this->params = full_view_key.get_params();
 	this->s1 = full_view_key.get_s1();
 	this->P2 = full_view_key.get_P2();
 }
 
-const Params* IncomingViewKey::get_params() const {
+template <unsigned Bits>
+const ParamsT<Bits>* IncomingViewKeyT<Bits>::get_params() const {
 	return this->params;
 }
 
-const Scalar& IncomingViewKey::get_s1() const {
+template <unsigned Bits>
+const ScalarT<Bits>& IncomingViewKeyT<Bits>::get_s1() const {
 	return this->s1;
 }
 
-const GroupElement& IncomingViewKey::get_P2() const {
+template <unsigned Bits>
+const GroupElementT<Bits>& IncomingViewKeyT<Bits>::get_P2() const {
 	return this->P2;
 }
 
-uint64_t IncomingViewKey::get_diversifier(const std::vector<unsigned char>& d) const {
+template <unsigned Bits>
+uint64_t IncomingViewKeyT<Bits>::get_diversifier(const std::vector<unsigned char>& d) const {
 	// Assert proper size
 	if (d.size() != AES_BLOCKSIZE) {
 		throw std::invalid_argument("Bad encrypted diversifier");
@@ -144,13 +192,16 @@ uint64_t IncomingViewKey::get_diversifier(const std::vector<unsigned char>& d) c
 	return i;
 }
 
-Address::Address() {}
+template <unsigned Bits>
+AddressT<Bits>::AddressT() {}
 
-Address::Address(const Params* params) {
+template <unsigned Bits>
+AddressT<Bits>::AddressT(const Params* params) {
     this->params = params;
 }
 
-Address::Address(const IncomingViewKey& incoming_view_key, const uint64_t i) {
+template <unsigned Bits>
+AddressT<Bits>::AddressT(const IncomingViewKey& incoming_view_key, const uint64_t i) {
 	// Encrypt the diversifier
 	std::vector<unsigned char> key = SparkUtils::kdf_diversifier(incoming_view_key.get_s1());
 	this->params = incoming_view_key.get_params();
@@ -159,24 +210,29 @@ Address::Address(const IncomingViewKey& incoming_view_key, const uint64_t i) {
 	this->Q2 = this->params->get_F()*SparkUtils::hash_Q2(incoming_view_key.get_s1(), i) + incoming_view_key.get_P2();
 }
 
-const Params* Address::get_params() const {
+template <unsigned Bits>
+const ParamsT<Bits>* AddressT<Bits>::get_params() const {
 	return this->params;
 }
 
-const std::vector<unsigned char>& Address::get_d() const {
+template <unsigned Bits>
+const std::vector<unsigned char>& AddressT<Bits>::get_d() const {
 	return this->d;
 }
 
-const GroupElement& Address::get_Q1() const {
+template <unsigned Bits>
+const GroupElementT<Bits>& AddressT<Bits>::get_Q1() const {
 	return this->Q1;
 }
 
-const GroupElement& Address::get_Q2() const {
+template <unsigned Bits>
+const GroupElementT<Bits>& AddressT<Bits>::get_Q2() const {
 	return this->Q2;
 }
 
 // Encode the address to string, given a network identifier
-std::string Address::encode(const unsigned char network) const {
+template <unsigned Bits>
+std::string AddressT<Bits>::encode(const unsigned char network) const {
 	// Serialize the address components
 	std::vector<unsigned char> raw;
 	raw.reserve(2 * GroupElement::serialize_size + AES_BLOCKSIZE);
@@ -207,7 +263,8 @@ std::string Address::encode(const unsigned char network) const {
 }
 
 // Decode an address (if possible) from a string, returning the network identifier
-unsigned char Address::decode(const std::string& str) {
+template <unsigned Bits>
+unsigned char AddressT<Bits>::decode(const std::string& str) {
 	// Decode using `bech32m`
 	bech32::DecodeResult decoded = bech32::decode(str);
 
@@ -251,7 +308,8 @@ unsigned char Address::decode(const std::string& str) {
 	return network;
 }
 
-Scalar Address::challenge(const Scalar& m, const GroupElement& A, const GroupElement& H) const {
+template <unsigned Bits>
+ScalarT<Bits> AddressT<Bits>::challenge(const Scalar& m, const GroupElement& A, const GroupElement& H) const {
     Transcript transcript(LABEL_TRANSCRIPT_OWNERSHIP);
     transcript.add("G", this->params->get_G());
     transcript.add("F", this->params->get_F());
@@ -266,7 +324,8 @@ Scalar Address::challenge(const Scalar& m, const GroupElement& A, const GroupEle
 }
 
 
-void Address::prove_own(const Scalar& m,
+template <unsigned Bits>
+void AddressT<Bits>::prove_own(const Scalar& m,
                         const SpendKey& spend_key,
                         const IncomingViewKey& incomingViewKey,
                         OwnershipProof& proof) const {
@@ -296,7 +355,8 @@ void Address::prove_own(const Scalar& m,
     proof.t3 = c + x_sqr * (SparkUtils::hash_Q2(spend_key.get_s1(), i) + spend_key.get_s2());
 }
 
-bool Address::verify_own(const Scalar& m,
+template <unsigned Bits>
+bool AddressT<Bits>::verify_own(const Scalar& m,
                         OwnershipProof& proof) const {
     if (proof.A.isInfinity()) {
         throw std::invalid_argument("Bad Ownership Proof!");
@@ -315,5 +375,16 @@ bool Address::verify_own(const Scalar& m,
 
     return left == right;
 }
+
+template class SpendKeyT<256>;
+template class FullViewKeyT<256>;
+template class IncomingViewKeyT<256>;
+template class AddressT<256>;
+#ifdef HAVE_SECP384R1
+template class SpendKeyT<384>;
+template class FullViewKeyT<384>;
+template class IncomingViewKeyT<384>;
+template class AddressT<384>;
+#endif
 
 }

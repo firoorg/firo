@@ -1,7 +1,9 @@
-/* NIST P-384 keys, ECDSA and ECDH. All arithmetic modulo p and n is done by
- * s2n-bignum; OpenSSL provides only HMAC-SHA384 for the RFC 6979 nonces. */
+/* NIST P-384 keys, ECDSA, ECDH and low-level arithmetic. All arithmetic
+ * modulo p and n is done by s2n-bignum; OpenSSL provides only SHA-384 and
+ * HMAC-SHA384, for the RFC 6979 nonces and for hashing to the curve. */
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <openssl/crypto.h>
@@ -10,6 +12,7 @@
 #include <s2n-bignum.h>
 
 #include "../include/secp384r1.h"
+#include "../include/secp384r1_arith.h"
 
 #if defined(__x86_64__)
 #include <cpuid.h>
@@ -145,8 +148,7 @@ static void secp384r1_pubkey_save(secp384r1_pubkey *pubkey, const uint64_t x[6],
     bignum_tobebytes_6(pubkey->data + 48, y);
 }
 
-/* r = a * b mod n. */
-static void secp384r1_scalar_mul(uint64_t r[6], const uint64_t a[6], const uint64_t b[6])
+void secp384r1_scalar_mul(uint64_t r[6], const uint64_t a[6], const uint64_t b[6])
 {
     uint64_t t[12];
     S2N(bignum_mul_6_12)(t, a, b);
@@ -154,12 +156,34 @@ static void secp384r1_scalar_mul(uint64_t r[6], const uint64_t a[6], const uint6
     OPENSSL_cleanse(t, sizeof(t));
 }
 
-/* r = a^-1 mod n, for a in [1, n-1]. */
-static void secp384r1_scalar_inv(uint64_t r[6], const uint64_t a[6])
+void secp384r1_scalar_inverse(uint64_t r[6], const uint64_t a[6])
 {
-    uint64_t t[18];
-    bignum_modinv(6, r, a, secp384r1_n, t);
+    uint64_t t[18], z[6];
+    if (!bignum_nonzero_6(a)) {
+        memset(r, 0, 6 * sizeof(uint64_t));
+        return;
+    }
+    bignum_modinv(6, z, a, secp384r1_n, t);
+    memcpy(r, z, sizeof(z));
     OPENSSL_cleanse(t, sizeof(t));
+    OPENSSL_cleanse(z, sizeof(z));
+}
+
+/* Set x and y to the point whose x coordinate is in x48 and whose y has the
+ * given parity; 0 if x >= p or there is no such point. Variable time. */
+static int secp384r1_decompress(uint64_t x[6], uint64_t y[6], const unsigned char *x48, int odd)
+{
+    uint64_t rhs[6], root[6];
+    bignum_frombebytes_6(x, x48);
+    if (!bignum_lt(6, x, 6, secp384r1_p)) {
+        return 0;
+    }
+    secp384r1_curve_rhs(rhs, x);
+    if (!secp384r1_sqrt(root, rhs)) {
+        return 0;
+    }
+    bignum_optneg_p384(y, (root[0] ^ (uint64_t)odd) & 1, root);
+    return 1;
 }
 
 /* The RFC 6979 nonce generator for qlen = hlen = 384 bits. */
@@ -252,7 +276,7 @@ int secp384r1_ec_pubkey_create(secp384r1_pubkey *pubkey, const unsigned char *se
 
 int secp384r1_ec_pubkey_parse(secp384r1_pubkey *pubkey, const unsigned char *input, size_t inputlen)
 {
-    uint64_t x[6], y[6], root[6], rhs[6];
+    uint64_t x[6], y[6];
     memset(pubkey, 0, sizeof(*pubkey));
     if (inputlen == 97 && input[0] == 0x04) {
         bignum_frombebytes_6(x, input + 1);
@@ -261,16 +285,10 @@ int secp384r1_ec_pubkey_parse(secp384r1_pubkey *pubkey, const unsigned char *inp
             return 0;
         }
     } else if (inputlen == 49 && (input[0] == 0x02 || input[0] == 0x03)) {
-        bignum_frombebytes_6(x, input + 1);
-        if (!bignum_lt(6, x, 6, secp384r1_p)) {
-            return 0;
-        }
-        secp384r1_curve_rhs(rhs, x);
-        if (!secp384r1_sqrt(root, rhs)) {
-            return 0;
-        }
         /* The prefix gives the parity of y. */
-        bignum_optneg_p384(y, (root[0] ^ input[0]) & 1, root);
+        if (!secp384r1_decompress(x, y, input + 1, input[0] & 1)) {
+            return 0;
+        }
     } else {
         return 0;
     }
@@ -344,7 +362,7 @@ int secp384r1_ecdsa_sign(secp384r1_ecdsa_signature *sig, const unsigned char *ms
                 S2N(bignum_mul_6_12)(rd, r, d);
                 bignum_add(12, rd, 12, rd, 6, e);
                 S2N(bignum_mod_n384)(z, 12, rd);
-                secp384r1_scalar_inv(kinv, k);
+                secp384r1_scalar_inverse(kinv, k);
                 secp384r1_scalar_mul(s, z, kinv);
                 if (bignum_nonzero_6(r) && bignum_nonzero_6(s)) {
                     bignum_tobebytes_6(sig->data, r);
@@ -383,7 +401,7 @@ int secp384r1_ecdsa_verify(const secp384r1_ecdsa_signature *sig, const unsigned 
     bignum_frombebytes_6(h, msghash48);
     bignum_mod_n384_6(e, h);
     /* x(e/s * G + r/s * Q) mod n must equal r. */
-    secp384r1_scalar_inv(w, s);
+    secp384r1_scalar_inverse(w, s);
     secp384r1_scalar_mul(u1, e, w);
     secp384r1_scalar_mul(u2, r, w);
     secp384r1_to_jacobian(q, qx, qy);
@@ -413,4 +431,366 @@ int secp384r1_ecdh(unsigned char *output48, const secp384r1_pubkey *pubkey, cons
     OPENSSL_cleanse(x, sizeof(x));
     OPENSSL_cleanse(y, sizeof(y));
     return ret;
+}
+
+/* Low-level arithmetic, declared in secp384r1_arith.h. */
+
+int secp384r1_scalar_set_b48(uint64_t r[6], const unsigned char *in48)
+{
+    uint64_t x[6];
+    int overflow;
+    bignum_frombebytes_6(x, in48);
+    overflow = !bignum_lt(6, x, 6, secp384r1_n);
+    bignum_mod_n384_6(r, x);
+    OPENSSL_cleanse(x, sizeof(x));
+    return overflow;
+}
+
+void secp384r1_scalar_get_b48(unsigned char *out48, const uint64_t a[6])
+{
+    bignum_tobebytes_6(out48, a);
+}
+
+void secp384r1_scalar_set_u64(uint64_t r[6], uint64_t v)
+{
+    memset(r, 0, 6 * sizeof(uint64_t));
+    r[0] = v;
+}
+
+void secp384r1_scalar_add(uint64_t r[6], const uint64_t a[6], const uint64_t b[6])
+{
+    uint64_t t[6];
+    bignum_modadd(6, t, a, b, secp384r1_n);
+    memcpy(r, t, sizeof(t));
+}
+
+void secp384r1_scalar_negate(uint64_t r[6], const uint64_t a[6])
+{
+    static const uint64_t zero[6] = {0, 0, 0, 0, 0, 0};
+    uint64_t t[6];
+    bignum_modsub(6, t, zero, a, secp384r1_n);
+    memcpy(r, t, sizeof(t));
+}
+
+int secp384r1_scalar_is_zero(const uint64_t a[6])
+{
+    return !bignum_nonzero_6(a);
+}
+
+int secp384r1_scalar_eq(const uint64_t a[6], const uint64_t b[6])
+{
+    return (int)bignum_eq(6, a, 6, b);
+}
+
+/* The generator, from SEC 2. */
+static const unsigned char secp384r1_gx[48] = {
+    0xaa, 0x87, 0xca, 0x22, 0xbe, 0x8b, 0x05, 0x37, 0x8e, 0xb1, 0xc7, 0x1e,
+    0xf3, 0x20, 0xad, 0x74, 0x6e, 0x1d, 0x3b, 0x62, 0x8b, 0xa7, 0x9b, 0x98,
+    0x59, 0xf7, 0x41, 0xe0, 0x82, 0x54, 0x2a, 0x38, 0x55, 0x02, 0xf2, 0x5d,
+    0xbf, 0x55, 0x29, 0x6c, 0x3a, 0x54, 0x5e, 0x38, 0x72, 0x76, 0x0a, 0xb7};
+static const unsigned char secp384r1_gy[48] = {
+    0x36, 0x17, 0xde, 0x4a, 0x96, 0x26, 0x2c, 0x6f, 0x5d, 0x9e, 0x98, 0xbf,
+    0x92, 0x92, 0xdc, 0x29, 0xf8, 0xf4, 0x1d, 0xbd, 0x28, 0x9a, 0x14, 0x7c,
+    0xe9, 0xda, 0x31, 0x13, 0xb5, 0xf0, 0xb8, 0xc0, 0x0a, 0x60, 0xb1, 0xce,
+    0x1d, 0x7e, 0x81, 0x9d, 0x7a, 0x43, 0x1d, 0x7c, 0x90, 0xea, 0x0e, 0x5f};
+
+static int secp384r1_jac_is_infinity(const uint64_t a[18])
+{
+    uint64_t z[6];
+    bignum_mod_p384_6(z, a + 12);
+    return !bignum_nonzero_6(z);
+}
+
+/* 1 if two points, neither at infinity, are equal: X1 Z2^2 = X2 Z1^2 and
+ * Y1 Z2^3 = Y2 Z1^3. */
+static int secp384r1_jac_equal(const uint64_t a[18], const uint64_t b[18])
+{
+    uint64_t za2[6], zb2[6], za3[6], zb3[6], u1[6], u2[6], s1[6], s2[6];
+    S2N(bignum_montsqr_p384)(za2, a + 12);
+    S2N(bignum_montsqr_p384)(zb2, b + 12);
+    S2N(bignum_montmul_p384)(za3, za2, a + 12);
+    S2N(bignum_montmul_p384)(zb3, zb2, b + 12);
+    S2N(bignum_montmul_p384)(u1, a, zb2);
+    S2N(bignum_montmul_p384)(u2, b, za2);
+    S2N(bignum_montmul_p384)(s1, a + 6, zb3);
+    S2N(bignum_montmul_p384)(s2, b + 6, za3);
+    return bignum_eq(6, u1, 6, u2) && bignum_eq(6, s1, 6, s2);
+}
+
+void secp384r1_point_set_infinity(uint64_t r[18])
+{
+    memset(r, 0, 18 * sizeof(uint64_t));
+}
+
+void secp384r1_point_set_generator(uint64_t r[18])
+{
+    secp384r1_point_set_xy(r, secp384r1_gx, secp384r1_gy);
+}
+
+int secp384r1_point_is_infinity(const uint64_t a[18])
+{
+    return secp384r1_jac_is_infinity(a);
+}
+
+int secp384r1_point_is_valid(const uint64_t a[18])
+{
+    uint64_t x[6], y[6];
+    if (!secp384r1_to_affine(x, y, a)) {
+        return 1;
+    }
+    return secp384r1_on_curve(x, y);
+}
+
+void secp384r1_point_set_xy(uint64_t r[18], const unsigned char *x48, const unsigned char *y48)
+{
+    uint64_t x[6], y[6], xr[6], yr[6];
+    bignum_frombebytes_6(x, x48);
+    bignum_frombebytes_6(y, y48);
+    bignum_mod_p384_6(xr, x);
+    bignum_mod_p384_6(yr, y);
+    secp384r1_to_jacobian(r, xr, yr);
+}
+
+int secp384r1_point_set_xo(uint64_t r[18], const unsigned char *x48, int odd)
+{
+    uint64_t x[6], y[6];
+    if (!secp384r1_decompress(x, y, x48, odd != 0)) {
+        return 0;
+    }
+    secp384r1_to_jacobian(r, x, y);
+    return 1;
+}
+
+int secp384r1_point_get_xy(unsigned char *x48, unsigned char *y48, const uint64_t a[18])
+{
+    uint64_t x[6], y[6];
+    if (!secp384r1_to_affine(x, y, a)) {
+        return 0;
+    }
+    bignum_tobebytes_6(x48, x);
+    bignum_tobebytes_6(y48, y);
+    return 1;
+}
+
+void secp384r1_point_add(uint64_t r[18], const uint64_t a[18], const uint64_t b[18])
+{
+    uint64_t t[18];
+    /* p384_montjadd is proven correct for all inputs except two equal points. */
+    if (!secp384r1_jac_is_infinity(a) && !secp384r1_jac_is_infinity(b) && secp384r1_jac_equal(a, b)) {
+        S2N(p384_montjdouble)(t, a);
+    } else {
+        S2N(p384_montjadd)(t, a, b);
+    }
+    memcpy(r, t, sizeof(t));
+}
+
+void secp384r1_point_double(uint64_t r[18], const uint64_t a[18])
+{
+    uint64_t t[18];
+    S2N(p384_montjdouble)(t, a);
+    memcpy(r, t, sizeof(t));
+}
+
+void secp384r1_point_negate(uint64_t r[18], const uint64_t a[18])
+{
+    uint64_t t[18];
+    memcpy(t, a, sizeof(t));
+    bignum_neg_p384(t + 6, a + 6);
+    memcpy(r, t, sizeof(t));
+}
+
+void secp384r1_point_mul(uint64_t r[18], const uint64_t a[18], const uint64_t k[6])
+{
+    uint64_t t[18];
+    S2N(p384_montjscalarmul)(t, k, a);
+    memcpy(r, t, sizeof(t));
+    OPENSSL_cleanse(t, sizeof(t));
+}
+
+int secp384r1_point_eq(const uint64_t a[18], const uint64_t b[18])
+{
+    int ia = secp384r1_jac_is_infinity(a);
+    int ib = secp384r1_jac_is_infinity(b);
+    if (ia || ib) {
+        return ia && ib;
+    }
+    return secp384r1_jac_equal(a, b);
+}
+
+/* Bits pos to pos + width - 1 of a scalar, for pos < 384 and width < 64. */
+static size_t secp384r1_scalar_bits(const uint64_t k[6], unsigned pos, unsigned width)
+{
+    unsigned limb = pos / 64;
+    unsigned shift = pos % 64;
+    uint64_t v = k[limb] >> shift;
+    if (shift + width > 64 && limb < 5) {
+        v |= k[limb + 1] << (64 - shift);
+    }
+    return (size_t)(v & (((uint64_t)1 << width) - 1));
+}
+
+int secp384r1_point_multi_mul(uint64_t r[18], const uint64_t *points, const uint64_t *scalars, size_t n)
+{
+    /* Pippenger's bucket method, with windows of about log2(n) - 1 bits. */
+    unsigned c = 2;
+    unsigned w, i;
+    size_t nbuckets, b, j;
+    uint64_t acc[18], running[18], sum[18], *buckets;
+
+    while (c < 16 && ((size_t)1 << (c + 2)) <= n) {
+        ++c;
+    }
+    nbuckets = ((size_t)1 << c) - 1;
+    buckets = (uint64_t *)malloc(nbuckets * 18 * sizeof(uint64_t));
+    if (buckets == NULL) {
+        return 0;
+    }
+    secp384r1_point_set_infinity(acc);
+    for (w = (384 + c - 1) / c; w-- > 0;) {
+        for (i = 0; i < c; ++i) {
+            secp384r1_point_double(acc, acc);
+        }
+        for (b = 0; b < nbuckets; ++b) {
+            secp384r1_point_set_infinity(buckets + 18 * b);
+        }
+        for (j = 0; j < n; ++j) {
+            size_t d = secp384r1_scalar_bits(scalars + 6 * j, w * c, c);
+            if (d != 0) {
+                secp384r1_point_add(buckets + 18 * (d - 1), buckets + 18 * (d - 1), points + 18 * j);
+            }
+        }
+        /* sum = sum over d of d * bucket[d], as a sum of running sums. */
+        secp384r1_point_set_infinity(running);
+        secp384r1_point_set_infinity(sum);
+        for (b = nbuckets; b-- > 0;) {
+            secp384r1_point_add(running, running, buckets + 18 * b);
+            secp384r1_point_add(sum, sum, running);
+        }
+        secp384r1_point_add(acc, acc, sum);
+    }
+    free(buckets);
+    memcpy(r, acc, sizeof(acc));
+    return 1;
+}
+
+/* SHA-384 of the concatenation of count parts. */
+static int secp384r1_sha384(unsigned char out[48], const unsigned char *const *parts, const size_t *lens, size_t count)
+{
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    unsigned int len = 0;
+    size_t i;
+    int ok = ctx != NULL && EVP_DigestInit_ex(ctx, EVP_sha384(), NULL) == 1;
+    for (i = 0; ok && i < count; ++i) {
+        ok = EVP_DigestUpdate(ctx, parts[i], lens[i]) == 1;
+    }
+    ok = ok && EVP_DigestFinal_ex(ctx, out, &len) == 1 && len == 48;
+    EVP_MD_CTX_free(ctx);
+    return ok;
+}
+
+/* expand_message_xmd of RFC 9380 section 5.3.1 with SHA-384, for the 144
+ * bytes that make two field elements. */
+static int secp384r1_expand_message_xmd(unsigned char out[144], const unsigned char *msg, size_t msglen, const unsigned char *dst, size_t dstlen)
+{
+    static const unsigned char zpad[128] = {0};
+    static const unsigned char lib_zero[3] = {0, 144, 0}; /* I2OSP(144, 2) || I2OSP(0, 1) */
+    const unsigned char dstlen8 = (unsigned char)dstlen;
+    unsigned char b0[48], x[48], idx = 1;
+    int i;
+    {
+        const unsigned char *parts[] = {zpad, msg, lib_zero, dst, &dstlen8};
+        const size_t lens[] = {sizeof(zpad), msglen, sizeof(lib_zero), dstlen, 1};
+        if (!secp384r1_sha384(b0, parts, lens, 5)) {
+            return 0;
+        }
+    }
+    memcpy(x, b0, 48);
+    for (i = 0; i < 3; ++i) {
+        const unsigned char *parts[] = {x, &idx, dst, &dstlen8};
+        const size_t lens[] = {48, 1, dstlen, 1};
+        if (!secp384r1_sha384(out + 48 * i, parts, lens, 4)) {
+            return 0;
+        }
+        /* The next block hashes b0 XOR this one. */
+        for (int j = 0; j < 48; ++j) {
+            x[j] = (unsigned char)(b0[j] ^ out[48 * i + j]);
+        }
+        ++idx;
+    }
+    return 1;
+}
+
+/* The simplified SWU map of RFC 9380 section 6.6.2, with A = -3 and Z = -12. */
+static void secp384r1_map_to_curve(uint64_t x[6], uint64_t y[6], const uint64_t u[6])
+{
+    static const uint64_t one[6] = {1, 0, 0, 0, 0, 0};
+    static const uint64_t three[6] = {3, 0, 0, 0, 0, 0};
+    static const uint64_t twelve[6] = {12, 0, 0, 0, 0, 0};
+    uint64_t a[6], z[6], u2[6], zu2[6], zu2sq[6], den[6], tv1[6], t[6], t2[6], c[6], x1[6], x2[6], gx[6], root[6];
+
+    bignum_neg_p384(a, three);
+    bignum_neg_p384(z, twelve);
+    /* tv1 = 1 / (Z^2 u^4 + Z u^2), or 0 if that is 0 */
+    S2N(bignum_sqr_p384)(u2, u);
+    S2N(bignum_mul_p384)(zu2, z, u2);
+    S2N(bignum_sqr_p384)(zu2sq, zu2);
+    bignum_add_p384(den, zu2sq, zu2);
+    bignum_inv_p384(tv1, den);
+    if (bignum_nonzero_6(tv1)) {
+        /* x1 = (-B / A) (1 + tv1) */
+        bignum_inv_p384(t, a);
+        S2N(bignum_mul_p384)(t2, secp384r1_b, t);
+        bignum_neg_p384(c, t2);
+        bignum_add_p384(t, one, tv1);
+        S2N(bignum_mul_p384)(x1, c, t);
+    } else {
+        /* x1 = B / (Z A) */
+        S2N(bignum_mul_p384)(t, z, a);
+        bignum_inv_p384(t2, t);
+        S2N(bignum_mul_p384)(x1, secp384r1_b, t2);
+    }
+    secp384r1_curve_rhs(gx, x1);
+    if (secp384r1_sqrt(root, gx)) {
+        memcpy(x, x1, sizeof(x1));
+    } else {
+        /* Then Z u^2 x1 is on the curve. */
+        S2N(bignum_mul_p384)(x2, zu2, x1);
+        secp384r1_curve_rhs(gx, x2);
+        secp384r1_sqrt(root, gx);
+        memcpy(x, x2, sizeof(x2));
+    }
+    /* y takes the sign of u. */
+    bignum_optneg_p384(y, (root[0] ^ u[0]) & 1, root);
+}
+
+static uint64_t secp384r1_load_be64(const unsigned char *p)
+{
+    uint64_t v = 0;
+    int i;
+    for (i = 0; i < 8; ++i) {
+        v = (v << 8) | p[i];
+    }
+    return v;
+}
+
+int secp384r1_hash_to_curve(uint64_t r[18], const unsigned char *msg, size_t msglen, const unsigned char *dst, size_t dstlen)
+{
+    unsigned char uniform[144];
+    uint64_t wide[9], u[6], x[6], y[6], q[2][18];
+    int i, j;
+    if (dstlen > 255 || !secp384r1_expand_message_xmd(uniform, msg, msglen, dst, dstlen)) {
+        return 0;
+    }
+    for (i = 0; i < 2; ++i) {
+        /* u = OS2IP(72 bytes) mod p */
+        for (j = 0; j < 9; ++j) {
+            wide[j] = secp384r1_load_be64(uniform + 72 * i + 8 * (8 - j));
+        }
+        S2N(bignum_mod_p384)(u, 9, wide);
+        secp384r1_map_to_curve(x, y, u);
+        secp384r1_to_jacobian(q[i], x, y);
+    }
+    /* The cofactor of P-384 is 1. */
+    secp384r1_point_add(r, q[0], q[1]);
+    return 1;
 }

@@ -18,7 +18,10 @@ using namespace secp_primitives;
 const char COIN_TYPE_MINT = 0;
 const char COIN_TYPE_SPEND = 1;
 
-struct IdentifiedCoinData {
+template <unsigned Bits>
+struct IdentifiedCoinDataT {
+	using Scalar = ScalarT<Bits>;
+
 	uint64_t i; // diversifier
 	std::vector<unsigned char> d; // encrypted diversifier
 	uint64_t v; // value
@@ -26,13 +29,24 @@ struct IdentifiedCoinData {
 	std::string memo; // memo
 };
 
-struct RecoveredCoinData {
+using IdentifiedCoinData = IdentifiedCoinDataT<256>;
+
+template <unsigned Bits>
+struct RecoveredCoinDataT {
+	using Scalar = ScalarT<Bits>;
+	using GroupElement = GroupElementT<Bits>;
+
 	Scalar s; // serial
 	GroupElement T; // tag
 };
 
+using RecoveredCoinData = RecoveredCoinDataT<256>;
+
 // Data to be encrypted for the recipient of a coin generated in a mint transaction
-struct MintCoinRecipientData {
+template <unsigned Bits>
+struct MintCoinRecipientDataT {
+	using Scalar = ScalarT<Bits>;
+
 	std::vector<unsigned char> d; // encrypted diversifier
 	Scalar k; // nonce
 	std::string padded_memo; // padded memo with prepended one-byte length
@@ -47,8 +61,13 @@ struct MintCoinRecipientData {
     }
 };
 
+using MintCoinRecipientData = MintCoinRecipientDataT<256>;
+
 // Data to be encrypted for the recipient of a coin generated in a spend transaction
-struct SpendCoinRecipientData {
+template <unsigned Bits>
+struct SpendCoinRecipientDataT {
+	using Scalar = ScalarT<Bits>;
+
 	uint64_t v; // value
 	std::vector<unsigned char> d; // encrypted diversifier
 	Scalar k; // nonce
@@ -65,11 +84,26 @@ struct SpendCoinRecipientData {
     }
 };
 
-class Coin {
+using SpendCoinRecipientData = SpendCoinRecipientDataT<256>;
+
+template <unsigned Bits>
+class CoinT {
 public:
-	Coin();
-    Coin(const Params* params);
-	Coin(
+	using Scalar = ScalarT<Bits>;
+	using GroupElement = GroupElementT<Bits>;
+	using Params = ParamsT<Bits>;
+	using Address = AddressT<Bits>;
+	using IncomingViewKey = IncomingViewKeyT<Bits>;
+	using FullViewKey = FullViewKeyT<Bits>;
+	using IdentifiedCoinData = IdentifiedCoinDataT<Bits>;
+	using RecoveredCoinData = RecoveredCoinDataT<Bits>;
+	using MintCoinRecipientData = MintCoinRecipientDataT<Bits>;
+	using SpendCoinRecipientData = SpendCoinRecipientDataT<Bits>;
+	using SparkUtils = SparkUtilsT<Bits>;
+
+	CoinT();
+    CoinT(const Params* params);
+	CoinT(
 		const Params* params,
 		const char type,
 		const Scalar& k,
@@ -87,8 +121,8 @@ public:
 
     static std::size_t memoryRequired();
 
-    bool operator==(const Coin& other) const;
-    bool operator!=(const Coin& other) const;
+    bool operator==(const CoinT& other) const;
+    bool operator!=(const CoinT& other) const;
 
     // type and v are not included in hash
     uint256 getHash() const;
@@ -125,12 +159,12 @@ public:
 		// For spend coins: encoded value, encrypted diversifier (with size), encoded nonce, padded memo (with size), unpadded memo length
 		READWRITE(r_);
 		if (ser_action.ForRead()) {
-			this->params = spark::Params::get_default();
+			this->params = Params::get_default();
 		}
-		if (type == COIN_TYPE_MINT && r_.ciphertext.size() != (1 + AES_BLOCKSIZE) + SCALAR_ENCODING + (1 + params->get_memo_bytes() + 1)) {
+		if (type == COIN_TYPE_MINT && r_.ciphertext.size() != (1 + AES_BLOCKSIZE) + Scalar::memoryRequired() + (1 + params->get_memo_bytes() + 1)) {
 			throw std::invalid_argument("Cannot deserialize mint coin due to bad encrypted data");
 		}
-		if (type == COIN_TYPE_SPEND && r_.ciphertext.size() != 8 + (1 + AES_BLOCKSIZE) + SCALAR_ENCODING + (1 + params->get_memo_bytes() + 1)) {
+		if (type == COIN_TYPE_SPEND && r_.ciphertext.size() != 8 + (1 + AES_BLOCKSIZE) + Scalar::memoryRequired() + (1 + params->get_memo_bytes() + 1)) {
 			throw std::invalid_argument("Cannot deserialize spend coin due to bad encrypted data");
 		}
 
@@ -139,6 +173,8 @@ public:
 		}
 	}
 };
+
+using Coin = CoinT<256>;
 
 } // namespace spark
 

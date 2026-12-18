@@ -44,9 +44,12 @@ std::vector<unsigned char> Hash::finalize() {
 }
 
 // Finalize the hash function to a scalar
-Scalar Hash::finalize_scalar() {
+template <unsigned Bits>
+ScalarT<Bits> Hash::finalize_scalar() {
+    using Scalar = ScalarT<Bits>;
+
     // Ensure we can properly populate a scalar
-    if (cmp::less(EVP_MD_size(EVP_sha512()), SCALAR_ENCODING)) {
+    if (cmp::less(EVP_MD_size(EVP_sha512()), Scalar::memoryRequired())) {
         throw std::runtime_error("Bad hash size!");
     }
 
@@ -90,9 +93,10 @@ Scalar Hash::finalize_scalar() {
 }
 
 // Finalize the hash function to a group element
-GroupElement Hash::finalize_group() {
-	const int GROUP_ENCODING = 34;
-	const unsigned char ZERO = 0;
+template <unsigned Bits>
+GroupElementT<Bits> Hash::finalize_group() {
+	using GroupElement = GroupElementT<Bits>;
+	const int GROUP_ENCODING = GroupElement::serialize_size;
 
     // Ensure we can properly populate a 
     if (EVP_MD_size(EVP_sha512()) < GROUP_ENCODING) {
@@ -123,13 +127,9 @@ GroupElement Hash::finalize_group() {
         unsigned int TEMP; // We already know the digest length!
         EVP_DigestFinal_ex(state_finalize, hash.data(), &TEMP);
 
-        // Assemble the serialized input:
-		//	bytes 0..31: x coordinate
-		//	byte 32: even/odd
-		//	byte 33: zero (this point is not infinity)
+        // Assemble the serialized input
 		unsigned char candidate_bytes[GROUP_ENCODING];
-		memcpy(candidate_bytes, hash.data(), 33);
-		memcpy(candidate_bytes + 33, &ZERO, 1);
+		group_encoding_from_hash<Bits>(hash.data(), candidate_bytes);
         GroupElement candidate;
         try {
             candidate.deserialize(candidate_bytes);
@@ -149,6 +149,13 @@ GroupElement Hash::finalize_group() {
         }
     }
 }
+
+template ScalarT<256> Hash::finalize_scalar<256>();
+template GroupElementT<256> Hash::finalize_group<256>();
+#ifdef HAVE_SECP384R1
+template ScalarT<384> Hash::finalize_scalar<384>();
+template GroupElementT<384> Hash::finalize_group<384>();
+#endif
 
 // Include a serialized size in the hash function
 void Hash::include_size(std::size_t size) {

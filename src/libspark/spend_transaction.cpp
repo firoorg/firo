@@ -3,7 +3,8 @@
 namespace spark {
 
 // Generate a spend transaction that consumes existing coins and generates new ones
-SpendTransaction::SpendTransaction(
+template <unsigned Bits>
+SpendTransactionT<Bits>::SpendTransactionT(
         const Params* params,
         SpendTransactionVersion version,
         std::size_t expected_output_count) :
@@ -19,7 +20,8 @@ SpendTransaction::SpendTransaction(
 	}
 }
 
-SpendTransaction::SpendTransaction(
+template <unsigned Bits>
+SpendTransactionT<Bits>::SpendTransactionT(
 	const Params* params,
 	const FullViewKey& full_view_key,
 	const SpendKey& spend_key,
@@ -273,7 +275,8 @@ SpendTransaction::SpendTransaction(
 	}
 }
 
-ChaumV2Context SpendTransaction::GetChaumV2Context(
+template <unsigned Bits>
+ChaumV2Context SpendTransactionT<Bits>::GetChaumV2Context(
         const std::vector<Coin>& out_coins,
         uint64_t fee,
         uint64_t transparent_value,
@@ -304,31 +307,37 @@ ChaumV2Context SpendTransaction::GetChaumV2Context(
     return context;
 }
 
-uint64_t SpendTransaction::getFee() {
+template <unsigned Bits>
+uint64_t SpendTransactionT<Bits>::getFee() {
     return f;
 }
 
-const std::vector<GroupElement>& SpendTransaction::getUsedLTags() const {
+template <unsigned Bits>
+const std::vector<GroupElementT<Bits>>& SpendTransactionT<Bits>::getUsedLTags() const {
     return T;
 }
 
-const std::vector<uint64_t>& SpendTransaction::getCoinGroupIds() {
+template <unsigned Bits>
+const std::vector<uint64_t>& SpendTransactionT<Bits>::getCoinGroupIds() {
     return cover_set_ids;
 }
 
-const std::vector<Coin>& SpendTransaction::getOutCoins() {
+template <unsigned Bits>
+const std::vector<CoinT<Bits>>& SpendTransactionT<Bits>::getOutCoins() {
     return out_coins;
 }
 
 // Convenience wrapper for verifying a single spend transaction
-bool SpendTransaction::verify(
+template <unsigned Bits>
+bool SpendTransactionT<Bits>::verify(
         const SpendTransaction& transaction,
         const std::unordered_map<uint64_t, std::vector<Coin>>& cover_sets) {
 	std::vector<SpendTransaction> transactions = { transaction };
 	return verify(transaction.params, transactions, cover_sets);
 }
 
-bool SpendTransaction::verifyHistorical(
+template <unsigned Bits>
+bool SpendTransactionT<Bits>::verifyHistorical(
         const SpendTransaction& transaction,
         const std::unordered_map<uint64_t, std::vector<Coin>>& cover_sets) {
 	if (transaction.version != SpendTransactionVersion::V1) {
@@ -338,7 +347,8 @@ bool SpendTransaction::verifyHistorical(
 	return verifyHistorical(transaction.params, transactions, cover_sets);
 }
 
-bool SpendTransaction::verify(
+template <unsigned Bits>
+bool SpendTransactionT<Bits>::verify(
         const Params* params,
         const std::vector<SpendTransaction>& transactions,
         const std::unordered_map<uint64_t, std::vector<Coin>>& cover_sets) {
@@ -353,14 +363,16 @@ bool SpendTransaction::verify(
 	return verify(params, transactions, provider, true);
 }
 
-bool SpendTransaction::verify(
+template <unsigned Bits>
+bool SpendTransactionT<Bits>::verify(
         const Params* params,
         const std::vector<SpendTransaction>& transactions,
         const CoverSetProvider& cover_set_provider) {
 	return verify(params, transactions, cover_set_provider, true);
 }
 
-bool SpendTransaction::verifyHistorical(
+template <unsigned Bits>
+bool SpendTransactionT<Bits>::verifyHistorical(
         const Params* params,
         const std::vector<SpendTransaction>& transactions,
         const std::unordered_map<uint64_t, std::vector<Coin>>& cover_sets) {
@@ -380,7 +392,8 @@ bool SpendTransaction::verifyHistorical(
 	return verify(params, transactions, provider, false);
 }
 
-bool SpendTransaction::verifyHistorical(
+template <unsigned Bits>
+bool SpendTransactionT<Bits>::verifyHistorical(
         const Params* params,
         const std::vector<SpendTransaction>& transactions,
         const CoverSetProvider& cover_set_provider) {
@@ -395,7 +408,8 @@ bool SpendTransaction::verifyHistorical(
 // Determine if a set of spend transactions is collectively valid
 // NOTE: This assumes that the relationship between a `cover_set_id` and the provided `cover_set` is already valid and canonical!
 // NOTE: This assumes that validity criteria relating to chain context have been externally checked!
-bool SpendTransaction::verify(
+template <unsigned Bits>
+bool SpendTransactionT<Bits>::verify(
         const Params* params,
         const std::vector<SpendTransaction>& transactions,
         const CoverSetProvider& cover_set_provider,
@@ -606,7 +620,8 @@ bool SpendTransaction::verify(
 // Its value is then used as part of the binding hash, which a limited signer can verify as part of the signing process
 // 
 // Note that transparent components of the transaction are bound into `cover_set_representation`, so they don't appear separately.
-std::vector<unsigned char> SpendTransaction::hash_bind_inner(
+template <unsigned Bits>
+std::vector<unsigned char> SpendTransactionT<Bits>::hash_bind_inner(
 	const std::map<uint64_t, std::vector<unsigned char>>& cover_set_representations,
 	const std::vector<GroupElement>& S1,
 	const std::vector<GroupElement>& C1,
@@ -631,7 +646,8 @@ std::vector<unsigned char> SpendTransaction::hash_bind_inner(
 
 // Hash-to-scalar function H_bind
 // This function must accept pre-hashed data from `H_bind_inner` intended to correspond to the signing operation
-Scalar SpendTransaction::hash_bind(
+template <unsigned Bits>
+ScalarT<Bits> SpendTransactionT<Bits>::hash_bind(
 	const std::vector<unsigned char> hash_bind_inner,
     const std::vector<Coin>& out_coins,
     const uint64_t f_
@@ -643,15 +659,22 @@ Scalar SpendTransaction::hash_bind(
 	stream << f_;
 	hash.include(stream);
 
-    return hash.finalize_scalar();
+    return hash.finalize_scalar<Bits>();
 }
 
-void SpendTransaction::setBlockHashes(const std::map<uint64_t, uint256>& idAndHashes) {
+template <unsigned Bits>
+void SpendTransactionT<Bits>::setBlockHashes(const std::map<uint64_t, uint256>& idAndHashes) {
     set_id_blockHash = idAndHashes;
 }
 
-const std::map<uint64_t, uint256>& SpendTransaction::getBlockHashes() {
+template <unsigned Bits>
+const std::map<uint64_t, uint256>& SpendTransactionT<Bits>::getBlockHashes() {
     return set_id_blockHash;
 }
+
+template class SpendTransactionT<256>;
+#ifdef HAVE_SECP384R1
+template class SpendTransactionT<384>;
+#endif
 
 }

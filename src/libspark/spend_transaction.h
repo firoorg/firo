@@ -25,7 +25,11 @@ using namespace secp_primitives;
 // To support efficient batching, we track which set each spend references
 // If spends share a `cover_set_id`, we assume the corresponding `cover_set` vectors have a subset relationship
 // This relationship _must_ be checked elsewhere, as we simply use the largest `cover_set` for each `cover_set_id`!
-struct InputCoinData {
+template <unsigned Bits>
+struct InputCoinDataT {
+	using Scalar = ScalarT<Bits>;
+	using GroupElement = GroupElementT<Bits>;
+
 	uint64_t cover_set_id; // an identifier for the monotonically-growing set of which `cover_set` is a subset
     std::size_t index; // index of the coin in the cover set
 	Scalar s; // serial number
@@ -34,16 +38,23 @@ struct InputCoinData {
 	Scalar k; // nonce
 };
 
+using InputCoinData = InputCoinDataT<256>;
+
 struct CoverSetData {
     std::size_t cover_set_size; // set of coins used as a cover set for the spend
     std::vector<unsigned char> cover_set_representation; // a unique representation for the ordered elements of the partial `cover_set` used in the spend
 };
 
-struct OutputCoinData {
+template <unsigned Bits>
+struct OutputCoinDataT {
+	using Address = AddressT<Bits>;
+
 	Address address;
 	uint64_t v;
 	std::string memo;
 };
+
+using OutputCoinData = OutputCoinDataT<256>;
 
 enum class SpendTransactionVersion : uint8_t {
     V1 = 1,
@@ -52,8 +63,29 @@ enum class SpendTransactionVersion : uint8_t {
 
 static constexpr std::size_t MAX_SPARK_V2_OUTPUTS = 16;
 
-class SpendTransaction {
+template <unsigned Bits>
+class SpendTransactionT {
 public:
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+    using SpendTransaction = SpendTransactionT<Bits>;
+    using Params = ParamsT<Bits>;
+    using Coin = CoinT<Bits>;
+    using SpendKey = SpendKeyT<Bits>;
+    using FullViewKey = FullViewKeyT<Bits>;
+    using InputCoinData = InputCoinDataT<Bits>;
+    using OutputCoinData = OutputCoinDataT<Bits>;
+    using GrootleProof = GrootleProofT<Bits>;
+    using SchnorrProof = SchnorrProofT<Bits>;
+    using BPPlusProof = BPPlusProofT<Bits>;
+    using ChaumProofV1 = ChaumProofV1T<Bits>;
+    using ChaumProofV2 = ChaumProofV2T<Bits>;
+    using Grootle = GrootleT<Bits>;
+    using BPPlus = BPPlusT<Bits>;
+    using Chaum = ChaumT<Bits>;
+    using Schnorr = SchnorrT<Bits>;
+    using SparkUtils = SparkUtilsT<Bits>;
+
     /**
      * Supplies the cover set for a group id. The returned reference remains
      * valid only until the next provider call, matching
@@ -62,12 +94,12 @@ public:
     using CoverSetProvider = std::function<
         const std::vector<Coin>&(uint64_t)>;
 
-    SpendTransaction(
+    SpendTransactionT(
         const Params* params,
         SpendTransactionVersion version = SpendTransactionVersion::V1,
         std::size_t expected_output_count = 0);
 
-	SpendTransaction(
+	SpendTransactionT(
 		const Params* params,
 		const FullViewKey& full_view_key,
 		const SpendKey& spend_key,
@@ -346,6 +378,8 @@ private:
 	SchnorrProof balance_proof;
 	BPPlusProof range_proof;
 };
+
+using SpendTransaction = SpendTransactionT<256>;
 
 }
 
