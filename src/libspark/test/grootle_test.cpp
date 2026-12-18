@@ -156,8 +156,7 @@ BOOST_AUTO_TEST_CASE(invalid_batch)
         // Prepare random data in place of Merkle root
         Scalar temp;
         temp.randomize();
-        std::vector<unsigned char> root;
-        root.reserve(SCALAR_ENCODING);
+        std::vector<unsigned char> root(SCALAR_ENCODING);
         temp.serialize(root.data());
         roots.emplace_back(root);
     }
@@ -183,15 +182,19 @@ BOOST_AUTO_TEST_CASE(invalid_batch)
         );
     }
 
-    BOOST_CHECK(grootle.verify(S, S1, V, V1, roots, sizes, proofs));
+    BOOST_REQUIRE(grootle.verify(S, S1, V, V1, roots, sizes, proofs));
 
-    // Add an invalid proof
+    // A missing root must fail the batch shape check.
     proofs.emplace_back(proofs.back());
     S1.emplace_back(S1.back());
     V1.emplace_back(V1.back());
-    S1.back().randomize();
     sizes.emplace_back(sizes.back());
+    BOOST_CHECK(!grootle.verify(S, S1, V, V1, roots, sizes, proofs));
 
+    // Restore a valid batch before changing only the last proof's offset.
+    roots.emplace_back(roots.back());
+    BOOST_REQUIRE(grootle.verify(S, S1, V, V1, roots, sizes, proofs));
+    S1.back() += H;
     BOOST_CHECK(!grootle.verify(S, S1, V, V1, roots, sizes, proofs));
 }
 
