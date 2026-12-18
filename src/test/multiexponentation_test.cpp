@@ -32,11 +32,10 @@ BOOST_AUTO_TEST_CASE(multiexponentation_test)
         secp_primitives::GroupElement result = multiexponent.get_multiple();
 
         BOOST_CHECK_EQUAL(r,result);
-        BOOST_CHECK_EQUAL(r, multiexponent.get_multiple_public());
     }
 }
 
-BOOST_AUTO_TEST_CASE(multiexponentation_public_identities)
+BOOST_AUTO_TEST_CASE(multiexponentation_identities)
 {
     using secp_primitives::GroupElement;
     using secp_primitives::MultiExponent;
@@ -44,7 +43,7 @@ BOOST_AUTO_TEST_CASE(multiexponentation_public_identities)
 
     std::vector<GroupElement> points(256);
     std::vector<Scalar> scalars(points.size(), Scalar(1));
-    BOOST_CHECK(MultiExponent(points, scalars).get_multiple_public().isInfinity());
+    BOOST_CHECK(MultiExponent(points, scalars).get_multiple().isInfinity());
 
     GroupElement point;
     point.randomize();
@@ -52,10 +51,10 @@ BOOST_AUTO_TEST_CASE(multiexponentation_public_identities)
     points[19] = point;
     scalars[19] = Scalar();
     points.back() = points[1].inverse();
-    BOOST_CHECK(MultiExponent(points, scalars).get_multiple_public().isInfinity());
+    BOOST_CHECK(MultiExponent(points, scalars).get_multiple().isInfinity());
 
     scalars[1] = Scalar(2);
-    BOOST_CHECK_EQUAL(MultiExponent(points, scalars).get_multiple_public(), points[1]);
+    BOOST_CHECK_EQUAL(MultiExponent(points, scalars).get_multiple(), points[1]);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

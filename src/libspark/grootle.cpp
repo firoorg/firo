@@ -564,8 +564,8 @@ bool Grootle::verify(
 
     // The same binding weight applies to every V. Multiply their weighted
     // sum once instead of computing S[i] + bind_weight * V[i] for each row.
-    GroupElement result = secp_primitives::MultiExponent(points, scalars).get_multiple_public();
-    result += secp_primitives::MultiExponent(V, commit_scalars).get_multiple_public() * bind_weight;
+    GroupElement result = secp_primitives::MultiExponent(points, scalars).get_multiple();
+    result += secp_primitives::MultiExponent(V, commit_scalars).get_multiple() * bind_weight;
     return result.isInfinity();
 }
 
