@@ -141,6 +141,10 @@ set_target_properties(secp256k1 PROPERTIES
 )
 string(APPEND CMAKE_C_COMPILE_OBJECT " ${APPEND_CPPFLAGS} ${APPEND_CFLAGS}")
 
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+  add_subdirectory(secp384r1)
+endif()
+
 add_library(bitcoin_consensus STATIC EXCLUDE_FROM_ALL
   ${CMAKE_CURRENT_SOURCE_DIR}/amount.h
   ${CMAKE_CURRENT_SOURCE_DIR}/arith_uint256.cpp
