@@ -2,6 +2,7 @@
 #define FIRO_LIBSPARK_BPPLUS_H
 
 #include "bpplus_proof.h"
+#include "transcript.h"
 #include <secp256k1/include/MultiExponent.h>
 
 namespace spark {
@@ -9,9 +10,16 @@ namespace spark {
 std::size_t log2(std::size_t n);
 bool is_nonzero_power_of_2(std::size_t n);
 
-class BPPlus {
+template <unsigned Bits>
+class BPPlusT {
 public:
-    BPPlus(
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+    using BPPlusProof = BPPlusProofT<Bits>;
+    using MultiExponent = MultiExponentT<Bits>;
+    using Transcript = TranscriptT<Bits>;
+
+    BPPlusT(
         const GroupElement& G,
         const GroupElement& H,
         const std::vector<GroupElement>& Gi,
@@ -30,6 +38,8 @@ private:
     std::size_t N;
     Scalar TWO_N_MINUS_ONE;
 };
+
+using BPPlus = BPPlusT<256>;
 
 }
 

@@ -5,8 +5,12 @@
 
 namespace spark {
     
-class BPPlusProof{
+template <unsigned Bits>
+class BPPlusProofT{
 public:
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+
 
     static inline int int_log2(std::size_t number) {
         assert(number != 0);
@@ -39,6 +43,8 @@ public:
     Scalar r1, s1, d1;
     std::vector<GroupElement> L, R;
 };
+
+using BPPlusProof = BPPlusProofT<256>;
 }
 
 #endif

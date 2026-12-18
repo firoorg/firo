@@ -70,6 +70,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
     ${CMAKE_CURRENT_SOURCE_DIR}/cpp/Scalar384.cpp
   )
   target_link_libraries(secp256k1pp PUBLIC secp384r1 OpenSSL::Crypto)
+  target_compile_definitions(secp256k1pp PUBLIC HAVE_SECP384R1=1)
 endif()
 
 add_library(secp256k1_asm INTERFACE)

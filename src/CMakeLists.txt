@@ -363,6 +363,7 @@ target_link_libraries(firo_node
     bitcoin_common
     bitcoin_util
     secp256k1
+    secp256k1pp
     $<$<BOOL:${WITH_ZMQ}>:firo_zmq>
     leveldb
     univalue

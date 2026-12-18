@@ -2,11 +2,13 @@
 
 namespace spark {
 
-MintTransaction::MintTransaction(const Params* params) {
+template <unsigned Bits>
+MintTransactionT<Bits>::MintTransactionT(const Params* params) {
     this->params = params;
 }
 
-MintTransaction::MintTransaction(
+template <unsigned Bits>
+MintTransactionT<Bits>::MintTransactionT(
 	const Params* params,
 	const std::vector<MintedCoinData>& outputs,
 	const std::vector<unsigned char>& serial_context,
@@ -44,8 +46,8 @@ MintTransaction::MintTransaction(
         } else {
             Coin coin(params);
             coin.type = 0;
-            coin.r_.ciphertext.resize(82); // max possible size
-            coin.r_.key_commitment.resize(32);
+            coin.r_.ciphertext.resize((1 + AES_BLOCKSIZE) + Scalar::memoryRequired() + (1 + params->get_memo_bytes() + 1)); // max possible size
+            coin.r_.key_commitment.resize(AEAD_COMMIT_SIZE);
             coin.r_.tag.resize(16);
             coin.v = 0;
             this->coins.emplace_back(coin);
@@ -59,7 +61,8 @@ MintTransaction::MintTransaction(
         value_proof = SchnorrProof();
 }
 
-bool MintTransaction::verify() {
+template <unsigned Bits>
+bool MintTransactionT<Bits>::verify() {
 	// Verify the value proof
 	Schnorr schnorr(this->params->get_H());
 	std::vector<GroupElement> value_statement;
@@ -71,7 +74,8 @@ bool MintTransaction::verify() {
 	return schnorr.verify(value_statement, this->value_proof);
 }
 
-std::vector<CDataStream> MintTransaction::getMintedCoinsSerialized() {
+template <unsigned Bits>
+std::vector<CDataStream> MintTransactionT<Bits>::getMintedCoinsSerialized() {
     std::vector<CDataStream> serializedCoins;
     bool first = true;
     for (const auto& coin : coins) {
@@ -86,7 +90,8 @@ std::vector<CDataStream> MintTransaction::getMintedCoinsSerialized() {
     return serializedCoins;
 }
 
-void MintTransaction::setMintTransaction(std::vector<CDataStream>& serializedCoins) {
+template <unsigned Bits>
+void MintTransactionT<Bits>::setMintTransaction(std::vector<CDataStream>& serializedCoins) {
     bool first = true;
     coins.reserve(serializedCoins.size());
     FIRO_UNUSED size_t i = 0;
@@ -102,9 +107,15 @@ void MintTransaction::setMintTransaction(std::vector<CDataStream>& serializedCoi
     }
 }
 
-void MintTransaction::getCoins(std::vector<Coin>& coins_) {
+template <unsigned Bits>
+void MintTransactionT<Bits>::getCoins(std::vector<Coin>& coins_) {
     coins_.insert(coins_.end(), coins.begin(), coins.end());
 }
 
+
+template class MintTransactionT<256>;
+#ifdef HAVE_SECP384R1
+template class MintTransactionT<384>;
+#endif
 
 } // namespace spark

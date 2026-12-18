@@ -5,8 +5,12 @@
 
 namespace spark {
 
-class GrootleProof {
+template <unsigned Bits>
+class GrootleProofT {
 public:
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+
 
     inline std::size_t memoryRequired() const {
         return 2*GroupElement::memoryRequired() + X.size()*GroupElement::memoryRequired() + X1.size()*GroupElement::memoryRequired() + f.size()*Scalar::memoryRequired() + 3*Scalar::memoryRequired();
@@ -39,6 +43,8 @@ public:
     Scalar zS;
     Scalar zV;
 };
+
+using GrootleProof = GrootleProofT<256>;
 
 }
 

@@ -34,8 +34,10 @@ struct AEADEncryptedData {
 
 class AEAD {
 public:
-	static AEADEncryptedData encrypt(const GroupElement& prekey, const std::string additional_data, CDataStream& data);
-	static CDataStream decrypt_and_verify(const GroupElement& prekey, const std::string associated_data, AEADEncryptedData& data);
+	template <unsigned Bits>
+	static AEADEncryptedData encrypt(const GroupElementT<Bits>& prekey, const std::string additional_data, CDataStream& data);
+	template <unsigned Bits>
+	static CDataStream decrypt_and_verify(const GroupElementT<Bits>& prekey, const std::string associated_data, AEADEncryptedData& data);
 };
 
 }

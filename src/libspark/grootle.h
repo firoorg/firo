@@ -5,15 +5,23 @@
 #include <random>
 
 #include "grootle_proof.h"
+#include "transcript.h"
 #include <secp256k1/include/MultiExponent.h>
 #include "util.h"
 
 namespace spark {
 
-class Grootle {
+template <unsigned Bits>
+class GrootleT {
 
 public:
-    Grootle(
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+    using GrootleProof = GrootleProofT<Bits>;
+    using MultiExponent = MultiExponentT<Bits>;
+    using Transcript = TranscriptT<Bits>;
+
+    GrootleT(
         const GroupElement& H,
         const std::vector<GroupElement>& Gi,
         const std::vector<GroupElement>& Hi,
@@ -52,6 +60,8 @@ private:
     std::size_t n;
     std::size_t m;
 };
+
+using Grootle = GrootleT<256>;
 
 }
 

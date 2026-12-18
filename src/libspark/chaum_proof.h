@@ -9,8 +9,12 @@ static constexpr std::size_t MAX_CHAUM_V2_INPUTS = 100;
 
 // Historical, deployed proof layout. Its serialization is consensus data and
 // must remain byte-for-byte stable for old blocks.
-class ChaumProofV1 {
+template <unsigned Bits>
+class ChaumProofV1T {
 public:
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+
     inline std::size_t memoryRequired() const {
         return GroupElement::memoryRequired() + A2.size()*GroupElement::memoryRequired() + t1.size()*Scalar::memoryRequired() + 2*Scalar::memoryRequired();
     }
@@ -32,10 +36,16 @@ public:
     Scalar t2, t3;
 };
 
+using ChaumProofV1 = ChaumProofV1T<256>;
+
 // Version 2 preserves independent commitments and responses for each
 // statement.
-class ChaumProofV2 {
+template <unsigned Bits>
+class ChaumProofV2T {
 public:
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+
     inline std::size_t memoryRequired() const {
         return (A1.size() + A2.size())*GroupElement::memoryRequired()
             + (t1.size() + t2.size() + t3.size())*Scalar::memoryRequired();
@@ -55,6 +65,8 @@ public:
     std::vector<GroupElement> A1, A2;
     std::vector<Scalar> t1, t2, t3;
 };
+
+using ChaumProofV2 = ChaumProofV2T<256>;
 }
 
 #endif

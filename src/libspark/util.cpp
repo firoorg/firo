@@ -5,7 +5,8 @@ namespace spark {
 using namespace secp_primitives;
 
 // Encrypt a diversifier using AES-256
-std::vector<unsigned char> SparkUtils::diversifier_encrypt(const std::vector<unsigned char>& key, const uint64_t i) {
+template <unsigned Bits>
+std::vector<unsigned char> SparkUtilsT<Bits>::diversifier_encrypt(const std::vector<unsigned char>& key, const uint64_t i) {
     // Serialize the diversifier
     CDataStream i_stream(SER_NETWORK, PROTOCOL_VERSION);
     i_stream << i;
@@ -31,7 +32,8 @@ std::vector<unsigned char> SparkUtils::diversifier_encrypt(const std::vector<uns
 }
 
 // Decrypt a diversifier using AES-256
-uint64_t SparkUtils::diversifier_decrypt(const std::vector<unsigned char>& key, const std::vector<unsigned char>& d) {
+template <unsigned Bits>
+uint64_t SparkUtilsT<Bits>::diversifier_decrypt(const std::vector<unsigned char>& key, const std::vector<unsigned char>& d) {
     // Assert proper sizes
     if (key.size() != AES256_KEYSIZE) {
         throw std::invalid_argument("Bad diversifier decryption key size");
@@ -62,9 +64,9 @@ uint64_t SparkUtils::diversifier_decrypt(const std::vector<unsigned char>& key, 
 }
 
 // Produce a uniformly-sampled group element from a label
-GroupElement SparkUtils::hash_generator(const std::string label) {
-	const int GROUP_ENCODING = 34;
-	const unsigned char ZERO = 0;
+template <unsigned Bits>
+GroupElementT<Bits> SparkUtilsT<Bits>::hash_generator(const std::string label) {
+	const int GROUP_ENCODING = GroupElement::serialize_size;
 
     // Ensure we can properly populate a group element encoding
     if (EVP_MD_size(EVP_sha512()) < GROUP_ENCODING) {
@@ -109,13 +111,9 @@ GroupElement SparkUtils::hash_generator(const std::string label) {
         unsigned int TEMP; // We already know the digest length!
         EVP_DigestFinal_ex(state_finalize, hash.data(), &TEMP);
 
-        // Assemble the serialized input:
-		//	bytes 0..31: x coordinate
-		//	byte 32: even/odd
-		//	byte 33: zero (this point is not infinity)
+        // Assemble the serialized input
 		unsigned char candidate_bytes[GROUP_ENCODING];
-		memcpy(candidate_bytes, hash.data(), 33);
-		memcpy(candidate_bytes + 33, &ZERO, 1);
+		group_encoding_from_hash<Bits>(hash.data(), candidate_bytes);
         GroupElement candidate;
         try {
             candidate.deserialize(candidate_bytes);
@@ -138,7 +136,8 @@ GroupElement SparkUtils::hash_generator(const std::string label) {
 }
 
 // Derive an AES key for diversifier encryption/decryption
-std::vector<unsigned char> SparkUtils::kdf_diversifier(const Scalar& s1) {
+template <unsigned Bits>
+std::vector<unsigned char> SparkUtilsT<Bits>::kdf_diversifier(const Scalar& s1) {
     KDF kdf(LABEL_KDF_DIVERSIFIER, AES256_KEYSIZE);
     
     CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
@@ -149,7 +148,8 @@ std::vector<unsigned char> SparkUtils::kdf_diversifier(const Scalar& s1) {
 }
 
 // Derive a ChaCha20 key for AEAD operations
-std::vector<unsigned char> SparkUtils::kdf_aead(const GroupElement& K_der) {
+template <unsigned Bits>
+std::vector<unsigned char> SparkUtilsT<Bits>::kdf_aead(const GroupElement& K_der) {
     KDF kdf(LABEL_KDF_AEAD, AEAD_KEY_SIZE);
 
     CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
@@ -160,7 +160,8 @@ std::vector<unsigned char> SparkUtils::kdf_aead(const GroupElement& K_der) {
 }
 
 // Derive a ChaCha20 key commitment for AEAD operations
-std::vector<unsigned char> SparkUtils::commit_aead(const GroupElement& K_der) {
+template <unsigned Bits>
+std::vector<unsigned char> SparkUtilsT<Bits>::commit_aead(const GroupElement& K_der) {
     // We use a KDF here because of the output size
     KDF kdf(LABEL_COMMIT_AEAD, AEAD_COMMIT_SIZE);
 
@@ -172,18 +173,20 @@ std::vector<unsigned char> SparkUtils::commit_aead(const GroupElement& K_der) {
 }
 
 // Hash-to-group function H_div
-GroupElement SparkUtils::hash_div(const std::vector<unsigned char>& d) {
+template <unsigned Bits>
+GroupElementT<Bits> SparkUtilsT<Bits>::hash_div(const std::vector<unsigned char>& d) {
     Hash hash(LABEL_HASH_DIV);
 
     CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
     stream << d;
     hash.include(stream);
 
-    return hash.finalize_group();
+    return hash.finalize_group<Bits>();
 }
 
 // Hash-to-scalar function H_Q2
-Scalar SparkUtils::hash_Q2(const Scalar& s1, const Scalar& i) {
+template <unsigned Bits>
+ScalarT<Bits> SparkUtilsT<Bits>::hash_Q2(const Scalar& s1, const Scalar& i) {
     Hash hash(LABEL_HASH_Q2);
 
     CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
@@ -191,22 +194,24 @@ Scalar SparkUtils::hash_Q2(const Scalar& s1, const Scalar& i) {
     stream << i;
     hash.include(stream);
 
-    return hash.finalize_scalar();
+    return hash.finalize_scalar<Bits>();
 }
 
 // Hash-to-scalar function H_k
-Scalar SparkUtils::hash_k(const Scalar& k) {
+template <unsigned Bits>
+ScalarT<Bits> SparkUtilsT<Bits>::hash_k(const Scalar& k) {
     Hash hash(LABEL_HASH_K);
 
     CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
     stream << k;
     hash.include(stream);
 
-    return hash.finalize_scalar();
+    return hash.finalize_scalar<Bits>();
 }
 
 // Hash-to-scalar function H_ser
-Scalar SparkUtils::hash_ser(const Scalar& k, const std::vector<unsigned char>& serial_context) {
+template <unsigned Bits>
+ScalarT<Bits> SparkUtilsT<Bits>::hash_ser(const Scalar& k, const std::vector<unsigned char>& serial_context) {
     Hash hash(LABEL_HASH_SER);
 
     CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
@@ -214,22 +219,24 @@ Scalar SparkUtils::hash_ser(const Scalar& k, const std::vector<unsigned char>& s
     stream << serial_context;
     hash.include(stream);
 
-    return hash.finalize_scalar();
+    return hash.finalize_scalar<Bits>();
 }
 
 // Hash-to-scalar function H_val
-Scalar SparkUtils::hash_val(const Scalar& k) {
+template <unsigned Bits>
+ScalarT<Bits> SparkUtilsT<Bits>::hash_val(const Scalar& k) {
     Hash hash(LABEL_HASH_VAL);
 
     CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
     stream << k;
     hash.include(stream);
 
-    return hash.finalize_scalar();
+    return hash.finalize_scalar<Bits>();
 }
 
 // Hash-to-scalar function H_ser1
-Scalar SparkUtils::hash_ser1(const Scalar& s, const GroupElement& D) {
+template <unsigned Bits>
+ScalarT<Bits> SparkUtilsT<Bits>::hash_ser1(const Scalar& s, const GroupElement& D) {
     Hash hash(LABEL_HASH_SER1);
 
     CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
@@ -237,11 +244,12 @@ Scalar SparkUtils::hash_ser1(const Scalar& s, const GroupElement& D) {
     stream << D;
     hash.include(stream);
 
-    return hash.finalize_scalar();
+    return hash.finalize_scalar<Bits>();
 }
 
 // Hash-to-scalar function H_val1
-Scalar SparkUtils::hash_val1(const Scalar& s, const GroupElement& D) {
+template <unsigned Bits>
+ScalarT<Bits> SparkUtilsT<Bits>::hash_val1(const Scalar& s, const GroupElement& D) {
     Hash hash(LABEL_HASH_VAL1);
 
     CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
@@ -249,7 +257,12 @@ Scalar SparkUtils::hash_val1(const Scalar& s, const GroupElement& D) {
     stream << D;
     hash.include(stream);
 
-    return hash.finalize_scalar();
+    return hash.finalize_scalar<Bits>();
 }
+
+template class SparkUtilsT<256>;
+#ifdef HAVE_SECP384R1
+template class SparkUtilsT<384>;
+#endif
 
 }

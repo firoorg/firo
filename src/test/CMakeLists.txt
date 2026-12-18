@@ -178,6 +178,7 @@ if(TARGET secp384r1)
     PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}/data/secp384r1_ecdh.json.h
     ${CMAKE_CURRENT_BINARY_DIR}/data/secp384r1_ecdsa.json.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../libspark/test/curve_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/secp384r1_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/secp_primitives_tests.cpp
   )

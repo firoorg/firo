@@ -9,16 +9,31 @@ namespace spark {
 
 using namespace secp_primitives;
 
-struct MintedCoinData {
+template <unsigned Bits>
+struct MintedCoinDataT {
+	using Address = AddressT<Bits>;
+
 	Address address;
 	uint64_t v;
 	std::string memo;
 };
 
-class MintTransaction {
+using MintedCoinData = MintedCoinDataT<256>;
+
+template <unsigned Bits>
+class MintTransactionT {
 public:
-    MintTransaction(const Params* params);
-	MintTransaction(
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+    using Params = ParamsT<Bits>;
+    using Coin = CoinT<Bits>;
+    using MintedCoinData = MintedCoinDataT<Bits>;
+    using Schnorr = SchnorrT<Bits>;
+    using SchnorrProof = SchnorrProofT<Bits>;
+    using SparkUtils = SparkUtilsT<Bits>;
+
+    MintTransactionT(const Params* params);
+	MintTransactionT(
 		const Params* params,
 		const std::vector<MintedCoinData>& outputs,
 		const std::vector<unsigned char>& serial_context,
@@ -39,6 +54,8 @@ private:
 	std::vector<Coin> coins;
 	SchnorrProof value_proof;
 };
+
+using MintTransaction = MintTransactionT<256>;
 
 }
 

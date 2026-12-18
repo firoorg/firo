@@ -10,10 +10,13 @@ using namespace secp_primitives;
 
 namespace spark {
 
-class Params {
+template <unsigned Bits>
+class ParamsT {
 public:
-    static Params const* get_default();
-    static Params const* get_test();
+    using GroupElement = GroupElementT<Bits>;
+
+    static ParamsT const* get_default();
+    static ParamsT const* get_test();
 
     const GroupElement& get_F() const;
     const GroupElement& get_G() const;
@@ -32,7 +35,7 @@ public:
     const std::vector<GroupElement>& get_H_grootle() const;
 
 private:
-    Params(
+    ParamsT(
         const std::size_t memo_bytes,
         const std::size_t max_M_range,
         const std::size_t n_grootle,
@@ -41,7 +44,7 @@ private:
 
 private:
     static CCriticalSection cs_instance;
-    static std::unique_ptr<Params> instance;
+    static std::unique_ptr<ParamsT> instance;
 
     // Global generators
     GroupElement F;
@@ -61,6 +64,8 @@ private:
     std::vector<GroupElement> G_grootle;
     std::vector<GroupElement> H_grootle;
 };
+
+using Params = ParamsT<256>;
 
 }
 

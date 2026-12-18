@@ -13,7 +13,7 @@ namespace spark {
 
 using namespace secp_primitives;
 
-// Useful serialization constant
+// Useful serialization constant, for secp256k1
 const std::size_t SCALAR_ENCODING = 32;
 
 // Base protocol separator
@@ -76,8 +76,12 @@ const unsigned char ADDRESS_NETWORK_TESTNET = 't';
 const unsigned char ADDRESS_NETWORK_REGTEST = 'r';
 const unsigned char ADDRESS_NETWORK_DEVNET =  'd';
 
-class SparkUtils {
+template <unsigned Bits>
+class SparkUtilsT {
 public:
+    using Scalar = ScalarT<Bits>;
+    using GroupElement = GroupElementT<Bits>;
+
     // Protocol-level hash functions
     static GroupElement hash_generator(const std::string label);
 
@@ -99,6 +103,8 @@ public:
     static std::vector<unsigned char> diversifier_encrypt(const std::vector<unsigned char>& key, const uint64_t i);
     static uint64_t diversifier_decrypt(const std::vector<unsigned char>& key, const std::vector<unsigned char>& d);
 };
+
+using SparkUtils = SparkUtilsT<256>;
 
 }
 

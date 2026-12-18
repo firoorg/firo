@@ -3,7 +3,8 @@
 
 namespace spark {
 
-Chaum::Chaum(const GroupElement& F_, const GroupElement& G_, const GroupElement& H_, const GroupElement& U_):
+template <unsigned Bits>
+ChaumT<Bits>::ChaumT(const GroupElement& F_, const GroupElement& G_, const GroupElement& H_, const GroupElement& U_):
     F(F_), G(G_), H(H_), U(U_) {
 }
 
@@ -21,7 +22,8 @@ std::vector<unsigned char> EncodeUint64LE(uint64_t value)
 
 } // namespace
 
-Scalar Chaum::challenge_v1(
+template <unsigned Bits>
+ScalarT<Bits> ChaumT<Bits>::challenge_v1(
     const Scalar& mu,
     const std::vector<GroupElement>& S,
     const std::vector<GroupElement>& T,
@@ -42,7 +44,8 @@ Scalar Chaum::challenge_v1(
     return transcript.challenge("c");
 }
 
-void Chaum::prove_v1(
+template <unsigned Bits>
+void ChaumT<Bits>::prove_v1(
     const Scalar& mu,
     const std::vector<Scalar>& x,
     const std::vector<Scalar>& y,
@@ -96,7 +99,8 @@ void Chaum::prove_v1(
     }
 }
 
-bool Chaum::verify_v1(
+template <unsigned Bits>
+bool ChaumT<Bits>::verify_v1(
     const Scalar& mu,
     const std::vector<GroupElement>& S,
     const std::vector<GroupElement>& T,
@@ -189,13 +193,14 @@ bool Chaum::verify_v1(
         points.emplace_back(T[i]);
     }
 
-    secp_primitives::MultiExponent multiexp(points, scalars);
+    MultiExponent multiexp(points, scalars);
     // merged equalities and doing check in one multiexponentation,
     // for weighting we use random w
     return multiexp.get_multiple().isInfinity();
 }
 
-bool Chaum::verify_single_input(
+template <unsigned Bits>
+bool ChaumT<Bits>::verify_single_input(
     const Scalar& mu,
     const std::vector<GroupElement>& S,
     const std::vector<GroupElement>& T,
@@ -228,7 +233,8 @@ bool Chaum::verify_single_input(
     return secondLeft == secondRight;
 }
 
-Scalar Chaum::challenge_v2(
+template <unsigned Bits>
+ScalarT<Bits> ChaumT<Bits>::challenge_v2(
     const Scalar& mu,
     const ChaumV2Context& context,
     const std::vector<GroupElement>& S,
@@ -262,7 +268,8 @@ Scalar Chaum::challenge_v2(
     return transcript.challenge("c");
 }
 
-void Chaum::prove_v2(
+template <unsigned Bits>
+void ChaumT<Bits>::prove_v2(
     const Scalar& mu,
     const ChaumV2Context& context,
     const std::vector<Scalar>& x,
@@ -311,7 +318,8 @@ void Chaum::prove_v2(
     }
 }
 
-bool Chaum::verify_v2(
+template <unsigned Bits>
+bool ChaumT<Bits>::verify_v2(
     const Scalar& mu,
     const ChaumV2Context& context,
     const std::vector<GroupElement>& S,
@@ -348,5 +356,10 @@ bool Chaum::verify_v2(
     }
     return true;
 }
+
+template class ChaumT<256>;
+#ifdef HAVE_SECP384R1
+template class ChaumT<384>;
+#endif
 
 }

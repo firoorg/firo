@@ -3,11 +3,13 @@
 
 namespace spark {
 
-Schnorr::Schnorr(const GroupElement& G_):
+template <unsigned Bits>
+SchnorrT<Bits>::SchnorrT(const GroupElement& G_):
     G(G_) {
 }
 
-Scalar Schnorr::challenge(
+template <unsigned Bits>
+ScalarT<Bits> SchnorrT<Bits>::challenge(
         const std::vector<GroupElement>& Y,
         const GroupElement& A) {
     Transcript transcript(LABEL_TRANSCRIPT_SCHNORR);
@@ -18,13 +20,15 @@ Scalar Schnorr::challenge(
     return transcript.challenge("c");
 }
 
-void Schnorr::prove(const Scalar& y, const GroupElement& Y, SchnorrProof& proof) {
+template <unsigned Bits>
+void SchnorrT<Bits>::prove(const Scalar& y, const GroupElement& Y, SchnorrProof& proof) {
     const std::vector<Scalar> y_vector = { y };
     const std::vector<GroupElement> Y_vector = { Y };
     prove(y_vector, Y_vector, proof);
 }
 
-void Schnorr::prove(const std::vector<Scalar>& y, const std::vector<GroupElement>& Y, SchnorrProof& proof) {
+template <unsigned Bits>
+void SchnorrT<Bits>::prove(const std::vector<Scalar>& y, const std::vector<GroupElement>& Y, SchnorrProof& proof) {
     const std::size_t n = y.size();
 
     // Check statement validity
@@ -56,12 +60,14 @@ void Schnorr::prove(const std::vector<Scalar>& y, const std::vector<GroupElement
     }
 }
 
-bool Schnorr::verify(const GroupElement& Y, const SchnorrProof& proof) {
+template <unsigned Bits>
+bool SchnorrT<Bits>::verify(const GroupElement& Y, const SchnorrProof& proof) {
     const std::vector<GroupElement> Y_vector = { Y };
     return verify(Y_vector, proof);
 }
 
-bool Schnorr::verify(const std::vector<GroupElement>& Y, const SchnorrProof& proof) {
+template <unsigned Bits>
+bool SchnorrT<Bits>::verify(const std::vector<GroupElement>& Y, const SchnorrProof& proof) {
     const std::size_t n = Y.size();
 
     for (std::size_t i = 0; i < n; i++) {
@@ -95,5 +101,10 @@ bool Schnorr::verify(const std::vector<GroupElement>& Y, const SchnorrProof& pro
     MultiExponent result(points, scalars);
     return result.get_multiple().isInfinity();
 }
+
+template class SchnorrT<256>;
+#ifdef HAVE_SECP384R1
+template class SchnorrT<384>;
+#endif
 
 }
