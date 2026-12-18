@@ -451,7 +451,7 @@ bool Grootle::verify(
     std::vector<Scalar> scalars;
     std::size_t final_size = 1 + 2*m*n + S.size(); // H, Gi, Hi and S
     for (std::size_t t = 0; t < M; t++) {
-        final_size += 3 + proofs[t].X.size(); // A, B, bound offset and bound X
+        final_size += 4 + 2*proofs[t].X.size(); // A, B, S1, V1, X and X1
     }
     points.reserve(final_size);
     scalars.reserve(final_size);
@@ -538,19 +538,26 @@ bool Grootle::verify(
         f_sum += pow;
         commit_scalars.back() += pow * w2;
 
-        // S1, V1
-        points.emplace_back(S1[t] + V1[t] * bind_weight);
+        // For (S1, V1) and each (X[j], X1[j]), use the batch weight b to
+        // split a(P + bQ) into aP + (a*b)Q in the existing MSM. This saves
+        // one standalone point multiplication per pair. Append P first so
+        // scalars.back() holds its coefficient a when computing Q's coefficient.
+        points.emplace_back(S1[t]);
         scalars.emplace_back(f_sum * w2.negate());
+        points.emplace_back(V1[t]);
+        scalars.emplace_back(scalars.back() * bind_weight);
 
-        // (X), (X1)
+        // Each (X[j], X1[j]) pair has its own coefficient a = -x^j * w2.
         x_powers = Scalar(uint64_t(1));
         for (std::size_t j = 0; j < m; j++) {
             if (x_powers.isZero()) {
                 LogPrintf("Challenge power is zero");
                 return false;
             }
-            points.emplace_back(proof.X[j] + proof.X1[j] * bind_weight);
+            points.emplace_back(proof.X[j]);
             scalars.emplace_back(x_powers.negate() * w2);
+            points.emplace_back(proof.X1[j]);
+            scalars.emplace_back(scalars.back() * bind_weight);
             x_powers *= x;
         }
     }
