@@ -12,6 +12,8 @@
 #include "../src/scratch_impl.h"
 #include "../src/ecmult_impl.h"
 
+#include <openssl/crypto.h>
+
 
 typedef struct {
     secp256k1_scalar *sc;
@@ -95,6 +97,12 @@ GroupElement MultiExponent::get_multiple() {
         secp256k1_pippenger_state state{digits.data(), states.data()};
         secp256k1_gej result;
         secp256k1_ecmult_pippenger_wnaf(buckets.data(), window, &state, &result, scalars, affine.data(), count);
+
+        // Provers also use this path. Match secp256k1_ecmult_pippenger_batch's
+        // cleanup of scalar digits, skew corrections and bucket sums.
+        OPENSSL_cleanse(digits.data(), digits.size() * sizeof(digits[0]));
+        OPENSSL_cleanse(states.data(), states.size() * sizeof(states[0]));
+        OPENSSL_cleanse(buckets.data(), buckets.size() * sizeof(buckets[0]));
         return GroupElement(&result);
     }
 #endif
