@@ -237,7 +237,7 @@ void Grootle::prove(
      *   \sum_{j=0}^{m-1}
      *     \left[
      *       \left( \sum_{i=s_j+1}^{n-1}(\delta_{l_j,i}x+a_{j,i}) \right)
-     *       \left( \prod_{k=j}^{m-1}(\delta_{l_k,s_k}x+a_{k,s_k}) \right)
+     *       \left( \prod_{k=j+1}^{m-1}(\delta_{l_k,s_k}x+a_{k,s_k}) \right)
      *       x^j
      *     \right]
      */
@@ -262,7 +262,7 @@ void Grootle::prove(
             a_sum += a[j * n + i];
         Scalar x_sum(uint64_t(lj[j] >= I[j]+1 ? 1 : 0));
 
-        // Multiply by \prod_{k=j}^{m-1}(\delta_{l_k,s_k}x+a_{k,s_k})
+        // Multiply by the fixed higher digits, k = j+1 through m-1.
         std::vector<Scalar> &polynomial = partial_p_s[m - j - 1];
         convolve(x_sum, a_sum, polynomial);
 
@@ -430,45 +430,31 @@ bool Grootle::verify(
         }
     }
 
-    // Commitment binding weight (must be nonzero for S/V equation binding)
+    // One nonzero weight binds the S and V equations across this entire batch.
+    // Each proof still has its own transcript challenge x and weights w1, w2.
     Scalar bind_weight(ZERO);
     while (bind_weight == ZERO) {
         bind_weight.randomize();
     }
 
-    // Bind the commitment lists
-    std::vector<GroupElement> commits;
-    commits.reserve(S.size());
-    for (std::size_t i = 0; i < S.size(); i++) {
-        commits.emplace_back(S[i] + V[i]*bind_weight);
-    }
-
-    // Final batch multiscalar multiplication
+    // Accumulate one coefficient per cover-set entry for both S and V.
     Scalar H_scalar;
     std::vector<Scalar> Gi_scalars;
     std::vector<Scalar> Hi_scalars;
     std::vector<Scalar> commit_scalars;
     Gi_scalars.resize(n*m);
     Hi_scalars.resize(n*m);
-    commit_scalars.resize(commits.size());
+    commit_scalars.resize(S.size());
 
     // Set up the final batch elements
     std::vector<GroupElement> points;
     std::vector<Scalar> scalars;
-    std::size_t final_size = 1 + 2*m*n + commits.size(); // F, (Gi), (Hi), (commits)
+    std::size_t final_size = 1 + 2*m*n + S.size(); // H, Gi, Hi and S
     for (std::size_t t = 0; t < M; t++) {
-        final_size += 2 + proofs[t].X.size() + proofs[t].X1.size(); // A, B, (Gs), (Gv)
+        final_size += 4 + 2*proofs[t].X.size(); // A, B, S1, V1, X and X1
     }
     points.reserve(final_size);
     scalars.reserve(final_size);
-
-    // Index decomposition, which is common among all proofs
-    std::vector<std::vector<std::size_t> > I_;
-    I_.reserve(commits.size());
-    I_.resize(commits.size());
-    for (std::size_t i = 0; i < commits.size(); i++) {
-        I_[i] = decompose(i, n, m);
-    }
 
     // Process all proofs
     for (std::size_t t = 0; t < M; t++) {
@@ -490,7 +476,7 @@ bool Grootle::verify(
         transcript.add("X1", proof.X1);
         Scalar x = transcript.challenge("x");
 
-        // Generate nonzero random verifier weights (the randomization already asserts nonzero)
+        // Randomize this proof's two contributions to the batch independently.
         Scalar w1, w2;
         w1.randomize();
         w2.randomize();
@@ -522,41 +508,56 @@ bool Grootle::verify(
 
         Scalar f_sum;
         Scalar f_i(uint64_t(1));
-        std::vector<Scalar>::iterator ptr = commit_scalars.begin() + commits.size() - size;
+        // Newer blocks prepend coins, so an earlier proof covers the last
+        // 'size' entries. The exclusive end leaves the last coin for padding.
+        auto ptr = commit_scalars.end() - static_cast<std::ptrdiff_t>(size);
         compute_batch_fis(f_sum, f_i, m, f_, w2, ptr, ptr, ptr + size - 1, n);
 
+        // As in prove(), indices [size - 1, n^m) all refer to the last coin.
+        // Decompose its index within this proof, even in a larger batch.
+        const auto last = decompose(size - 1, n, m);
         Scalar pow(uint64_t(1));
         std::vector<Scalar> f_part_product;
         for (std::ptrdiff_t j = m - 1; j >= 0; j--) {
             f_part_product.push_back(pow);
-            pow *= f_[j*n + I_[size - 1][j]];
+            pow *= f_[j*n + last[j]];
         }
 
+        // pow already includes size - 1. Group larger indices by the highest
+        // digit j that differs. Higher digits stay fixed, digit j increases,
+        // and summing over the j lower digits contributes x^j.
         Scalar x_powers(uint64_t(1));
         for (std::size_t j = 0; j < m; j++) {
             Scalar fi_sum(uint64_t(0));
-            for (std::size_t i = I_[size - 1][j] + 1; i < n; i++)
+            for (std::size_t i = last[j] + 1; i < n; i++)
                 fi_sum += f_[j*n + i];
             pow += fi_sum * x_powers * f_part_product[m - j - 1];
             x_powers *= x;
         }
 
         f_sum += pow;
-        commit_scalars[commits.size() - 1] += pow * w2;
+        commit_scalars.back() += pow * w2;
 
-        // S1, V1
-        points.emplace_back(S1[t] + V1[t] * bind_weight);
+        // For (S1, V1) and each (X[j], X1[j]), use the batch weight b to
+        // split a(P + bQ) into aP + (a*b)Q in the existing MSM. This saves
+        // one standalone point multiplication per pair. Append P first so
+        // scalars.back() holds its coefficient a when computing Q's coefficient.
+        points.emplace_back(S1[t]);
         scalars.emplace_back(f_sum * w2.negate());
+        points.emplace_back(V1[t]);
+        scalars.emplace_back(scalars.back() * bind_weight);
 
-        // (X), (X1)
+        // Each (X[j], X1[j]) pair has its own coefficient a = -x^j * w2.
         x_powers = Scalar(uint64_t(1));
         for (std::size_t j = 0; j < m; j++) {
             if (x_powers.isZero()) {
                 LogPrintf("Challenge power is zero");
                 return false;
             }
-            points.emplace_back(proof.X[j] + proof.X1[j] * bind_weight);
+            points.emplace_back(proof.X[j]);
             scalars.emplace_back(x_powers.negate() * w2);
+            points.emplace_back(proof.X1[j]);
+            scalars.emplace_back(scalars.back() * bind_weight);
             x_powers *= x;
         }
     }
@@ -570,17 +571,18 @@ bool Grootle::verify(
         points.emplace_back(Hi[i]);
         scalars.emplace_back(Hi_scalars[i]);
     }
-    for (std::size_t i = 0; i < commits.size(); i++) {
-        points.emplace_back(commits[i]);
+    for (std::size_t i = 0; i < S.size(); ++i) {
+        points.emplace_back(S[i]);
         scalars.emplace_back(commit_scalars[i]);
     }
 
-    // Verify the batch
-    secp_primitives::MultiExponent result(points, scalars);
-    if (result.get_multiple().isInfinity()) {
-        return true;
-    }
-    return false;
+    // With c = commit_scalars and b = bind_weight, the cover-set terms are
+    //   sum_i c[i] (S[i] + b V[i]) = sum_i c[i] S[i] + b sum_i c[i] V[i].
+    // The first MSM includes S and the other proof terms. Reusing c for V
+    // lets us multiply by b once for the entire list.
+    GroupElement result = secp_primitives::MultiExponent(points, scalars).get_multiple();
+    result += secp_primitives::MultiExponent(V, commit_scalars).get_multiple() * bind_weight;
+    return result.isInfinity();
 }
 
 }
