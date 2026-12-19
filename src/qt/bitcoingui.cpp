@@ -1407,6 +1407,7 @@ void BitcoinGUI::setClientModel(ClientModel *_clientModel)
             auto blocks = clientModel->getNumBlocks();
             checkZnodeVisibility(blocks);
             checkSparkNamesVisibility(blocks);
+            checkAssetsVisibility(blocks);
 #endif // ENABLE_WALLET
         }
     } else {
@@ -1820,6 +1821,7 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
     if (!header) {
         checkZnodeVisibility(count);
         checkSparkNamesVisibility(count);
+        checkAssetsVisibility(count);
         if (walletFrame && !sparkAddressbookUpdated && count >= ::Params().GetConsensus().nSparkStartBlock)
             sparkAddressbookUpdated = walletFrame->updateAddressbook();
     }
@@ -2191,9 +2193,6 @@ void BitcoinGUI::unsubscribeFromCoreSignals()
 }
 
 void BitcoinGUI::checkZnodeVisibility(int numBlocks) {
-
-    assetsAction->setVisible(true);
-
     const Consensus::Params& params = ::Params().GetConsensus();
     // Before legacy window
     if(numBlocks < params.DIP0003Height){
@@ -2212,6 +2211,14 @@ void BitcoinGUI::checkSparkNamesVisibility(int numBlocks) {
     const bool visible = spark::IsSparkAllowed(nextBlockHeight) &&
         nextBlockHeight >= params.nSparkNamesStartBlock;
     sparkNamesAction->setVisible(visible);
+}
+
+void BitcoinGUI::checkAssetsVisibility(int numBlocks) {
+    if (!assetsAction)
+        return;
+
+    const int nextBlockHeight = numBlocks + 1;
+    assetsAction->setVisible(spark::IsSpatsStarted(nextBlockHeight));
 }
 
 void BitcoinGUI::toggleNetworkActive()

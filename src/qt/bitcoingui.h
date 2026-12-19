@@ -208,6 +208,9 @@ private:
     /** Updates Spark Names tab visibility */
     void checkSparkNamesVisibility(int numBlocks);
 
+    /** Updates Assets tab visibility */
+    void checkAssetsVisibility(int numBlocks);
+
     /** Update UI with latest network info from model. */
     void updateNetworkState();
 
