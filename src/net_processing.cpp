@@ -315,6 +315,7 @@ void FinalizeNode(NodeId nodeid, bool& fUpdateConnectionTime) {
         mapBlocksInFlight.erase(entry.hash);
     }
     EraseOrphansFor(nodeid);
+    if (llmq::quorumDKGSessionManager) llmq::quorumDKGSessionManager->RemovePeer(nodeid);
     nPreferredDownload -= state->fPreferredDownload;
     nPeersWithValidatedDownloads -= (state->nBlocksInFlightValidHeaders != 0);
     assert(nPeersWithValidatedDownloads >= 0);
@@ -745,6 +746,7 @@ void Misbehaving(NodeId pnode, int howmuch)
         return;
 
     state->nMisbehavior += howmuch;
+    if (howmuch > 0 && llmq::quorumDKGSessionManager) llmq::quorumDKGSessionManager->RemovePeer(pnode);
     int banscore = GetArg("-banscore", DEFAULT_BANSCORE_THRESHOLD);
     if (state->nMisbehavior >= banscore && state->nMisbehavior - howmuch < banscore)
     {
@@ -1022,11 +1024,18 @@ static void RelayAddress(const CAddress& addr, bool fReachable, CConnman& connma
     connman.ForEachNodeThen(std::move(sortfunc), std::move(pushfunc));
 }
 
+static bool IsDKGInventory(int type)
+{
+    return type == MSG_QUORUM_CONTRIB || type == MSG_QUORUM_COMPLAINT ||
+           type == MSG_QUORUM_JUSTIFICATION || type == MSG_QUORUM_PREMATURE_COMMITMENT;
+}
+
 void static ProcessGetData(CNode* pfrom, const Consensus::Params& consensusParams, CConnman& connman, const std::atomic<bool>& interruptMsgProc)
 {
     if (pfrom->fPauseSend || interruptMsgProc)
         return;
 
+    const bool authenticated = !pfrom->GetVerifiedProRegTxHash().IsNull();
     // Activate only a block at the front, after preceding requests were served.
     // Activation may wait for a verifier that needs cs_main to finish.
     if (!pfrom->vRecvGetData.empty()) {
@@ -1074,6 +1083,8 @@ void static ProcessGetData(CNode* pfrom, const Consensus::Params& consensusParam
                 return;
 
             it++;
+
+            if (IsDKGInventory(inv.type) && !authenticated) continue;
 
             if (isBlock)
             {
@@ -1666,7 +1677,7 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
             connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::QSENDRECSIGS, true));
         }
 
-        if (GetBoolArg("-watchquorums", llmq::DEFAULT_WATCH_QUORUMS)) {
+        if (fMasternodeMode && GetBoolArg("-watchquorums", llmq::DEFAULT_WATCH_QUORUMS)) {
             connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::QWATCH));
         }
 
@@ -1909,6 +1920,8 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
         if (pfrom->fWhitelisted && GetBoolArg("-whitelistrelay", DEFAULT_WHITELISTRELAY))
             fBlocksOnly = false;
 
+        const bool fetchDKG = (fMasternodeMode || GetBoolArg("-watchquorums", llmq::DEFAULT_WATCH_QUORUMS)) &&
+                              !pfrom->GetVerifiedProRegTxHash().IsNull();
         LOCK(cs_main);
 
         uint32_t nFetchFlags = GetFetchFlags(pfrom, chainActive.Tip(), chainparams.GetConsensus());
@@ -1924,6 +1937,7 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
             if (interruptMsgProc)
                 return true;
 
+            if (IsDKGInventory(inv.type) && !fetchDKG) continue;
             bool fAlreadyHave = AlreadyHave(inv);
             LogPrint("net", "got inv: %s  %s peer=%d\n", inv.ToString(), fAlreadyHave ? "have" : "new", pfrom->id);
 
@@ -3875,6 +3889,7 @@ bool SendMessages(CNode* pto, CConnman& connman, const std::atomic<bool>& interr
             if (!AlreadyHave(inv))
             {
                 LogPrint("net", "SendMessages -- GETDATA -- requesting inv = %s peer=%d\n", inv.ToString(), pto->id);
+                if (IsDKGInventory(inv.type)) pto->requestedDKG.insert({inv, GetTimeMicros()});
                 vGetData.push_back(inv);
                 if (vGetData.size() >= 1000)
                 {

@@ -31,6 +31,22 @@ struct DKGSessionHandlerTestingSetup : BasicTestingSetup
 
 BOOST_FIXTURE_TEST_SUITE(llmq_dkgsessionhandler_tests, DKGSessionHandlerTestingSetup)
 
+BOOST_AUTO_TEST_CASE(dkg_quota_survives_reconnect)
+{
+    CDKGPendingMessages queue(1);
+    auto push = [&](NodeId id, uint256 identity, int value) {
+        CDataStream msg(SER_NETWORK, PROTOCOL_VERSION, value);
+        queue.PushPendingMessage(id, identity, ::Hash(msg.begin(), msg.end()), msg);
+    };
+    push(1, uint256S("a"), 1);
+    queue.RemovePeer(1);
+    push(2, uint256S("a"), 2);
+    push(3, uint256S("b"), 1);
+    auto messages = queue.PopPendingMessages(3);
+    BOOST_REQUIRE_EQUAL(messages.size(), 1U);
+    BOOST_CHECK_EQUAL(messages.front().first, 3);
+}
+
 BOOST_AUTO_TEST_CASE(mixed_peers_fall_back_to_individual_verification)
 {
     const auto& params = Params().GetConsensus().llmqs.at(Consensus::LLMQ_5_60);
