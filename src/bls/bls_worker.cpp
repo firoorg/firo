@@ -759,7 +759,7 @@ std::future<bool> CBLSWorker::AsyncVerifyContributionShare(const CBLSId& forId,
                                                            const BLSVerificationVectorPtr& vvec,
                                                            const CBLSSecretKey& skContribution)
 {
-    if (!forId.IsValid() || !VerifyVerificationVector(*vvec)) {
+    if (!forId.IsValid() || !vvec || vvec->empty() || !VerifyVerificationVector(*vvec)) {
         auto p = BuildFutureDoneCallback<bool>();
         p.first(false);
         return std::move(p.second);
@@ -781,7 +781,7 @@ bool CBLSWorker::VerifyContributionShare(const CBLSId& forId, const BLSVerificat
                                          const CBLSSecretKey& skContribution)
 {
     CBLSPublicKey pk1;
-    if (!pk1.PublicKeyShare(*vvec, forId)) {
+    if (!vvec || vvec->empty() || !pk1.PublicKeyShare(*vvec, forId)) {
         return false;
     }
 
