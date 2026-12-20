@@ -362,6 +362,9 @@ bool CSigSharesManager::ProcessMessageSigSesAnn(CNode* pfrom, const CSigSesAnn& 
 
     LogPrint("llmq-sigs", "CSigSharesManager::%s -- ann={%s}, node=%d\n", __func__, ann.ToString(), pfrom->id);
 
+    if (!CLLMQUtils::IsQuorumActive(llmqType, ann.quorumHash)) {
+        return true; // Ignore stale sessions without dropping the remaining announcements.
+    }
     auto quorum = quorumManager->GetQuorum(llmqType, ann.quorumHash);
     if (!quorum) {
         // TODO should we ban here?
@@ -629,18 +632,20 @@ void CSigSharesManager::CollectPendingSigSharesToVerify(
         // For the convenience of the caller, also build a map of quorumHash -> quorum
 
         for (auto& p : retSigShares) {
-            for (auto& sigShare : p.second) {
+            std::erase_if(p.second, [&](const CSigShare& sigShare) {
                 auto llmqType = (Consensus::LLMQType) sigShare.llmqType;
 
                 auto k = std::make_pair(llmqType, sigShare.quorumHash);
                 if (retQuorums.count(k)) {
-                    continue;
+                    return false;
                 }
 
+                if (!CLLMQUtils::IsQuorumActive(llmqType, sigShare.quorumHash)) return true;
                 CQuorumCPtr quorum = quorumManager->GetQuorum(llmqType, sigShare.quorumHash);
-                assert(quorum != nullptr);
+                if (!quorum) return true;
                 retQuorums.emplace(k, quorum);
-            }
+                return false;
+            });
         }
     }
 }
