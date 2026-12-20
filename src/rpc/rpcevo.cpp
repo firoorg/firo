@@ -1076,9 +1076,12 @@ UniValue protx_diff(const JSONRPCRequest& request)
         protx_diff_help();
     }
 
-    LOCK(cs_main);
-    uint256 baseBlockHash = ParseBlock(request.params[1], "baseBlock");
-    uint256 blockHash = ParseBlock(request.params[2], "block");
+    uint256 baseBlockHash, blockHash;
+    {
+        LOCK(cs_main);
+        baseBlockHash = ParseBlock(request.params[1], "baseBlock");
+        blockHash = ParseBlock(request.params[2], "block");
+    }
 
     CSimplifiedMNListDiff mnListDiff;
     std::string strError;

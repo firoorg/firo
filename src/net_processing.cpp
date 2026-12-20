@@ -188,6 +188,7 @@ struct CNodeState {
     bool fSyncStarted;
     //! Since when we're stalling block download progress (in microseconds), or 0.
     int64_t nStallingSince;
+    int64_t mnListDiffNext{0};
     std::list<QueuedBlock> vBlocksInFlight;
     //! When the first entry in vBlocksInFlight started downloading. Don't care when vBlocksInFlight is empty.
     int64_t nDownloadingSince;
@@ -3139,7 +3140,14 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
         CGetSimplifiedMNListDiff cmd;
         vRecv >> cmd;
 
-        LOCK(cs_main);
+        {
+            LOCK(cs_main);
+            // Allow a burst of eight diffs, then one per second per peer.
+            auto* state = State(pfrom->GetId());
+            const int64_t now = GetTime();
+            if (!state || state->mnListDiffNext >= now + 8) return true;
+            state->mnListDiffNext = std::max(now, state->mnListDiffNext) + 1;
+        }
 
         CSimplifiedMNListDiff mnListDiff;
         std::string strError;
@@ -3147,6 +3155,7 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
             connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::MNLISTDIFF, mnListDiff));
         } else {
             LogPrint("net", "getmnlistdiff failed for baseBlockHash=%s, blockHash=%s. error=%s\n", cmd.baseBlockHash.ToString(), cmd.blockHash.ToString(), strError);
+            LOCK(cs_main);
             Misbehaving(pfrom->id, 1);
         }
     }

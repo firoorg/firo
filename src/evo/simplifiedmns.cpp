@@ -185,12 +185,12 @@ void CSimplifiedMNListDiff::ToJson(UniValue& obj) const
     }
 }
 
-bool BuildSimplifiedMNListDiff(const uint256& baseBlockHash, const uint256& blockHash, CSimplifiedMNListDiff& mnListDiffRet, std::string& errorRet)
+static bool GetMNListDiffBlocks(const uint256& baseBlockHash, const uint256& blockHash,
+                                const CBlockIndex*& baseBlockIndex, const CBlockIndex*& blockIndex, std::string& errorRet)
 {
     AssertLockHeld(cs_main);
-    mnListDiffRet = CSimplifiedMNListDiff();
 
-    const CBlockIndex* baseBlockIndex = chainActive.Genesis();
+    baseBlockIndex = chainActive.Genesis();
     if (!baseBlockHash.IsNull()) {
         auto it = mapBlockIndex.find(baseBlockHash);
         if (it == mapBlockIndex.end()) {
@@ -204,7 +204,7 @@ bool BuildSimplifiedMNListDiff(const uint256& baseBlockHash, const uint256& bloc
         errorRet = strprintf("block %s not found", blockHash.ToString());
         return false;
     }
-    const CBlockIndex* blockIndex = blockIt->second;
+    blockIndex = blockIt->second;
 
     if (!chainActive.Contains(baseBlockIndex) || !chainActive.Contains(blockIndex)) {
         errorRet = strprintf("block %s and %s are not in the same chain", baseBlockHash.ToString(), blockHash.ToString());
@@ -215,7 +215,19 @@ bool BuildSimplifiedMNListDiff(const uint256& baseBlockHash, const uint256& bloc
         return false;
     }
 
-    LOCK(deterministicMNManager->cs);
+    return true;
+}
+
+bool BuildSimplifiedMNListDiff(const uint256& baseBlockHash, const uint256& blockHash, CSimplifiedMNListDiff& mnListDiffRet, std::string& errorRet)
+{
+    const CBlockIndex* baseBlockIndex;
+    const CBlockIndex* blockIndex;
+    CDiskBlockPos pos;
+    {
+        LOCK(cs_main);
+        if (!GetMNListDiffBlocks(baseBlockHash, blockHash, baseBlockIndex, blockIndex, errorRet)) return false;
+        pos = blockIndex->GetBlockPos();
+    }
 
     auto baseDmnList = deterministicMNManager->GetListForBlock(baseBlockIndex);
     auto dmnList = deterministicMNManager->GetListForBlock(blockIndex);
@@ -226,14 +238,9 @@ bool BuildSimplifiedMNListDiff(const uint256& baseBlockHash, const uint256& bloc
     // null block hash was provided to get the diff from the genesis block.
     mnListDiffRet.baseBlockHash = baseBlockHash;
 
-    if (!mnListDiffRet.BuildQuorumsDiff(baseBlockIndex, blockIndex)) {
-        errorRet = strprintf("failed to build quorums diff");
-        return false;
-    }
-
     // TODO store coinbase TX in CBlockIndex
     CBlock block;
-    if (!ReadBlockFromDisk(block, blockIndex, Params().GetConsensus())) {
+    if (!ReadBlockFromDisk(block, pos, blockIndex->nHeight, Params().GetConsensus()) || block.GetHash() != blockHash) {
         errorRet = strprintf("failed to read block %s from disk", blockHash.ToString());
         return false;
     }
@@ -247,6 +254,17 @@ bool BuildSimplifiedMNListDiff(const uint256& baseBlockHash, const uint256& bloc
     }
     vMatch[0] = true; // only coinbase matches
     mnListDiffRet.cbTxMerkleTree = CPartialMerkleTree(vHashes, vMatch);
+
+    // A reorg may have occurred during reconstruction. Protect the quorum DB iterator as well.
+    LOCK(cs_main);
+    if (!chainActive.Contains(blockIndex) || !chainActive.Contains(baseBlockIndex)) {
+        errorRet = "chain changed during masternode list reconstruction";
+        return false;
+    }
+    if (!mnListDiffRet.BuildQuorumsDiff(baseBlockIndex, blockIndex)) {
+        errorRet = "failed to build quorums diff";
+        return false;
+    }
 
     return true;
 }
