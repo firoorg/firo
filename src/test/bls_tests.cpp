@@ -155,6 +155,20 @@ BOOST_AUTO_TEST_CASE(batch_verifier_tests)
     Verify(msgs);
 }
 
+BOOST_AUTO_TEST_CASE(verify_contribution_requires_vector)
+{
+    CBLSWorker worker;
+    worker.Start();
+    const CBLSId id{uint256S("1")};
+    BLSVerificationVectorPtr vvec;
+    BLSSecretKeyVector shares;
+    BOOST_REQUIRE(worker.GenerateContributions(2, {id}, vvec, shares));
+    BOOST_CHECK(worker.AsyncVerifyContributionShare(id, vvec, shares.front()).get());
+    vvec.reset();
+    BOOST_CHECK(!worker.AsyncVerifyContributionShare(id, vvec, shares.front()).get());
+    BOOST_CHECK(!worker.VerifyContributionShare(id, vvec, shares.front()));
+}
+
 BOOST_AUTO_TEST_CASE(bls_verify_contribution_shares_empty_vvecs_tests)
 {
     CBLSWorker worker;
