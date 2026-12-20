@@ -155,6 +155,23 @@ BOOST_AUTO_TEST_CASE(batch_verifier_tests)
     Verify(msgs);
 }
 
+BOOST_AUTO_TEST_CASE(aggregate_rejects_invalid_contribution)
+{
+    CBLSWorker worker;
+    worker.Start();
+    const CBLSId id{uint256S("1")};
+    std::vector<BLSVerificationVectorPtr> vectors(2);
+    BLSSecretKeyVector shares, other;
+    BOOST_REQUIRE(worker.GenerateContributions(2, {id}, vectors[0], shares));
+    BOOST_REQUIRE(worker.GenerateContributions(2, {id}, vectors[1], other));
+    shares.push_back(other.front());
+    for (size_t i = 0; i < shares.size(); ++i) {
+        auto invalid = shares;
+        invalid[i].Reset();
+        BOOST_CHECK(!worker.VerifyContributionShares(id, vectors, invalid, false, true).at(i));
+    }
+}
+
 BOOST_AUTO_TEST_CASE(bls_verify_contribution_shares_empty_vvecs_tests)
 {
     CBLSWorker worker;
