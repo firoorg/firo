@@ -3095,19 +3095,27 @@ std::map<CTxDestination, ConsolidationPlan> CWallet::GetConsolidationPlans(const
             GetSizeOfCompactSize(low) - GetSizeOfCompactSize(1);
         CAmount requiredFee = 0;
         bool feePolicyFailure = false;
-        // Drop the smallest outputs until the batch pays its fee. Update its
-        // serialized size instead of reserializing every remaining input.
+        const CAmount minimumOutput = sized.vout.front().GetDustThreshold(dustRelayFee);
+        CAmount payout = 0;
+        // Existing dust can be spent, but the consolidated output must remain
+        // standard after fees. Drop the smallest inputs until it does.
         while (low >= 2) {
             requiredFee = GetMinimumFee(bytes, nTxConfirmTarget, mempool);
             feePolicyFailure = requiredFee < ::minRelayTxFee.GetFee(bytes);
-            if (total > requiredFee && !feePolicyFailure)
+            payout = total - requiredFee;
+            if (payout > 0 && payout >= minimumOutput && !feePolicyFailure)
                 break;
             bytes -= inputBytes;
             bytes -= GetSizeOfCompactSize(low) - GetSizeOfCompactSize(low - 1);
             total -= coins[--low].first;
         }
         if (low < 2) {
-            plan.error = feePolicyFailure ? _("Transaction too large for fee policy") : _("The transaction amount is too small to pay the fee");
+            if (feePolicyFailure)
+                plan.error = _("Transaction too large for fee policy");
+            else if (payout <= 0)
+                plan.error = _("The transaction amount is too small to pay the fee");
+            else
+                plan.error = _("The transaction amount is too small to send after the fee has been deducted");
             continue;
         }
 
@@ -3882,7 +3890,8 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletT
                     CAmount additionalFeeNeeded = nFeeNeeded - nFeeRet;
                     std::vector<CTxOut>::iterator change_position = txNew.vout.begin()+nChangePosInOut;
                     // Only reduce change if remaining amount is still a large enough output.
-                    if (change_position->nValue >= MIN_FINAL_CHANGE + additionalFeeNeeded) {
+                    const CAmount minimumChange = std::max(MIN_FINAL_CHANGE, change_position->GetDustThreshold(dustRelayFee));
+                    if (change_position->nValue - additionalFeeNeeded >= minimumChange) {
                         change_position->nValue -= additionalFeeNeeded;
                         nFeeRet += additionalFeeNeeded;
                         break; // Done, able to increase fee from change
@@ -3893,6 +3902,11 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletT
                 nFeeRet = nFeeNeeded;
                 continue;
             }
+        }
+
+        if (HasTooManyOutputsToScript(txNew.vout)) {
+            strFailReason = _("Too many outputs to the same destination");
+            return false;
         }
 
         if (sign)

@@ -52,6 +52,7 @@ public:
     {
         CAmount amount;
         bool isPrivate;
+        bool isDust;
     };
 
     explicit CoinControlDialog(bool anonymousMode, const PlatformStyle *platformStyle, QWidget *parent = 0);

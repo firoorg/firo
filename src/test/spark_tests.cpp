@@ -749,6 +749,19 @@ BOOST_AUTO_TEST_CASE(checktransaction)
     CMutableTransaction spendTx(wtx);
     auto spend = ParseSparkSpend(spendTx);
 
+    // Spark change has zero public value. Only the transparent payment is
+    // subject to dust and repeated-script policy.
+    std::string reason;
+    BOOST_CHECK(IsStandardTx(spendTx, reason));
+    CMutableTransaction mixed(spendTx);
+    mixed.vout.emplace_back(1, script);
+    BOOST_CHECK(!IsStandardTx(mixed, reason));
+    BOOST_CHECK_EQUAL(reason, "dust");
+    mixed.vout.pop_back();
+    mixed.vout.insert(mixed.vout.end(), 1000, CTxOut(CENT, script));
+    BOOST_CHECK(!IsStandardTx(mixed, reason));
+    BOOST_CHECK_EQUAL(reason, "too-many-outputs-to-script");
+
     // test get join split amounts
     BOOST_CHECK_EQUAL(1, GetSpendInputs(spendTx));
 
@@ -1108,6 +1121,9 @@ BOOST_AUTO_TEST_CASE(spark_coin_type_policy_and_consensus_activation)
     validMintTransaction.vin.emplace_back(
         COutPoint(uint256S("0x2"), 0));
     validMintTransaction.vout.emplace_back(1, validMintScript);
+
+    std::string policyReason;
+    BOOST_CHECK(IsStandardTx(validMintTransaction, policyReason));
 
     CValidationState validMintState;
     BOOST_CHECK(CheckTransaction(

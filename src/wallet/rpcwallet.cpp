@@ -974,6 +974,18 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
         }
         // ============================================
 
+        // Mixed sends commit the Spark mint first. Check the transparent
+        // outputs for dust, including after fee subtraction, before paying anyone.
+        if (!sparkRecipients.empty() && !transparentRecipients.empty()) {
+            CWalletTx preview;
+            CReserveKey keyChange(pwallet);
+            CAmount fee = 0;
+            int changePos = -1;
+            std::string error;
+            if (!pwallet->CreateTransaction(transparentRecipients, preview, keyChange, fee, changePos, error, nullptr, false))
+                throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, error);
+        }
+
         // Transactions ids that we return at the end
         std::vector<std::string> txids;
 
@@ -1205,14 +1217,24 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
             int nChangePosRet = -1;
             std::string strFailReason;
             
+            // Coin selection can change after minting. If the final payment fails,
+            // tell callers which part of a mixed send was already committed.
+            const auto paymentError = [&txids](const std::string& reason) {
+                if (txids.empty())
+                    return reason;
+                std::string message = "Spark transaction(s) already committed:";
+                for (const auto& txid : txids)
+                    message += " " + txid;
+                return message + ". Do not retry the whole payment. Transparent payment failed: " + reason;
+            };
             bool fCreated = pwallet->CreateTransaction(transparentRecipients, wtx, keyChange, nFeeRequired, nChangePosRet, strFailReason);
             if (!fCreated)
-                throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, strFailReason);
+                throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, paymentError(strFailReason));
             
             CValidationState state;
             if (!pwallet->CommitTransaction(wtx, keyChange, g_connman.get(), state)) {
-                strFailReason = strprintf("Transaction commit failed:: %s", state.GetRejectReason());
-                throw JSONRPCError(RPC_WALLET_ERROR, strFailReason);
+                strFailReason = strprintf("Transaction commit failed: %s", state.GetRejectReason());
+                throw JSONRPCError(RPC_WALLET_ERROR, paymentError(strFailReason));
             }
             
             txids.push_back(wtx.GetHash().GetHex());
@@ -5521,7 +5543,7 @@ UniValue bumpfee(const JSONRPCRequest& request)
 
     // If the output would become dust, discard it (converting the dust to fee)
     poutput->nValue -= nDelta;
-    if (poutput->nValue <= poutput->GetDustThreshold(::dustRelayFee)) {
+    if (poutput->IsDust(::dustRelayFee)) {
         LogPrint("rpc", "Bumping fee and discarding dust output\n");
         nNewFee += poutput->nValue;
         tx.vout.erase(tx.vout.begin() + nOutput);

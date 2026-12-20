@@ -557,19 +557,10 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
     // nPayAmount
     CAmount nPayAmount = 0;
     bool fDust = false;
-    CMutableTransaction txDummy;
     for (const PayAmount& payment : CoinControlDialog::payAmounts)
     {
-        const CAmount amount = payment.amount;
-        nPayAmount += amount;
-
-        if (amount > 0)
-        {
-            CTxOut txout(amount, (CScript)std::vector<unsigned char>(24, 0));
-            txDummy.vout.push_back(txout);
-            if (txout.IsDust(dustRelayFee))
-               fDust = true;
-        }
+        nPayAmount += payment.amount;
+        fDust |= payment.isDust;
     }
 
     CAmount nAmount             = 0;
@@ -731,7 +722,9 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
 
                 // Never create dust outputs; if we would, just add the dust to the fee.
                 if (nChange > 0 && nChange < MIN_CHANGE) {
-                    CTxOut txout(nChange, (CScript) std::vector<unsigned char>(24, 0));
+                    const auto& destination = coinControl->destChange;
+                    const CTxOut txout(nChange, GetScriptForDestination(
+                        boost::get<CNoDestination>(&destination) ? CTxDestination(CKeyID()) : destination));
                     if (txout.IsDust(dustRelayFee)) {
                         if (CoinControlDialog::fSubtractFeeFromAmount) // dust-change will be raised until no dust
                             nChange = txout.GetDustThreshold(dustRelayFee);

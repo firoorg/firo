@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 The Firo developers
+# Distributed under the MIT software license, see the accompanying
+# file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+"""Check transparent output relay policy independently of block validity."""
+
+from decimal import Decimal
+
+from test_framework.mininode import COIN, CTransaction, CTxOut, FromHex, ToHex
+from test_framework.script import CScript, OP_CHECKSIG, OP_DUP, OP_EQUALVERIFY, OP_HASH160, OP_RETURN
+from test_framework.test_framework import BitcoinTestFramework
+from test_framework.util import assert_equal, assert_raises_jsonrpc, connect_nodes_bi, start_nodes, sync_blocks
+
+
+def signed_payment(node, coin, outputs):
+    change = coin["amount"] - Decimal("0.002") - Decimal(sum(out.nValue for out in outputs)) / COIN
+    tx = FromHex(CTransaction(), node.createrawtransaction(
+        [{"txid": coin["txid"], "vout": coin["vout"]}], {node.getnewaddress(): change}))
+    tx.vout.extend(outputs)
+    signed = node.signrawtransaction(ToHex(tx))
+    assert_equal(signed["complete"], True)
+    return signed["hex"]
+
+
+class DustPolicyTest(BitcoinTestFramework):
+    def set_test_params(self):
+        self.num_nodes = 2
+        self.setup_clean_chain = True
+
+    def setup_network(self):
+        self.nodes = start_nodes(self.num_nodes, self.options.tmpdir,
+                                 [["-acceptnonstdtxn=0"], ["-acceptnonstdtxn=1"]])
+        connect_nodes_bi(self.nodes, 0, 1)
+        self.is_network_split = False
+
+    def run_test(self):
+        node, miner = self.nodes
+        node.generate(1000)  # Exchange addresses activate at height 1000 on regtest.
+        sync_blocks(self.nodes)
+        coins = node.listunspent()
+        recipient = miner.getnewaddress()
+        p2pkh = bytes.fromhex(node.validateaddress(recipient)["scriptPubKey"])
+        exchange = bytes.fromhex(node.validateaddress(miner.getnewexchangeaddress())["scriptPubKey"])
+
+        # A standard node must accept these same transactions once mined.
+        rejected = []
+        for outputs, reason in [
+            ([CTxOut(1091, p2pkh)], "dust"),
+            ([CTxOut(1097, exchange)], "dust"),
+            ([CTxOut(1092, p2pkh)] * 1001, "too-many-outputs-to-script"),
+        ]:
+            raw = signed_payment(node, coins.pop(), outputs)
+            assert_raises_jsonrpc(-26, reason, node.sendrawtransaction, raw)
+            rejected.append(miner.sendrawtransaction(raw))
+        assert_equal(node.getrawmempool(), [])
+        block = miner.generate(1)[0]
+        sync_blocks(self.nodes)
+        assert_equal(node.getbestblockhash(), block)
+        assert set(rejected).issubset(node.getblock(block)["tx"])
+
+        # Wallet funding must catch the same limit before any signing or broadcast.
+        repeated = CTransaction()
+        repeated.vout = [CTxOut(1092, p2pkh)] * 1001
+        assert_raises_jsonrpc(-32603, "Too many outputs", node.fundrawtransaction, ToHex(repeated))
+
+        # Pool payouts to distinct scripts can exceed the per-script limit.
+        payouts = [CTxOut(1092, CScript([OP_DUP, OP_HASH160, i.to_bytes(20, "little"),
+                                       OP_EQUALVERIFY, OP_CHECKSIG])) for i in range(1001)]
+        payouts.extend([CTxOut(1092, p2pkh)] * 1000)
+        payouts.extend([CTxOut(1098, exchange), CTxOut(0, CScript([OP_RETURN, b"pool"]))])
+        pool_tx = CTransaction()
+        pool_tx.vout = payouts
+        funded = node.fundrawtransaction(ToHex(pool_tx))
+        assert_equal(len(node.decoderawtransaction(funded["hex"])["vout"]), len(payouts) + 1)
+        signed = node.signrawtransaction(funded["hex"])
+        assert_equal(signed["complete"], True)
+        batch = node.sendrawtransaction(signed["hex"])
+        assert batch in node.getrawmempool()
+
+        assert_raises_jsonrpc(-4, "amount too small", node.sendtransparent, recipient, Decimal("0.00001091"))
+        payment = node.sendtransparent(recipient, Decimal("0.00001092"))
+        mined = node.getblock(node.generate(1)[0])["tx"]
+        assert batch in mined and payment in mined
+
+        # Bumping the fee keeps exactly standard change and discards only smaller change.
+        for fee, expected_fee, output_count in [(18908, 18908, 2), (18909, 20000, 1)]:
+            coin = node.listunspent()[0]
+            raw = node.createrawtransaction(
+                [{"txid": coin["txid"], "vout": coin["vout"], "sequence": 0xfffffffd}],
+                {recipient: coin["amount"] - Decimal("0.0002"), node.getrawchangeaddress(): Decimal("0.0001")})
+            txid = node.sendrawtransaction(node.signrawtransaction(raw)["hex"])
+            bumped = node.bumpfee(txid, {"totalFee": fee})
+            assert_equal(bumped["fee"], Decimal(expected_fee) / COIN)
+            assert_equal(len(node.getrawtransaction(bumped["txid"], 1)["vout"]), output_count)
+            node.generate(1)
+
+        # A rejected mixed payout must not leave a Spark mint in the mempool.
+        spark = node.getnewsparkaddress()[0]
+        node.mintspark({spark: {"amount": 1}})
+        node.generate(6)
+        mixed = {spark: Decimal("0.1"), recipient: Decimal("0.00001091")}
+        assert_raises_jsonrpc(-6, "amount too small", node.sendmany, "", mixed)
+        assert_equal(node.getrawmempool(), [])
+
+        # The gross amount can be valid while the net payment is dust.
+        node.settxfee(Decimal("0.0002"))
+        mixed[recipient] = Decimal("0.00004750")
+        assert_raises_jsonrpc(-6, "too small to send after the fee", node.sendmany, "", mixed, 1, "", [recipient])
+        assert_equal(node.getrawmempool(), [])
+
+        # A mixed batch at the exact transparent minimum still pays both recipients.
+        mixed[recipient] = Decimal("0.00001092")
+        txids = node.sendmany("", mixed)
+        assert_equal(len(txids), 2)
+        assert set(txids).issubset(node.getblock(node.generate(1)[0])["tx"])
+
+        # A real Spark spend can pay a one-unit private recipient alongside
+        # an exact-minimum transparent output and private change.
+        node.generate(6)
+        private_recipient = miner.getnewsparkaddress()[0]
+        spend = node.sendspark({
+            private_recipient: {"amount": Decimal("0.00000001"), "subtractFee": False},
+            recipient: {"amount": Decimal("0.00001092"), "subtractFee": False},
+        })
+        assert spend in node.getrawmempool()
+        assert spend in node.getblock(node.generate(1)[0])["tx"]
+        sync_blocks(self.nodes)
+        assert_equal(miner.getbestblockhash(), node.getbestblockhash())
+
+
+if __name__ == "__main__":
+    DustPolicyTest().main()

@@ -3,6 +3,7 @@
 #include "../../policy/policy.h"
 #include "../../spark/state.h"
 #include "../coincontrol.h"
+#include "../sparkspendbatch.h"
 #include "../wallet.h"
 #include "../../spark/sparkwallet.h"
 #include "../../streams.h"
@@ -314,6 +315,29 @@ BOOST_AUTO_TEST_CASE(mint_subtract_fee)
     std::vector<spark::MintedCoinData> mintedCoins;
     mintedCoins.push_back(data);
 
+    // A fee-inclusive mint leaving 600 units of transparent change must
+    // raise that change once, even if estimating the fee takes two passes.
+    {
+        auto outputs = mintedCoins;
+        outputs.front().v -= 600;
+        std::vector<std::pair<CWalletTx, CAmount>> preview;
+        CAmount totalFee = 0;
+        std::list<CReserveKey> keys;
+        int changePos = -1;
+        std::string error;
+        BOOST_REQUIRE_MESSAGE(pwalletMain->CreateSparkMintTransactions(
+            outputs, preview, totalFee, keys, changePos, true, error, true, nullptr), error);
+        BOOST_REQUIRE_EQUAL(preview.size(), 1U);
+        const auto& tx = *preview.front().first.tx;
+        BOOST_REQUIRE_EQUAL(tx.vout.size(), 2U);
+        BOOST_REQUIRE_GE(changePos, 0);
+        const auto& change = tx.vout.at(changePos);
+        BOOST_CHECK_EQUAL(change.nValue, change.GetDustThreshold(dustRelayFee));
+        BOOST_CHECK_GT(totalFee, 0);
+        BOOST_CHECK_EQUAL(tx.GetValueOut() + totalFee, v);
+        BOOST_CHECK(IsStandardTx(tx, error));
+    }
+
     const CFeeRate savedFee = payTxFee;
     payTxFee = CFeeRate(1000);
     std::string result = pwalletMain->MintAndStoreSpark(mintedCoins, wtxAndFee, true, true);
@@ -586,6 +610,14 @@ BOOST_AUTO_TEST_CASE(spend)
     GenerateBlocks(5);
     BOOST_CHECK_EQUAL(1, wtxAndFee.size());
     wtxAndFee.clear();
+
+    const CAmount minimum = sparkspendbatch::TransparentMinimumOutputAmount(script);
+    BOOST_REQUIRE_EQUAL(minimum, CTxOut(0, script).GetDustThreshold(dustRelayFee));
+    CAmount fee = 0;
+    BOOST_CHECK_EXCEPTION(pwalletMain->CreateSparkSpendTransaction({{script, minimum - 1, false}}, {}, fee),
+        std::runtime_error, [](const std::runtime_error& e) {
+            return std::string(e.what()).find("too small") != std::string::npos;
+        });
 
     auto spTx = GenerateSparkSpend({1 * COIN}, {}, nullptr);
 

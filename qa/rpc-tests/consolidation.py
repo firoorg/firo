@@ -18,11 +18,11 @@ class ConsolidationTest(BitcoinTestFramework):
         super().__init__()
         self.setup_clean_chain = True
         self.num_nodes = 2
-        self.node_args = ["-paytxfee=0.00001"]
+        self.node_args = ["-paytxfee=0.00001", "-acceptnonstdtxn=0"]
 
     def setup_network(self, split=False):
         self.nodes = start_nodes(self.num_nodes, self.options.tmpdir,
-                                 [self.node_args, self.node_args])
+                                 [self.node_args, ["-acceptnonstdtxn=1"]])
         connect_nodes_bi(self.nodes, 0, 1)
         self.is_network_split = False
         self.sync_all()
@@ -37,21 +37,22 @@ class ConsolidationTest(BitcoinTestFramework):
         watched = self.nodes[1].getnewaddress()
         node.importaddress(watched, "watch only", False)
 
-        # Real UTXOs: the largest 13 outputs can pay their fee, but all 50 cannot.
+        # The largest 13 outputs can pay their fee and leave a standard output.
         coin = node.listunspent()[0]
-        change = coin["amount"] - Decimal("2.00012098")
+        change = coin["amount"] - Decimal("2.00013190")
         funding = FromHex(CTransaction(), node.createrawtransaction(
             [{"txid": coin["txid"], "vout": coin["vout"]}], {other: change}))
         script = bytes.fromhex(node.validateaddress(address)["scriptPubKey"])
-        funding.vout += [CTxOut(value, script) for value in [1000, 1000] + [1] * 48]
+        funding.vout += [CTxOut(value, script) for value in [1546, 1546] + [1] * 48]
         dust_script = bytes.fromhex(node.validateaddress(dust)["scriptPubKey"])
         funding.vout += [CTxOut(1, dust_script) for _ in range(50)]
         watch_script = bytes.fromhex(node.validateaddress(watched)["scriptPubKey"])
         funding.vout += [CTxOut(100000000, watch_script) for _ in range(2)]
         signed = node.signrawtransaction(ToHex(funding))
         assert_equal(signed["complete"], True)
-        funding_id = node.sendrawtransaction(signed["hex"])
-        node.generate(1)
+        # Mine historical dust on the permissive peer, then spend it under standard policy.
+        funding_id = self.nodes[1].sendrawtransaction(signed["hex"])
+        self.nodes[1].generate(1)
         self.sync_all()
 
         assert_raises_jsonrpc(-1, "consolidateaddress", node.consolidateaddress)
@@ -86,7 +87,8 @@ class ConsolidationTest(BitcoinTestFramework):
         assert_equal(preview["eligible_outputs"], 50)
         assert_equal(preview["inputs"], 13)
         assert_equal(preview["size_limited"], False)
-        assert_equal(preview["amount"] + preview["fee"], Decimal("0.00002011"))
+        assert_equal(preview["amount"] + preview["fee"], Decimal("0.00003103"))
+        assert preview["amount"] >= Decimal("0.00001092")
         assert_equal(node.getwalletinfo(), info)
         assert_equal(node.listunspent(), unspent)
         assert_equal(node.getrawmempool(), mempool)

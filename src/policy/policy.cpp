@@ -13,6 +13,7 @@
 #include "utilstrencodings.h"
 
 #include <boost/foreach.hpp>
+#include <map>
 
     /**
      * Check transaction inputs to mitigate two
@@ -54,6 +55,22 @@ bool IsStandard(const CScript& scriptPubKey, txnouttype& whichType, const bool w
         return false;
 
     return whichType != TX_NONSTANDARD;
+}
+
+bool HasTooManyOutputsToScript(const std::vector<CTxOut>& outputs)
+{
+    if (outputs.size() <= MAX_STANDARD_OUTPUTS_PER_SCRIPT)
+        return false;
+
+    std::map<CScript, unsigned int> counts;
+    for (const auto& output : outputs) {
+        const auto& script = output.scriptPubKey;
+        if (script.IsUnspendable() || script.IsMint())
+            continue;
+        if (++counts[script] > MAX_STANDARD_OUTPUTS_PER_SCRIPT)
+            return true;
+    }
+    return false;
 }
 
 bool IsStandardTx(const CTransaction& tx, std::string& reason, const bool witnessEnabled)
@@ -125,6 +142,11 @@ bool IsStandardTx(const CTransaction& tx, std::string& reason, const bool witnes
             reason = "dust";
             return false;
         }
+    }
+
+    if (HasTooManyOutputsToScript(tx.vout)) {
+        reason = "too-many-outputs-to-script";
+        return false;
     }
 
     // only one OP_RETURN txout is permitted

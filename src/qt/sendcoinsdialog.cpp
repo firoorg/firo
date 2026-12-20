@@ -1696,7 +1696,8 @@ void SendCoinsDialog::coinControlUpdateLabels()
             SendCoinsRecipient rcp = entry->getValue();
             const bool isPrivate =
                 model->validateSparkAddress(rcp.address) || rcp.address.startsWith("@");
-            CoinControlDialog::payAmounts.append({rcp.amount, isPrivate});
+            const bool isDust = !isPrivate && rcp.amount > 0 && GUIUtil::isDust(rcp.address, rcp.amount);
+            CoinControlDialog::payAmounts.append({rcp.amount, isPrivate, isDust});
             if (rcp.fSubtractFeeFromAmount)
                 CoinControlDialog::fSubtractFeeFromAmount = true;
             if (!rcp.opReturnData.empty())

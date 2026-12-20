@@ -1326,7 +1326,7 @@ bool CSparkWallet::CreateSparkMintTransactions(
                         // vout to create mint
                         CTxOut txout(recipient.nAmount, recipient.scriptPubKey);
 
-                        if (txout.IsDust(::minRelayTxFee)) {
+                        if (txout.IsDust(::dustRelayFee)) {
                             strFailReason = _("Transaction amount too small");
                             return false;
                         }
@@ -1405,9 +1405,18 @@ bool CSparkWallet::CreateSparkMintTransactions(
 
                         CTxOut newTxOut(nChange, scriptChange);
 
-                        // Never create dust outputs; if we would, just
-                        // add the dust to the fee.
-                        if (newTxOut.IsDust(::minRelayTxFee)) {
+                        // Keep fee-inclusive mints within the requested budget, as in
+                        // CreateTransaction. The final mints are generated below.
+                        if (subtractFeeFromAmount && newTxOut.IsDust(::dustRelayFee)) {
+                            const CAmount shortfall = newTxOut.GetDustThreshold(::dustRelayFee) - nChange;
+                            if (cmp::less_equal(singleTxOutputs.front().v, shortfall)) {
+                                strFailReason = _("Transaction amount too small");
+                                return false;
+                            }
+                            singleTxOutputs.front().v -= shortfall;
+                            newTxOut.nValue += shortfall;
+                        }
+                        if (newTxOut.IsDust(::dustRelayFee)) {
                             nChangePosInOut = -1;
                             nFeeRet += nChange;
                             reservekey.ReturnKey();
@@ -1886,7 +1895,7 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
 
                 CTxOut vout(recipient.nAmount, recipient.scriptPubKey);
 
-                if (vout.IsDust(minRelayTxFee)) {
+                if (vout.IsDust(::dustRelayFee)) {
                     std::string err;
 
                     if (recipient.fSubtractFeeFromAmount && fee > 0) {
@@ -1905,6 +1914,9 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
                 transparentOut += vout.nValue;
                 tx.vout.push_back(vout);
             }
+
+            if (HasTooManyOutputsToScript(tx.vout))
+                throw std::runtime_error(_("Too many outputs to the same destination"));
 
             spendInCurrentTx -= transparentOut;
             privOutputs.clear();

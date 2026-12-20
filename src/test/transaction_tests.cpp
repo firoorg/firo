@@ -690,36 +690,37 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     t.vout[0].nValue = 90*CENT;
     CKey key;
     key.MakeNewKey(true);
-    t.vout[0].scriptPubKey = GetScriptForDestination(key.GetPubKey().GetID());
+    const CKeyID keyID = key.GetPubKey().GetID();
+    const CScript p2pkh = GetScriptForDestination(keyID);
+    t.vout[0].scriptPubKey = p2pkh;
 
     std::string reason;
     BOOST_CHECK(IsStandardTx(t, reason));
 
-    // Check dust with default relay fee:
-    CAmount nDustThreshold = 182 * dustRelayFee.GetFeePerK()/1000 * 3;
-    //TO DO BOOST_CHECK_EQUAL(nDustThreshold, 546);
-    // dust:
-    t.vout[0].nValue = nDustThreshold - 1;
-    //TO DO BOOST_CHECK(!IsStandardTx(t, reason));
-    // not dust:
-    t.vout[0].nValue = nDustThreshold;
-    BOOST_CHECK(IsStandardTx(t, reason));
+    const auto checkDustBoundary = [&](const CScript& script, CAmount threshold) {
+        t.vout[0] = CTxOut(threshold - 1, script);
+        BOOST_CHECK_EQUAL(t.vout[0].GetDustThreshold(dustRelayFee), threshold);
+        BOOST_CHECK(!IsStandardTx(t, reason));
+        BOOST_CHECK_EQUAL(reason, "dust");
+        t.vout[0].nValue = threshold;
+        BOOST_CHECK(IsStandardTx(t, reason));
+    };
+    BOOST_CHECK_EQUAL(dustRelayFee.GetFeePerK(), 2000);
+    checkDustBoundary(p2pkh, 1092);
+    checkDustBoundary(GetScriptForDestination(CScriptID(p2pkh)), 1080);
+    checkDustBoundary(GetScriptForDestination(CExchangeKeyID(keyID)), 1098);
 
-    // Check dust with odd relay fee to verify rounding:
-    // nDustThreshold = 182 * 1234 / 1000 * 3
+    // Round the fee down before multiplying by three.
+    const CFeeRate savedDustRelayFee = dustRelayFee;
     dustRelayFee = CFeeRate(1234);
-    // dust:
-    t.vout[0].nValue = 672 - 1;
-    //TO DO BOOST_CHECK(!IsStandardTx(t, reason));
-    // not dust:
-    t.vout[0].nValue = 672;
-    BOOST_CHECK(IsStandardTx(t, reason));
-    dustRelayFee = CFeeRate(DUST_RELAY_TX_FEE);
+    checkDustBoundary(p2pkh, 672);
+    dustRelayFee = savedDustRelayFee;
 
     t.vout[0].scriptPubKey = CScript() << OP_1;
     BOOST_CHECK(!IsStandardTx(t, reason));
 
     // MAX_OP_RETURN_RELAY-byte TX_NULL_DATA (standard)
+    t.vout[0].nValue = 0;
     t.vout[0].scriptPubKey = CScript() << OP_RETURN << std::vector<unsigned char>(MAX_OP_RETURN_RELAY - 4);
 
     BOOST_CHECK_EQUAL(MAX_OP_RETURN_RELAY, t.vout[0].scriptPubKey.size());
@@ -763,6 +764,63 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     t.vout[0].scriptPubKey = CScript() << OP_RETURN;
     t.vout[1].scriptPubKey = CScript() << OP_RETURN;
     BOOST_CHECK(!IsStandardTx(t, reason));
+}
+
+BOOST_AUTO_TEST_CASE(spending_existing_dust)
+{
+    CBasicKeyStore keystore;
+    CKey key;
+    key.MakeNewKey(true);
+    BOOST_REQUIRE(keystore.AddKey(key));
+    const CScript script = GetScriptForDestination(key.GetPubKey().GetID());
+    CMutableTransaction funding;
+    funding.vin.emplace_back(uint256S("01"), 0);
+    funding.vout.emplace_back(CENT, script);
+    funding.vout.emplace_back(1, script);
+
+    // A tiny change output fails relay policy but passes CheckTransaction.
+    std::string reason;
+    BOOST_CHECK(!IsStandardTx(funding, reason));
+    BOOST_CHECK_EQUAL(reason, "dust");
+    CValidationState state;
+    BOOST_REQUIRE(CheckTransaction(funding, state, true, funding.GetHash(), false, INT_MAX));
+
+    CCoinsView base;
+    CCoinsViewCache view(&base);
+    AddCoins(view, funding, 1);
+    CMutableTransaction spend;
+    spend.vin.emplace_back(funding.GetHash(), 0);
+    spend.vin.emplace_back(funding.GetHash(), 1);
+    spend.vout.emplace_back(CENT - 1000, script);
+    BOOST_REQUIRE(SignSignature(keystore, funding, spend, 0, SIGHASH_ALL));
+    BOOST_REQUIRE(SignSignature(keystore, funding, spend, 1, SIGHASH_ALL));
+    BOOST_CHECK(AreInputsStandard(spend, view));
+    BOOST_CHECK(IsStandardTx(spend, reason));
+}
+
+BOOST_AUTO_TEST_CASE(standard_output_script_limit)
+{
+    CMutableTransaction tx;
+    tx.vin.emplace_back(uint256S("01"), 0);
+    std::string reason;
+    const CScript p2pkh = GetScriptForDestination(CKeyID());
+    const CScript p2sh = GetScriptForDestination(CScriptID(p2pkh));
+    const CScript exchange = GetScriptForDestination(CExchangeKeyID());
+    for (const auto& script : {p2pkh, p2sh, exchange}) {
+        tx.vout.assign(1000, CTxOut(CENT, script));
+        tx.vout.emplace_back(CENT, script == p2pkh ? exchange : p2pkh);
+        BOOST_CHECK(IsStandardTx(tx, reason));
+
+        // A different amount or an intervening payee does not reset the count.
+        tx.vout.emplace_back(2 * CENT, script);
+        BOOST_CHECK(!IsStandardTx(tx, reason));
+        BOOST_CHECK_EQUAL(reason, "too-many-outputs-to-script");
+    }
+
+    tx.vout.clear();
+    for (int i = 0; i < 1001; ++i)
+        tx.vout.emplace_back(CENT, GetScriptForDestination(CScriptID(CScript() << i)));
+    BOOST_CHECK(IsStandardTx(tx, reason));
 }
 
 BOOST_AUTO_TEST_CASE(negative_version_encodings)

@@ -177,6 +177,7 @@ testScripts = [
     'transactions_verification_after_restart.py',
     'getblocktemplate_coinbase.py',
     'consolidation.py',
+    'dust_policy.py',
 
     # Evo Znodes
     'dip3-deterministicmns.py',

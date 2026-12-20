@@ -226,7 +226,8 @@ public:
         // need a CTxIn of at least 67 bytes to spend:
         // so dust is a spendable txout less than
         // 294*minRelayTxFee/1000 (in satoshis).
-        if (scriptPubKey.IsUnspendable())
+        // Mint values follow privacy protocol rules. Spark SMints carry zero public value.
+        if (scriptPubKey.IsUnspendable() || scriptPubKey.IsMint())
             return 0;
 
         size_t nSize = GetSerializeSize(*this, SER_DISK, 0);
@@ -244,16 +245,9 @@ public:
         return 3 * minRelayTxFee.GetFee(nSize);
     }
 
-    bool IsDust() const
+    bool IsDust(const CFeeRate &dustFee) const
     {
-        return false;
-    }
-
-    bool IsDust(const CFeeRate &minRelayTxFee) const
-    {
-//        return (nValue < GetDustThreshold(minRelayTxFee));
-        //firo: disable dust
-        return false;
+        return nValue < GetDustThreshold(dustFee);
     }
 
     friend bool operator==(const CTxOut& a, const CTxOut& b)
