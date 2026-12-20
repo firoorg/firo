@@ -113,6 +113,25 @@ CMutableTransaction MakeTestTransaction(const COutPoint& prevout = COutPoint(uin
 
 BOOST_FIXTURE_TEST_SUITE(llmq_instantsend_tests, InstantSendTestingSetup)
 
+BOOST_AUTO_TEST_CASE(legacy_duplicate_lock_cleanup)
+{
+    CDBWrapper raw({}, 1 << 20, true);
+    llmq::CInstantSendLock lock;
+    lock.txid = uint256S("1");
+    lock.inputs.emplace_back(uint256S("2"), 0);
+    const auto hash = ::SerializeHash(lock);
+    llmq::CInstantSendDb(raw).WriteNewInstantSendLock(hash, lock);
+    raw.Write(std::make_tuple(std::string("is_i"), uint256S("3")), lock);
+
+    llmq::CInstantSendDb db(raw);
+    BOOST_CHECK_EQUAL(db.GetInstantSendLockCount(), 1U);
+    BOOST_REQUIRE(db.GetInstantSendLockByHash(hash));
+    BOOST_CHECK(db.GetInstantSendLockByInput(lock.inputs.front()) == db.GetInstantSendLockByHash(hash));
+    db.WriteInstantSendLockMined(hash, 10);
+    db.RemoveConfirmedInstantSendLocks(10);
+    BOOST_CHECK_EQUAL(db.GetInstantSendLockCount(), 0U);
+}
+
 /** MemPoolConflictRemovalTracker reports a TX evicted from the mempool by a conflicting mined TX with a null block
  * index. InstantSend must drop it instead of treating it like a mined TX, which left it in nonLockedTxs forever. */
 BOOST_AUTO_TEST_CASE(conflict_evicted_tx_is_untracked)
