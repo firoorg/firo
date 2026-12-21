@@ -18,6 +18,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QScopedValueRollback>
 #include <QScopeGuard>
 #include <QTimer>
 
@@ -131,19 +132,13 @@ void TestSendCoinsEntry::testCoinControlDust()
     OptionsModel options;
     const auto features = options.index(OptionsModel::CoinControlFeatures);
     const bool enabled = options.getCoinControlFeatures();
-    CCoinControl control;
-    const auto restore = qScopeGuard([&, previous = pwalletMain, previousControl = CoinControlDialog::coinControl,
-                                      previousPayments = CoinControlDialog::payAmounts, previousFee = payTxFee,
-                                      previousBytes = CoinControlDialog::extraOutputBytes] {
-        pwalletMain = previous;
-        CoinControlDialog::coinControl = previousControl;
-        CoinControlDialog::payAmounts = previousPayments;
-        CoinControlDialog::extraOutputBytes = previousBytes;
-        payTxFee = previousFee;
-        options.setData(features, enabled);
-    });
-    pwalletMain = &wallet;
-    CoinControlDialog::coinControl = &control;
+    auto& control = *CoinControlDialog::coinControl;
+    const QScopedValueRollback restoreWallet(pwalletMain, &wallet);
+    const QScopedValueRollback restoreControl(control, CCoinControl{});
+    const QScopedValueRollback restorePayments(CoinControlDialog::payAmounts);
+    const QScopedValueRollback restoreBytes(CoinControlDialog::extraOutputBytes);
+    const QScopedValueRollback restoreFee(payTxFee);
+    const auto restoreFeatures = qScopeGuard([&] { options.setData(features, enabled); });
     options.setData(features, true);
     const std::unique_ptr<const PlatformStyle> style(PlatformStyle::instantiate("other"));
     WalletModel model(style.get(), &wallet, &options);
