@@ -132,7 +132,8 @@ class DustPolicyTest(BitcoinTestFramework):
 
         # Folding small change into the fee must respect the configured maximum.
         source = node.getnewaddress()
-        node.sendtransparent(source, 1)
+        sources = [node.getnewaddress(), node.getnewaddress()]
+        node.sendmany("", {source: 1, sources[0]: Decimal("0.1"), sources[1]: Decimal("0.1")})
         node.generate(1)
         coin = node.listunspent(1, 9999999, [source])[0]
         self.stop_node(0)
@@ -155,6 +156,24 @@ class DustPolicyTest(BitcoinTestFramework):
         txid = node.sendrawtransaction(node.signrawtransaction(raw)["hex"])
         assert_raises_jsonrpc(-4, "too high", node.bumpfee, txid, {"totalFee": 19500})
         assert_equal(node.getrawmempool(), [txid])
+
+        # A fee-on-top estimate would discard one unit and exceed the cap.
+        # Only the marked Spark recipient may fund the fee or a change top-up.
+        node.generate(6)
+        for address, leftover in zip(sources, (19501, 1)):
+            node.lockunspent(True)
+            node.lockunspent(False, [{"txid": c["txid"], "vout": c["vout"]}
+                                     for c in node.listunspent() if c.get("address") != address])
+            txid = node.sendtoaddress({
+                spark: {"amount": Decimal("0.00000001"), "subtractFee": False},
+                private_recipient: {"amount": Decimal(10000000 - leftover - 1) / COIN, "subtractFee": True},
+            })
+            outputs = node.getrawtransaction(txid, 1)["vout"]
+            change = max(546, leftover)
+            values = sorted((o["scriptPubKey"]["type"], int(o["value"] * COIN)) for o in outputs)
+            assert_equal(values, [("pubkeyhash", change), ("sparkmint", 1),
+                                  ("sparkmint", 10000000 - change - 19500 - 1)])
+            assert txid in node.getblock(node.generate(1)[0])["tx"]
 
 
 if __name__ == "__main__":

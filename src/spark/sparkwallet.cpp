@@ -1153,8 +1153,15 @@ bool CSparkWallet::CreateSparkMintTransactions(
         std::string& strFailReason,
         bool fSplit,
         const CCoinControl *coinControl,
-        bool autoMintAll)
+        bool autoMintAll,
+        const std::set<size_t>& feePayers)
 {
+    // Explicit recipient indices only apply to a single, unsplit mint.
+    if (!feePayers.empty() && (!subtractFeeFromAmount || fSplit || autoMintAll || *feePayers.rbegin() >= outputs.size())) {
+        strFailReason = _("Invalid Spark fee recipient");
+        return false;
+    }
+    const size_t firstFeePayer = feePayers.empty() ? 0 : *feePayers.begin();
 
     int nChangePosRequest = nChangePosInOut;
 
@@ -1299,18 +1306,21 @@ bool CSparkWallet::CreateSparkMintTransactions(
                     }
 
                     if (subtractFeeFromAmount) {
-                        if (singleTxOutputs.empty()) {
+                        if (singleTxOutputs.empty() || (!feePayers.empty() && singleTxOutputs.size() != outputs.size())) {
                             strFailReason = _("Transaction amount too small");
                             return false;
                         }
-                        const CAmount outputCount = static_cast<CAmount>(singleTxOutputs.size());
-                        const CAmount singleFee = nFeeRet / outputCount;
-                        const CAmount remainder = nFeeRet % outputCount;
+                        const CAmount count = static_cast<CAmount>(feePayers.empty() ? singleTxOutputs.size() : feePayers.size());
+                        const CAmount share = nFeeRet / count;
+                        CAmount remainder = nFeeRet % count;
                         for (size_t i = 0; i < singleTxOutputs.size(); ++i) {
-                            CAmount feeToSubtract = singleFee;
-                            if (i == 0) {
-                                feeToSubtract += remainder;
-                            }
+                            if (!feePayers.empty() && !feePayers.count(i))
+                                continue;
+                            // JSON payments distribute rounding units in recipient order.
+                            // All-output mints charge the entire remainder to the first.
+                            const CAmount extra = feePayers.empty() ? remainder : std::min<CAmount>(1, remainder);
+                            remainder -= extra;
+                            const CAmount feeToSubtract = share + extra;
                             if (cmp::less_equal(singleTxOutputs[i].v, feeToSubtract)) {
                                 strFailReason = _("Transaction amount too small");
                                 return false;
@@ -1402,11 +1412,11 @@ bool CSparkWallet::CreateSparkMintTransactions(
                         // CreateTransaction. The final mints are generated below.
                         if (subtractFeeFromAmount && nChange < minimumChange) {
                             const CAmount shortfall = minimumChange - nChange;
-                            if (cmp::less_equal(singleTxOutputs.front().v, shortfall)) {
+                            if (cmp::less_equal(singleTxOutputs[firstFeePayer].v, shortfall)) {
                                 strFailReason = _("Transaction amount too small");
                                 return false;
                             }
-                            singleTxOutputs.front().v -= shortfall;
+                            singleTxOutputs[firstFeePayer].v -= shortfall;
                             newTxOut.nValue = minimumChange;
                         }
                         if (newTxOut.nValue < minimumChange) {

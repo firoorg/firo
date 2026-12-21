@@ -13,6 +13,8 @@
 #include "../sync.h"
 #include "../chain.h"
 
+#include <set>
+
 struct CRecipient;
 class CReserveKey;
 class CCoinControl;
@@ -146,7 +148,8 @@ public:
             std::string& strFailReason,
             bool fSplit,
             const CCoinControl *coinControl,
-            bool autoMintAll = false);
+            bool autoMintAll = false,
+            const std::set<size_t>& feePayers = {});
 
     /**
      * Build a Spark spend. Chaum V2 is selected when the next block is at or

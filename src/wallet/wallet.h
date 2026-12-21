@@ -1036,7 +1036,8 @@ public:
             bool fSplit,
             bool autoMintAll = false,
             bool fAskFee = false,
-            const CCoinControl *coinControl = NULL);
+            const CCoinControl *coinControl = NULL,
+            const std::set<size_t>& feePayers = {});
 
     /**
      * Build a Spark spend. Chaum V2 is selected when the next block is at or
