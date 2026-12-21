@@ -1,5 +1,7 @@
 #include "test_sendcoinsentry.h"
 
+#include "base58.h"
+#include "bitcoinunits.h"
 #include "chain.h"
 #include "clientmodel.h"
 #include "coincontroldialog.h"
@@ -8,11 +10,16 @@
 #include "platformstyle.h"
 #include "sendcoinsdialog.h"
 #include "ui_interface.h"
+#include "wallet/coincontrol.h"
 #include "wallet/wallet.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QScopeGuard>
+#include <QTimer>
 
 #include <limits>
 #include <memory>
@@ -116,6 +123,99 @@ void TestSendCoinsEntry::testPrivateModeUpdatesExistingEntries()
         &dialog, "setAnonymizeMode", Qt::DirectConnection, Q_ARG(bool, false)));
     QVERIFY(firstSubtractFee->isEnabled());
     QVERIFY(secondSubtractFee->isEnabled());
+}
+
+void TestSendCoinsEntry::testCoinControlDust()
+{
+    CWallet wallet;
+    OptionsModel options;
+    const auto features = options.index(OptionsModel::CoinControlFeatures);
+    const bool enabled = options.getCoinControlFeatures();
+    CCoinControl control;
+    const auto restore = qScopeGuard([&, previous = pwalletMain, previousControl = CoinControlDialog::coinControl,
+                                      previousPayments = CoinControlDialog::payAmounts, previousFee = payTxFee,
+                                      previousBytes = CoinControlDialog::extraOutputBytes] {
+        pwalletMain = previous;
+        CoinControlDialog::coinControl = previousControl;
+        CoinControlDialog::payAmounts = previousPayments;
+        CoinControlDialog::extraOutputBytes = previousBytes;
+        payTxFee = previousFee;
+        options.setData(features, enabled);
+    });
+    pwalletMain = &wallet;
+    CoinControlDialog::coinControl = &control;
+    options.setData(features, true);
+    const std::unique_ptr<const PlatformStyle> style(PlatformStyle::instantiate("other"));
+    WalletModel model(style.get(), &wallet, &options);
+    SendCoinsDialog dialog(style.get());
+    dialog.setModel(&model);
+
+    CMutableTransaction funding;
+    funding.vout.emplace_back(COIN, GetScriptForDestination(CKeyID()));
+    wallet.mapWallet.emplace(funding.GetHash(), CWalletTx(&wallet, MakeTransactionRef(funding)));
+    control.Select(COutPoint(funding.GetHash(), 0));
+    payTxFee = CFeeRate(1000);
+    control.nMinimumTotalFee = 10000;
+    const QString p2pkh = QString::fromStdString(CBitcoinAddress(CKeyID()).ToString());
+    const QString p2sh = QString::fromStdString(CBitcoinAddress(CScriptID()).ToString());
+    auto* dust = dialog.findChild<QLabel*>("labelCoinControlLowOutput");
+    auto* change = dialog.findChild<QLabel*>("labelCoinControlChange");
+    auto* custom = dialog.findChild<QCheckBox*>("checkBoxCoinControlChange");
+    auto* address = dialog.findChild<QLineEdit*>("lineEditCoinControlChange");
+    QVERIFY(dust && change && custom && address);
+
+    // The same net 543 units are dust for P2PKH but standard for P2SH.
+    SendCoinsRecipient payment;
+    payment.address = p2pkh;
+    payment.amount = 10543;
+    dialog.entry->setValue(payment);
+    QVERIFY(!dust->property("dust").toBool());
+    dialog.entry->setSubtractFeeFromAmount(true);
+    QVERIFY(dust->property("dust").toBool());
+    dialog.entry->setAddress(p2sh);
+    QVERIFY(!dust->property("dust").toBool());
+
+    payment.amount = COIN - 543;
+    dialog.entry->setValue(payment);
+    dialog.entry->setSubtractFeeFromAmount(true);
+    const auto formatted = [&](CAmount amount) {
+        return BitcoinUnits::formatWithUnit(options.getDisplayUnit(), amount);
+    };
+    QCOMPARE(change->text(), formatted(546));
+    const auto answerChangePrompt = [&](QMessageBox::StandardButton answer) {
+        QTimer::singleShot(0, &dialog, [answer] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                box->button(answer)->click();
+        });
+    };
+    address->setText(p2sh);
+    answerChangePrompt(QMessageBox::Yes);
+    custom->setChecked(true);
+    QCOMPARE(change->text(), formatted(543));
+    custom->setChecked(false);
+    QCOMPARE(change->text(), formatted(546));
+    answerChangePrompt(QMessageBox::Yes);
+    custom->setChecked(true);
+    answerChangePrompt(QMessageBox::Cancel);
+    address->textEdited(p2sh);
+    QVERIFY(address->text().isEmpty());
+    QCOMPARE(change->text(), formatted(546));
+
+    // The first of two fee payers covers the odd unit and any change shortfall.
+    control.nMinimumTotalFee = 10001;
+    payment.amount = 5547;
+    dialog.entry->setValue(payment);
+    dialog.entry->setSubtractFeeFromAmount(true);
+    auto* second = dialog.addEntry();
+    payment.address = p2sh;
+    payment.amount = COIN - 5547;
+    second->setValue(payment);
+    second->setSubtractFeeFromAmount(true);
+    QVERIFY(!dust->property("dust").toBool());
+    payment.amount -= 545;
+    second->setValue(payment);
+    second->setSubtractFeeFromAmount(true);
+    QVERIFY(dust->property("dust").toBool());
 }
 
 void TestSendCoinsEntry::testSparkCoinControlSizeEstimate()

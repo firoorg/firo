@@ -50,9 +50,10 @@ class CoinControlDialog : public QDialog
 public:
     struct PayAmount
     {
+        QString address;
         CAmount amount;
         bool isPrivate;
-        bool isDust;
+        bool subtractFee;
     };
 
     explicit CoinControlDialog(bool anonymousMode, const PlatformStyle *platformStyle, QWidget *parent = 0);
@@ -74,7 +75,6 @@ public:
 
     static QList<PayAmount> payAmounts;
     static CCoinControl *coinControl;
-    static bool fSubtractFeeFromAmount;
     static std::size_t extraOutputBytes;
 
 private:

@@ -44,7 +44,6 @@
 
 QList<CoinControlDialog::PayAmount> CoinControlDialog::payAmounts;
 CCoinControl* CoinControlDialog::coinControl = new CCoinControl();
-bool CoinControlDialog::fSubtractFeeFromAmount = false;
 std::size_t CoinControlDialog::extraOutputBytes = 0;
 
 unsigned int CoinControlDialog::estimateSparkTxBytes(
@@ -556,11 +555,13 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
 
     // nPayAmount
     CAmount nPayAmount = 0;
-    bool fDust = false;
+    int feePayers = 0;
+    CAmount changeTopUp = 0;
     for (const PayAmount& payment : CoinControlDialog::payAmounts)
     {
         nPayAmount += payment.amount;
-        fDust |= payment.isDust;
+        if (payment.subtractFee)
+            ++feePayers;
     }
 
     CAmount nAmount             = 0;
@@ -678,7 +679,7 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
                 CWallet::GetMinimumFee(nBytes, nTxConfirmTarget, mempool));
             if (nPayAmount > 0) {
                 nChange = nAmount - nPayAmount;
-                if (!CoinControlDialog::fSubtractFeeFromAmount)
+                if (feePayers == 0)
                     nChange -= nPayFee;
             }
         } else {
@@ -695,7 +696,7 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
             }
 
             // in the subtract fee from amount case, we can tell if zero change already and subtract the bytes, so that fee calculation afterwards is accurate
-            if (CoinControlDialog::fSubtractFeeFromAmount)
+            if (feePayers > 0)
                 if (nAmount - nPayAmount == 0)
                     nBytes -= 34;
 
@@ -717,7 +718,7 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
 
             if (nPayAmount > 0) {
                 nChange = nAmount - nPayAmount;
-                if (!CoinControlDialog::fSubtractFeeFromAmount)
+                if (feePayers == 0)
                     nChange -= nPayFee;
 
                 // Never create dust outputs; if we would, just add the dust to the fee.
@@ -726,22 +727,42 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
                     const CTxOut txout(nChange, GetScriptForDestination(
                         boost::get<CNoDestination>(&destination) ? CTxDestination(CKeyID()) : destination));
                     if (txout.IsDust(dustRelayFee)) {
-                        if (CoinControlDialog::fSubtractFeeFromAmount) // dust-change will be raised until no dust
-                            nChange = txout.GetDustThreshold(dustRelayFee);
-                        else {
+                        if (feePayers > 0) {
+                            changeTopUp = txout.GetDustThreshold(dustRelayFee) - nChange;
+                            nChange += changeTopUp;
+                        } else {
                             nPayFee += nChange;
                             nChange = 0;
                         }
                     }
                 }
 
-                if (nChange == 0 && !CoinControlDialog::fSubtractFeeFromAmount)
+                if (nChange == 0 && feePayers == 0)
                     nBytes -= 34;
             }
         }
 
         // after fee
         nAfterFee = std::max<CAmount>(nAmount - nPayFee, 0);
+    }
+
+    // As in the wallet, the first fee-paying transparent output covers
+    // the rounding remainder and any shortfall in transparent change.
+    bool fDust = false;
+    const CAmount share = feePayers ? nPayFee / feePayers : 0;
+    CAmount extra = changeTopUp + (feePayers ? nPayFee % feePayers : 0);
+    for (const PayAmount& payment : payAmounts) {
+        if (payment.isPrivate || payment.amount <= 0)
+            continue;
+        CAmount amount = payment.amount;
+        if (payment.subtractFee) {
+            amount -= share + extra;
+            extra = 0;
+        }
+        if (GUIUtil::isDust(payment.address, amount)) {
+            fDust = true;
+            break;
+        }
     }
 
     // actually update labels
@@ -775,7 +796,7 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
     {
         l3->setText(ASYMP_UTF8 + l3->text());
         l4->setText(ASYMP_UTF8 + l4->text());
-        if (nChange > 0 && !CoinControlDialog::fSubtractFeeFromAmount)
+        if (nChange > 0 && feePayers == 0)
             l8->setText(ASYMP_UTF8 + l8->text());
     }
 

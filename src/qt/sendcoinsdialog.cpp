@@ -1093,8 +1093,7 @@ SendCoinsEntry *SendCoinsDialog::addEntry()
 
     ui->entries->addWidget(entry);
     connect(entry, &SendCoinsEntry::removeEntry, this, &SendCoinsDialog::removeEntry);
-    connect(entry, &SendCoinsEntry::payAmountChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
-    connect(entry, &SendCoinsEntry::subtractFeeFromAmountChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
+    connect(entry, &SendCoinsEntry::paymentChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
     connect(entry, &SendCoinsEntry::rosenBridgeChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
     connect(entry, &SendCoinsEntry::rosenBridgeChanged, this, &SendCoinsDialog::updateRosenBridgeState);
 
@@ -1593,6 +1592,7 @@ void SendCoinsDialog::coinControlChangeChecked(int state)
         CoinControlDialog::coinControl->destChange = CNoDestination();
         ui->labelCoinControlChangeLabel->clear();
         ui->labelCoinControlChangeLabel->hide();
+        coinControlUpdateLabels();
     }
     else
         // use this to re-validate an already entered address
@@ -1659,6 +1659,7 @@ void SendCoinsDialog::coinControlChangeEdited(const QString& text)
     }
     // The label only takes room beside the address field while it has something to say.
     ui->labelCoinControlChangeLabel->setVisible(!ui->labelCoinControlChangeLabel->text().isEmpty());
+    coinControlUpdateLabels();
 }
 
 // Coin Control: update labels
@@ -1686,7 +1687,6 @@ void SendCoinsDialog::coinControlUpdateLabels()
 
     // set pay amounts
     CoinControlDialog::payAmounts.clear();
-    CoinControlDialog::fSubtractFeeFromAmount = false;
     CoinControlDialog::extraOutputBytes = 0;
     for(int i = 0; i < ui->entries->count(); ++i)
     {
@@ -1696,10 +1696,7 @@ void SendCoinsDialog::coinControlUpdateLabels()
             SendCoinsRecipient rcp = entry->getValue();
             const bool isPrivate =
                 model->validateSparkAddress(rcp.address) || rcp.address.startsWith("@");
-            const bool isDust = !isPrivate && rcp.amount > 0 && GUIUtil::isDust(rcp.address, rcp.amount);
-            CoinControlDialog::payAmounts.append({rcp.amount, isPrivate, isDust});
-            if (rcp.fSubtractFeeFromAmount)
-                CoinControlDialog::fSubtractFeeFromAmount = true;
+            CoinControlDialog::payAmounts.append({rcp.address, rcp.amount, isPrivate, rcp.fSubtractFeeFromAmount});
             if (!rcp.opReturnData.empty())
                 CoinControlDialog::extraOutputBytes += RosenBridge::SerializedOutputSize(rcp.opReturnData);
         }

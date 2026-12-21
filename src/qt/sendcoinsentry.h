@@ -57,8 +57,7 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void removeEntry(SendCoinsEntry *entry);
-    void payAmountChanged();
-    void subtractFeeFromAmountChanged();
+    void paymentChanged();
     void rosenBridgeChanged();
 
 private Q_SLOTS:
