@@ -8,7 +8,11 @@ BOOST_AUTO_TEST_SUITE(multiexponentation_tests)
 
 BOOST_AUTO_TEST_CASE(multiexponentation_test)
 {
-    std::vector<int> sizes = {1, 4, 20, 57, 136, 159, 160, 161, 235, 1260, 4420, 7880, 16050, 10, 100, 1000, 5000};
+    std::vector<int> sizes = {
+        1, 4, 20, 57, 136, 159, 160, 161, 235, 1260, 4420, 7880, 16050, 10, 100, 1000, 5000,
+        // First sizes selecting Pippenger bucket windows 11 and 12 without endomorphism.
+        17901, 32801
+    };
 
     for(unsigned int j = 0; j < sizes.size(); ++j){
         int size = sizes[j];
@@ -31,7 +35,9 @@ BOOST_AUTO_TEST_CASE(multiexponentation_test)
         secp_primitives::MultiExponent multiexponent(gens, scalars);
         secp_primitives::GroupElement result = multiexponent.get_multiple();
 
-        BOOST_CHECK_EQUAL(r,result);
+        BOOST_TEST_CONTEXT("point count " << size) {
+            BOOST_CHECK_EQUAL(r, result);
+        }
     }
 }
 
