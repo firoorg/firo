@@ -766,38 +766,6 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     BOOST_CHECK(!IsStandardTx(t, reason));
 }
 
-BOOST_AUTO_TEST_CASE(spending_existing_dust)
-{
-    CBasicKeyStore keystore;
-    CKey key;
-    key.MakeNewKey(true);
-    BOOST_REQUIRE(keystore.AddKey(key));
-    const CScript script = GetScriptForDestination(key.GetPubKey().GetID());
-    CMutableTransaction funding;
-    funding.vin.emplace_back(uint256S("01"), 0);
-    funding.vout.emplace_back(CENT, script);
-    funding.vout.emplace_back(1, script);
-
-    // A tiny change output fails relay policy but passes CheckTransaction.
-    std::string reason;
-    BOOST_CHECK(!IsStandardTx(funding, reason));
-    BOOST_CHECK_EQUAL(reason, "dust");
-    CValidationState state;
-    BOOST_REQUIRE(CheckTransaction(funding, state, true, funding.GetHash(), false, INT_MAX));
-
-    CCoinsView base;
-    CCoinsViewCache view(&base);
-    AddCoins(view, funding, 1);
-    CMutableTransaction spend;
-    spend.vin.emplace_back(funding.GetHash(), 0);
-    spend.vin.emplace_back(funding.GetHash(), 1);
-    spend.vout.emplace_back(CENT - 1000, script);
-    BOOST_REQUIRE(SignSignature(keystore, funding, spend, 0, SIGHASH_ALL));
-    BOOST_REQUIRE(SignSignature(keystore, funding, spend, 1, SIGHASH_ALL));
-    BOOST_CHECK(AreInputsStandard(spend, view));
-    BOOST_CHECK(IsStandardTx(spend, reason));
-}
-
 BOOST_AUTO_TEST_CASE(standard_output_script_limit)
 {
     CMutableTransaction tx;

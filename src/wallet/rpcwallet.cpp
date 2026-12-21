@@ -32,6 +32,7 @@
 
 #include <stdint.h>
 
+#include <boost/algorithm/string/join.hpp>
 #include <boost/assign/list_of.hpp>
 
 #include <univalue.h>
@@ -1222,10 +1223,8 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
             const auto paymentError = [&txids](const std::string& reason) {
                 if (txids.empty())
                     return reason;
-                std::string message = "Spark transaction(s) already committed:";
-                for (const auto& txid : txids)
-                    message += " " + txid;
-                return message + ". Do not retry the whole payment. Transparent payment failed: " + reason;
+                return "Spark transaction(s) already committed: " + boost::algorithm::join(txids, " ") +
+                    ". Do not retry the whole payment. Transparent payment failed: " + reason;
             };
             bool fCreated = pwallet->CreateTransaction(transparentRecipients, wtx, keyChange, nFeeRequired, nChangePosRet, strFailReason);
             if (!fCreated)

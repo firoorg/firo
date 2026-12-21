@@ -1322,17 +1322,9 @@ bool CSparkWallet::CreateSparkMintTransactions(
                     // Generate dummy mint coins to save time
                     std::vector<unsigned char> serial_context;
                     std::vector<CRecipient> recipients = CSparkWallet::CreateSparkMintRecipients(singleTxOutputs, serial_context, false);
-                    for (auto& recipient : recipients) {
-                        // vout to create mint
-                        CTxOut txout(recipient.nAmount, recipient.scriptPubKey);
+                    for (const auto& recipient : recipients)
+                        tx.vout.emplace_back(recipient.nAmount, recipient.scriptPubKey);
 
-                        if (txout.IsDust(::dustRelayFee)) {
-                            strFailReason = _("Transaction amount too small");
-                            return false;
-                        }
-
-                        tx.vout.push_back(txout);
-                    }
                     // Choose coins to use
                     CAmount nValueIn = 0;
                     if (!pwalletMain->SelectCoins(itr->second, nValueToSelect, setCoins, nValueIn, coinControl)) {
@@ -1404,19 +1396,20 @@ bool CSparkWallet::CreateSparkMintTransactions(
                         }
 
                         CTxOut newTxOut(nChange, scriptChange);
+                        const CAmount minimumChange = newTxOut.GetDustThreshold(::dustRelayFee);
 
                         // Keep fee-inclusive mints within the requested budget, as in
                         // CreateTransaction. The final mints are generated below.
-                        if (subtractFeeFromAmount && newTxOut.IsDust(::dustRelayFee)) {
-                            const CAmount shortfall = newTxOut.GetDustThreshold(::dustRelayFee) - nChange;
+                        if (subtractFeeFromAmount && nChange < minimumChange) {
+                            const CAmount shortfall = minimumChange - nChange;
                             if (cmp::less_equal(singleTxOutputs.front().v, shortfall)) {
                                 strFailReason = _("Transaction amount too small");
                                 return false;
                             }
                             singleTxOutputs.front().v -= shortfall;
-                            newTxOut.nValue += shortfall;
+                            newTxOut.nValue = minimumChange;
                         }
-                        if (newTxOut.IsDust(::dustRelayFee)) {
+                        if (newTxOut.nValue < minimumChange) {
                             nChangePosInOut = -1;
                             nFeeRet += nChange;
                             reservekey.ReturnKey();
