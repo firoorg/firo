@@ -315,11 +315,11 @@ BOOST_AUTO_TEST_CASE(mint_subtract_fee)
     std::vector<spark::MintedCoinData> mintedCoins;
     mintedCoins.push_back(data);
 
-    // A fee-inclusive mint leaving 600 units of transparent change must
+    // A fee-inclusive mint leaving 500 units of transparent change must
     // raise that change once, even if estimating the fee takes two passes.
     {
         auto outputs = mintedCoins;
-        outputs.front().v -= 600;
+        outputs.front().v -= 500;
         std::vector<std::pair<CWalletTx, CAmount>> preview;
         CAmount totalFee = 0;
         std::list<CReserveKey> keys;

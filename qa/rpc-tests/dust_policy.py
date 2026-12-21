@@ -46,9 +46,9 @@ class DustPolicyTest(BitcoinTestFramework):
         # A standard node must accept these same transactions once mined.
         rejected = []
         for outputs, reason in [
-            ([CTxOut(1091, p2pkh)], "dust"),
-            ([CTxOut(1097, exchange)], "dust"),
-            ([CTxOut(1092, p2pkh)] * 1001, "too-many-outputs-to-script"),
+            ([CTxOut(545, p2pkh)], "dust"),
+            ([CTxOut(548, exchange)], "dust"),
+            ([CTxOut(600, p2pkh)] * 1001, "too-many-outputs-to-script"),
         ]:
             raw = signed_payment(node, coins.pop(), outputs)
             assert_raises_jsonrpc(-26, reason, node.sendrawtransaction, raw)
@@ -61,14 +61,14 @@ class DustPolicyTest(BitcoinTestFramework):
 
         # Wallet funding must catch the same limit before any signing or broadcast.
         repeated = CTransaction()
-        repeated.vout = [CTxOut(1092, p2pkh)] * 1001
+        repeated.vout = [CTxOut(600, p2pkh)] * 1001
         assert_raises_jsonrpc(-32603, "Too many outputs", node.fundrawtransaction, ToHex(repeated))
 
         # Pool payouts to distinct scripts can exceed the per-script limit.
-        payouts = [CTxOut(1092, CScript([OP_DUP, OP_HASH160, i.to_bytes(20, "little"),
+        payouts = [CTxOut(546, CScript([OP_DUP, OP_HASH160, i.to_bytes(20, "little"),
                                        OP_EQUALVERIFY, OP_CHECKSIG])) for i in range(1001)]
-        payouts.extend([CTxOut(1092, p2pkh)] * 1000)
-        payouts.extend([CTxOut(1098, exchange), CTxOut(0, CScript([OP_RETURN, b"pool"]))])
+        payouts.extend([CTxOut(600, p2pkh)] * 1000)
+        payouts.extend([CTxOut(549, exchange), CTxOut(0, CScript([OP_RETURN, b"pool"]))])
         pool_tx = CTransaction()
         pool_tx.vout = payouts
         funded = node.fundrawtransaction(ToHex(pool_tx))
@@ -78,13 +78,15 @@ class DustPolicyTest(BitcoinTestFramework):
         batch = node.sendrawtransaction(signed["hex"])
         assert batch in node.getrawmempool()
 
-        assert_raises_jsonrpc(-4, "amount too small", node.sendtransparent, recipient, Decimal("0.00001091"))
-        payment = node.sendtransparent(recipient, Decimal("0.00001092"))
+        assert_raises_jsonrpc(-4, "amount too small", node.sendtransparent, recipient, Decimal("0.00000545"))
+        payment = node.sendtransparent(recipient, Decimal("0.00000546"))
+        # Stack Wallet uses a 1,000-unit owner payment when registering a masternode.
+        owner_payment = node.sendtransparent(recipient, Decimal("0.00001000"))
         mined = node.getblock(node.generate(1)[0])["tx"]
-        assert batch in mined and payment in mined
+        assert {batch, payment, owner_payment}.issubset(mined)
 
         # Bumping the fee keeps exactly standard change and discards only smaller change.
-        for fee, expected_fee, output_count in [(18908, 18908, 2), (18909, 20000, 1)]:
+        for fee, expected_fee, output_count in [(19454, 19454, 2), (19455, 20000, 1)]:
             coin = node.listunspent()[0]
             raw = node.createrawtransaction(
                 [{"txid": coin["txid"], "vout": coin["vout"], "sequence": 0xfffffffd}],
@@ -99,7 +101,7 @@ class DustPolicyTest(BitcoinTestFramework):
         spark = node.getnewsparkaddress()[0]
         node.mintspark({spark: {"amount": 1}})
         node.generate(6)
-        mixed = {spark: Decimal("0.1"), recipient: Decimal("0.00001091")}
+        mixed = {spark: Decimal("0.1"), recipient: Decimal("0.00000545")}
         assert_raises_jsonrpc(-6, "amount too small", node.sendmany, "", mixed)
         assert_equal(node.getrawmempool(), [])
 
@@ -110,7 +112,7 @@ class DustPolicyTest(BitcoinTestFramework):
         assert_equal(node.getrawmempool(), [])
 
         # A mixed batch at the exact transparent minimum still pays both recipients.
-        mixed[recipient] = Decimal("0.00001092")
+        mixed[recipient] = Decimal("0.00000546")
         txids = node.sendmany("", mixed)
         assert_equal(len(txids), 2)
         assert set(txids).issubset(node.getblock(node.generate(1)[0])["tx"])
@@ -121,7 +123,7 @@ class DustPolicyTest(BitcoinTestFramework):
         private_recipient = miner.getnewsparkaddress()[0]
         spend = node.sendspark({
             private_recipient: {"amount": Decimal("0.00000001"), "subtractFee": False},
-            recipient: {"amount": Decimal("0.00001092"), "subtractFee": False},
+            recipient: {"amount": Decimal("0.00000546"), "subtractFee": False},
         })
         assert spend in node.getrawmempool()
         assert spend in node.getblock(node.generate(1)[0])["tx"]

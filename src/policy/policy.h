@@ -49,7 +49,7 @@ static const unsigned int MAX_STANDARD_P2WSH_SCRIPT_SIZE = 3600;
  * standard and should be done with care and ideally rarely. It makes sense to
  * only increase the dust limit after prior releases were already not creating
  * outputs below the new threshold */
-static const unsigned int DUST_RELAY_TX_FEE = 2000;
+static const unsigned int DUST_RELAY_TX_FEE = 1000;
 /** Limit repeated transparent outputs without limiting the number of distinct payees. */
 static const unsigned int MAX_STANDARD_OUTPUTS_PER_SCRIPT = 1000;
 /**

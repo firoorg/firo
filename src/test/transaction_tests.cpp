@@ -705,10 +705,10 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
         t.vout[0].nValue = threshold;
         BOOST_CHECK(IsStandardTx(t, reason));
     };
-    BOOST_CHECK_EQUAL(dustRelayFee.GetFeePerK(), 2000);
-    checkDustBoundary(p2pkh, 1092);
-    checkDustBoundary(GetScriptForDestination(CScriptID(p2pkh)), 1080);
-    checkDustBoundary(GetScriptForDestination(CExchangeKeyID(keyID)), 1098);
+    BOOST_CHECK_EQUAL(dustRelayFee.GetFeePerK(), 1000);
+    checkDustBoundary(p2pkh, 546);
+    checkDustBoundary(GetScriptForDestination(CScriptID(p2pkh)), 540);
+    checkDustBoundary(GetScriptForDestination(CExchangeKeyID(keyID)), 549);
 
     // Round the fee down before multiplying by three.
     const CFeeRate savedDustRelayFee = dustRelayFee;

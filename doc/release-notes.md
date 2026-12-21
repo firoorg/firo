@@ -34,6 +34,26 @@ but severe issues with the libc++ version on 10.7.x keep it from running reliabl
 Notable changes
 ===============
 
+Transparent payments and payouts
+--------------------------------
+
+Nodes now check transparent outputs before accepting a transaction into the
+mempool. Exchanges and mining pools should check each payout and any change
+after deducting fees.
+
+- `dust` means a transparent output is below its minimum. At the default
+  `-dustrelayfee` of 0.00001000 FIRO/kB, the minimum is 546 atomic units
+  for P2PKH, 540 for P2SH and 549 for exchange addresses. An output at the
+  minimum is accepted. Accumulate smaller payouts until they reach it.
+- `too-many-outputs-to-script` means more than 1,000 outputs in one
+  transaction pay the same transparent script, including any change to
+  that script. Combine repeated payouts or split the batch. This limit
+  does not restrict the number of distinct payees.
+
+These checks also apply to transparent outputs of Spark spends. Spark mints
+and private change are exempt. Existing small outputs remain spendable.
+Block validity is unchanged.
+
 Wallet GUI
 ----------
 

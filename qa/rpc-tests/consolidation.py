@@ -39,11 +39,11 @@ class ConsolidationTest(BitcoinTestFramework):
 
         # The largest 13 outputs can pay their fee and leave a standard output.
         coin = node.listunspent()[0]
-        change = coin["amount"] - Decimal("2.00013190")
+        change = coin["amount"] - Decimal("2.00012644")
         funding = FromHex(CTransaction(), node.createrawtransaction(
             [{"txid": coin["txid"], "vout": coin["vout"]}], {other: change}))
         script = bytes.fromhex(node.validateaddress(address)["scriptPubKey"])
-        funding.vout += [CTxOut(value, script) for value in [1546, 1546] + [1] * 48]
+        funding.vout += [CTxOut(value, script) for value in [1273, 1273] + [1] * 48]
         dust_script = bytes.fromhex(node.validateaddress(dust)["scriptPubKey"])
         funding.vout += [CTxOut(1, dust_script) for _ in range(50)]
         watch_script = bytes.fromhex(node.validateaddress(watched)["scriptPubKey"])
@@ -87,8 +87,8 @@ class ConsolidationTest(BitcoinTestFramework):
         assert_equal(preview["eligible_outputs"], 50)
         assert_equal(preview["inputs"], 13)
         assert_equal(preview["size_limited"], False)
-        assert_equal(preview["amount"] + preview["fee"], Decimal("0.00003103"))
-        assert preview["amount"] >= Decimal("0.00001092")
+        assert_equal(preview["amount"] + preview["fee"], Decimal("0.00002557"))
+        assert preview["amount"] >= Decimal("0.00000546")
         assert_equal(node.getwalletinfo(), info)
         assert_equal(node.listunspent(), unspent)
         assert_equal(node.getrawmempool(), mempool)
