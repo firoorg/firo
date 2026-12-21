@@ -59,6 +59,7 @@ set_property(TARGET secp256k1pp PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 target_link_libraries(secp256k1pp
   PUBLIC secp256k1 ${GMP_LIBRARIES}
+  PRIVATE OpenSSL::Crypto
 )
 
 add_library(secp256k1_asm INTERFACE)
