@@ -5513,13 +5513,6 @@ UniValue bumpfee(const JSONRPCRequest& request)
         }
     }
 
-    // Check that in all cases the new fee doesn't violate maxTxFee
-     if (nNewFee > maxTxFee) {
-         throw JSONRPCError(RPC_WALLET_ERROR,
-                            strprintf("Specified or calculated fee %s is too high (cannot be higher than maxTxFee %s)",
-                                      FormatMoney(nNewFee), FormatMoney(maxTxFee)));
-     }
-
     // check that fee rate is higher than mempool's minimum fee
     // (no point in bumping fee if we know that the new tx won't be accepted to the mempool)
     // This may occur if the user set TotalFee or paytxfee too low, if fallbackfee is too low, or, perhaps,
@@ -5546,6 +5539,13 @@ UniValue bumpfee(const JSONRPCRequest& request)
         LogPrint("rpc", "Bumping fee and discarding dust output\n");
         nNewFee += poutput->nValue;
         tx.vout.erase(tx.vout.begin() + nOutput);
+    }
+
+    // Include any discarded change in the fee limit.
+    if (nNewFee > maxTxFee) {
+        throw JSONRPCError(RPC_WALLET_ERROR,
+                           strprintf("Specified or calculated fee %s is too high (cannot be higher than maxTxFee %s)",
+                                     FormatMoney(nNewFee), FormatMoney(maxTxFee)));
     }
 
     // Mark new tx not replaceable, if requested.

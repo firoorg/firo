@@ -10,7 +10,7 @@ from decimal import Decimal
 from test_framework.mininode import COIN, CTransaction, CTxOut, FromHex, ToHex
 from test_framework.script import CScript, OP_CHECKSIG, OP_DUP, OP_EQUALVERIFY, OP_HASH160, OP_RETURN
 from test_framework.test_framework import BitcoinTestFramework
-from test_framework.util import assert_equal, assert_raises_jsonrpc, connect_nodes_bi, start_nodes, sync_blocks
+from test_framework.util import assert_equal, assert_raises_jsonrpc, connect_nodes_bi, start_node, start_nodes, sync_blocks
 
 
 def signed_payment(node, coin, outputs):
@@ -129,6 +129,32 @@ class DustPolicyTest(BitcoinTestFramework):
         assert spend in node.getblock(node.generate(1)[0])["tx"]
         sync_blocks(self.nodes)
         assert_equal(miner.getbestblockhash(), node.getbestblockhash())
+
+        # Folding small change into the fee must respect the configured maximum.
+        source = node.getnewaddress()
+        node.sendtransparent(source, 1)
+        node.generate(1)
+        coin = node.listunspent(1, 9999999, [source])[0]
+        self.stop_node(0)
+        node = self.nodes[0] = start_node(
+            0, self.options.tmpdir, ["-acceptnonstdtxn=0", "-maxtxfee=0.00019500", "-paytxfee=0.001"])
+        inputs = [{"txid": coin["txid"], "vout": coin["vout"], "sequence": 0xfffffffd}]
+        for delta in (0, 1, 546):
+            amount = 1 - Decimal(19500 + delta) / COIN
+            raw = node.createrawtransaction(inputs, {recipient: amount})
+            if delta == 1:
+                assert_raises_jsonrpc(-32603, "maximum", node.fundrawtransaction, raw)
+                assert_raises_jsonrpc(-4, "maximum", node.mintspark, {spark: {"amount": amount}}, False, [source])
+            else:
+                funded = node.fundrawtransaction(raw)
+                assert_equal(funded["fee"], Decimal("0.00019500"))
+                assert_equal(len(node.decoderawtransaction(funded["hex"])["vout"]), 2 if delta else 1)
+
+        raw = node.createrawtransaction(inputs, {recipient: Decimal("0.9998"),
+                                                node.getrawchangeaddress(): Decimal("0.0001")})
+        txid = node.sendrawtransaction(node.signrawtransaction(raw)["hex"])
+        assert_raises_jsonrpc(-4, "too high", node.bumpfee, txid, {"totalFee": 19500})
+        assert_equal(node.getrawmempool(), [txid])
 
 
 if __name__ == "__main__":

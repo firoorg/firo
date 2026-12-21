@@ -3770,6 +3770,10 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletT
                     {
                         nChangePosInOut = -1;
                         nFeeRet += nChange;
+                        if (nFeeRet > maxTxFee) {
+                            strFailReason = _("Discarding dust change would exceed the maximum transaction fee");
+                            return false;
+                        }
                         reservekey.ReturnKey();
                     }
                     else
