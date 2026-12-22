@@ -556,6 +556,36 @@ BOOST_AUTO_TEST_CASE(block_mint_scan_preserves_spends)
     spark::CSparkState::GetState()->Reset();
 }
 
+BOOST_AUTO_TEST_CASE(spend_marks_coin_before_worker_runs)
+{
+    GenerateBlocks(500);
+    std::vector<CMutableTransaction> mintTransactions;
+    GenerateMints({2 * COIN, 2 * COIN}, mintTransactions);
+    BOOST_REQUIRE(GenerateBlock(mintTransactions));
+    GenerateBlocks(5);
+
+    auto* wallet = pwalletMain->sparkWallet.get();
+    CAmount fee;
+    const CWalletTx wtx = wallet->CreateSparkSpendTransaction(
+        {{GetScriptForDestination(GenerateAddress().GetID()), COIN, false}}, {}, fee);
+    const auto lTags = spark::GetSparkUsedTags(*wtx.tx);
+    BOOST_REQUIRE_EQUAL(lTags.size(), 1);
+    const uint256 lTagHash = primitives::GetLTagHash(lTags[0]);
+    CBlock block;
+    block.sparkTxInfo = std::make_shared<spark::CSparkTxInfo>();
+    block.sparkTxInfo->spentLTags.emplace(lTags[0], 1);
+
+    // The worker needs cs_main, so only synchronous marks can be seen here.
+    LOCK(cs_main);
+    BOOST_REQUIRE(!wallet->getMintMeta(lTagHash).isUsed);
+    wallet->UpdateSpendStateFromMempool(lTags, wtx.GetHash());
+    BOOST_CHECK(wallet->getMintMeta(lTagHash).isUsed);
+
+    wallet->setCoinUnused(lTags[0]);
+    wallet->UpdateSpendStateFromBlock(block);
+    BOOST_CHECK(wallet->getMintMeta(lTagHash).isUsed);
+}
+
 BOOST_AUTO_TEST_CASE(spend)
 {
     pwalletMain->SetBroadcastTransactions(true);
