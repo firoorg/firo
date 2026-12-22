@@ -264,7 +264,7 @@ BOOST_AUTO_TEST_CASE(consolidation_transaction_limits_and_fee_failure)
     CReserveKey reserveKey(pwalletMain);
     CAmount fee = 0;
     std::string error;
-    // Firo permits dust outputs, but their combined value cannot pay the fee.
+    // Existing dust outputs can be spent, but their combined value cannot pay the fee.
     // Other addresses have ample funds, but must never subsidize this batch.
     BOOST_CHECK(!pwalletMain->CreateConsolidationTransaction(dustAddress, failed, reserveKey, fee, error));
     BOOST_CHECK_EQUAL(pwalletMain->GetConsolidationCoins().at(dustAddress).size(), 50);
@@ -292,7 +292,7 @@ BOOST_AUTO_TEST_CASE(consolidation_plan_fee_boundary_and_collateral)
     CMutableTransaction funding;
     funding.vin.emplace_back(COutPoint(uint256S("05"), 0));
     funding.vout.assign(300, CTxOut(1, script));
-    funding.vout[0].nValue = funding.vout[1].nValue = 18546;
+    funding.vout[0].nValue = funding.vout[1].nValue = 18818;
     CWalletTx received(pwalletMain, MakeTransactionRef(funding));
     received.hashBlock = chainActive.Tip()->GetBlockHash();
     received.nIndex = 1;
@@ -302,7 +302,7 @@ BOOST_AUTO_TEST_CASE(consolidation_plan_fee_boundary_and_collateral)
     BOOST_REQUIRE_EQUAL(plan.inputs.size(), 252);
     BOOST_CHECK_EQUAL(plan.signedBytes, 37340);
     BOOST_CHECK_EQUAL(plan.fee, 37340);
-    BOOST_CHECK_EQUAL(plan.total - plan.fee, 2);
+    BOOST_CHECK_EQUAL(plan.total - plan.fee, 546);
     BOOST_CHECK(!plan.sizeLimited);
     CWalletTx consolidated;
     CReserveKey reserveKey(pwalletMain);
@@ -317,7 +317,7 @@ BOOST_AUTO_TEST_CASE(consolidation_plan_fee_boundary_and_collateral)
     const CTxDestination wrappedAddress = CScriptID(witnessProgram);
     funding.vin[0].prevout.n = 1;
     funding.vout.assign(300, CTxOut(1, GetScriptForDestination(wrappedAddress)));
-    funding.vout[0].nValue = funding.vout[1].nValue = 21570;
+    funding.vout[0].nValue = funding.vout[1].nValue = 21839;
     CWalletTx wrappedReceived(pwalletMain, MakeTransactionRef(funding));
     wrappedReceived.hashBlock = received.hashBlock;
     wrappedReceived.nIndex = 4;
@@ -325,6 +325,7 @@ BOOST_AUTO_TEST_CASE(consolidation_plan_fee_boundary_and_collateral)
     const auto wrappedPlan = pwalletMain->GetConsolidationPlans(wrappedAddress).at(wrappedAddress);
     BOOST_REQUIRE_EQUAL(wrappedPlan.inputs.size(), 252);
     BOOST_CHECK_EQUAL(wrappedPlan.signedBytes, 43388);
+    BOOST_CHECK_EQUAL(wrappedPlan.total - wrappedPlan.fee, 540);
     BOOST_REQUIRE_MESSAGE(pwalletMain->CreateConsolidationTransaction(wrappedAddress, consolidated, reserveKey, fee, error), error);
     std::vector<std::pair<const CWalletTx*, unsigned int>> wrappedInputs;
     for (const auto& input : consolidated.tx->vin)
