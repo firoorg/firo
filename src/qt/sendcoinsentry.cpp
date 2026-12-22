@@ -520,8 +520,8 @@ bool SendCoinsEntry::validate()
         retval = false;
     }
 
-    // Reject dust outputs:
-    if (retval && GUIUtil::isDust(ui->payTo->text(), ui->payAmount->value())) {
+    // Reject transparent dust outputs:
+    if (retval && !isSparkAddress && GUIUtil::isDust(ui->payTo->text(), ui->payAmount->value())) {
         ui->payAmount->setValid(false);
         retval = false;
     }
