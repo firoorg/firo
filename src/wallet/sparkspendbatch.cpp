@@ -169,9 +169,9 @@ CAmount EstimateSingleInputSparkFee(size_t privateOutputs, size_t transparentOut
 CAmount TransparentMinimumOutputAmount(const CScript& scriptPubKey)
 {
     // CreateSparkSpendTransaction rejects transparent outputs with
-    // IsDust(minRelayTxFee). Keep planner fragments at or above that threshold
+    // IsDust(dustRelayFee). Keep planner fragments at or above that threshold
     // so a later batch cannot fail dust checks after earlier ones are planned.
-    const CAmount dust = CTxOut(0, scriptPubKey).GetDustThreshold(::minRelayTxFee);
+    const CAmount dust = CTxOut(0, scriptPubKey).GetDustThreshold(::dustRelayFee);
     return dust > 0 ? dust : 1;
 }
 

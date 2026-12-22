@@ -1325,12 +1325,6 @@ bool CSparkWallet::CreateSparkMintTransactions(
                     for (auto& recipient : recipients) {
                         // vout to create mint
                         CTxOut txout(recipient.nAmount, recipient.scriptPubKey);
-
-                        if (txout.IsDust(::minRelayTxFee)) {
-                            strFailReason = _("Transaction amount too small");
-                            return false;
-                        }
-
                         tx.vout.push_back(txout);
                     }
                     // Choose coins to use
@@ -1407,7 +1401,7 @@ bool CSparkWallet::CreateSparkMintTransactions(
 
                         // Never create dust outputs; if we would, just
                         // add the dust to the fee.
-                        if (newTxOut.IsDust(::minRelayTxFee)) {
+                        if (newTxOut.IsDust(::dustRelayFee)) {
                             nChangePosInOut = -1;
                             nFeeRet += nChange;
                             reservekey.ReturnKey();
@@ -1886,7 +1880,7 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
 
                 CTxOut vout(recipient.nAmount, recipient.scriptPubKey);
 
-                if (vout.IsDust(minRelayTxFee)) {
+                if (vout.IsDust(::dustRelayFee)) {
                     std::string err;
 
                     if (recipient.fSubtractFeeFromAmount && fee > 0) {

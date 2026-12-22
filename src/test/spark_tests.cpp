@@ -749,6 +749,14 @@ BOOST_AUTO_TEST_CASE(checktransaction)
     CMutableTransaction spendTx(wtx);
     auto spend = ParseSparkSpend(spendTx);
 
+    // The dust limit covers the transparent outputs of a spend, not the private ones.
+    std::string reason;
+    BOOST_CHECK(IsStandardTx(spendTx, reason));
+    CMutableTransaction dustTx(spendTx);
+    dustTx.vout.emplace_back(1, script);
+    BOOST_CHECK(!IsStandardTx(dustTx, reason));
+    BOOST_CHECK_EQUAL(reason, "dust");
+
     // test get join split amounts
     BOOST_CHECK_EQUAL(1, GetSpendInputs(spendTx));
 
