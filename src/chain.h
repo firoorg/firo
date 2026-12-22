@@ -182,6 +182,9 @@ struct CBlockIndexPrivacyData {
     std::unordered_map<GroupElement, std::pair<uint256, std::vector<unsigned char>>> sparkTxHashContext;
     std::unordered_map<GroupElement, int> spentLTags;
     std::unordered_map<uint256, uint256> ltagTxhash;
+    CAmount sparkMintValue = 0;
+    CAmount sparkSpendValue = 0;
+    bool fSparkPoolTotals = false;
 
     // EVO sporks
     ActiveSporkMap activeDisablingSporks;
@@ -195,6 +198,7 @@ struct CBlockIndexPrivacyData {
     bool IsEmpty() const {
         return sparkMintedCoins.empty() && sparkSetHash.empty() &&
                sparkTxHashContext.empty() && spentLTags.empty() && ltagTxhash.empty() &&
+               sparkMintValue == 0 && sparkSpendValue == 0 &&
                activeDisablingSporks.empty() && addedSparkNames.empty() && removedSparkNames.empty();
     }
 };

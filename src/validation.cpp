@@ -50,6 +50,7 @@
 #include "utiltime.h"
 #include "mtpstate.h"
 #include "sparkname.h"
+#include "spark/state.h"
 
 #include "coins.h"
 
@@ -199,12 +200,17 @@ namespace {
     /** chainwork for the last block that preciousblock has been applied to. */
     arith_uint256 nLastPreciousChainwork = 0;
 
-    /** Dirty block index entries. */
-    std::set<CBlockIndex*> setDirtyBlockIndex;
-
     /** Dirty block file entries. */
     std::set<int> setDirtyFileInfo;
 } // anon namespace
+
+/** Dirty block index entries. */
+std::set<CBlockIndex*> setDirtyBlockIndex;
+
+void MarkBlockIndexDirty(CBlockIndex* pindex)
+{
+    setDirtyBlockIndex.insert(pindex);
+}
 
 int GetHeight()
 {
@@ -990,6 +996,33 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
                     return state.Invalid(false, REJECT_CONFLICT, "txn-mempool-conflict");
                 }
             }
+        }
+    }
+
+    if (tx.IsSparkSpend()) {
+        if (!spark::IsSparkPoolBalanceReady())
+            return state.Invalid(false, REJECT_INVALID, "spark-pool-totals-pending");
+        try {
+            CAmount nSparkPoolBalance = spark::GetSparkPoolBalance();
+            {
+                LOCK(pool.cs);
+                for (CTxMemPool::txiter mi = pool.mapTx.begin(); mi != pool.mapTx.end(); ++mi) {
+                    const CTransaction& poolTx = mi->GetTx();
+                    if (!poolTx.IsSparkSpend())
+                        continue;
+                    try {
+                        const CAmount poolSpendOut = spark::GetSparkSpendPoolOut(poolTx);
+                        if (poolSpendOut >= nSparkPoolBalance)
+                            nSparkPoolBalance = 0;
+                        else
+                            nSparkPoolBalance -= poolSpendOut;
+                    } catch (const std::exception&) {
+                    }
+                }
+            }
+            if (spark::GetSparkSpendPoolOut(tx) > nSparkPoolBalance)
+                return state.DoS(100, false, REJECT_INVALID, "bad-spark-pool-negative");
+        } catch (const std::exception&) {
         }
     }
 
@@ -2630,6 +2663,9 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     AssertLockHeld(cs_main);
     assert(!isVerifyDB || fJustCheck);
 
+    if (!isVerifyDB && !spark::IsSparkPoolBalanceReady())
+        return state.Error("ConnectBlock(): Spark pool totals pending");
+
     int64_t nTimeStart = GetTimeMicros();
     //btzc: update nHeight, isVerifyDB
     // Check it again in case a previous version let a bad block in
@@ -2832,6 +2868,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     std::size_t nLelantus = 0;
 
     block.sparkTxInfo = std::make_shared<spark::CSparkTxInfo>();
+    CAmount nSparkPoolBalance = spark::GetSparkPoolBalance(isVerifyDB);
     for (unsigned int i = 0; i < block.vtx.size(); i++)
     {
         const CTransaction &tx = *(block.vtx[i]);
@@ -2901,6 +2938,9 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
 
             if (!MoneyRange(nFees))
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-fee-outofrange");
+
+            if (!spark::ApplySparkTransactionToPool(nSparkPoolBalance, tx, &state))
+                return false;
 
             // Check transaction against signa/lelantus state
             if (!CheckTransaction(
@@ -3471,21 +3511,33 @@ bool static DisconnectTip(CValidationState& state, const CChainParams& chainpara
         }
     }
 
+    if (!spark::DisconnectTipSpark(block, pindexDelete))
+        return error("DisconnectTip(): Spark pool rollback failed");
+
     // Apply the block atomically to the chain state.
     int64_t nStart = GetTimeMicros();
     {
         auto dbTx = evoDb->BeginTransaction();
 
         CCoinsViewCache view(pcoinsTip);
-        if (DisconnectBlock(block, state, pindexDelete, view) != DISCONNECT_OK)
+        if (DisconnectBlock(block, state, pindexDelete, view) != DISCONNECT_OK) {
+            const bool sparkRestored = spark::CSparkState::GetState()->AddBlock(pindexDelete);
+            const bool namesRestored = CSparkNameManager::GetInstance()->AddBlock(pindexDelete);
+            for (const auto& tx : block.vtx) {
+                if (tx->IsCoinBase())
+                    continue;
+                CValidationState stateDummy;
+                AcceptToMemoryPool(mempool, stateDummy, tx, false, NULL);
+            }
+            if (!sparkRestored || !namesRestored)
+                return AbortNode(state, "DisconnectTip(): failed to restore Spark state after DisconnectBlock failure");
             return error("DisconnectTip(): DisconnectBlock %s failed", pindexDelete->GetBlockHash().ToString());
+        }
         bool flushed = view.Flush();
         assert(flushed);
         dbTx->Commit();
     }
     LogPrint("bench", "- Disconnect block: %.2fms\n", (GetTimeMicros() - nStart) * 0.001);
-
-    spark::DisconnectTipSpark(block, pindexDelete);
 
     BatchProofContainer* batchProofContainer = BatchProofContainer::get_instance();
 
@@ -4937,9 +4989,18 @@ bool ProcessNewBlock(const CChainParams& chainparams, const std::shared_ptr<cons
         bool ret = fDeferBlockCheck ||
             CheckBlock(*pblock, state, chainparams.GetConsensus());
 
+        bool fSparkPoolBlock = false;
+        if (!spark::IsSparkPoolBalanceReady()) {
+            BlockMap::iterator mi = mapBlockIndex.find(pblock->GetHash());
+            fSparkPoolBlock = mi != mapBlockIndex.end() &&
+                mi->second->hasPrivacyData() &&
+                !mi->second->privacyData().fSparkPoolTotals &&
+                !mi->second->privacyData().spentLTags.empty();
+        }
         if (ret) {
             // Store to disk
-            ret = AcceptBlock(pblock, state, chainparams, &pindex, fForceProcessing, NULL, fNewBlock);
+            ret = AcceptBlock(pblock, state, chainparams, &pindex,
+                              fForceProcessing || fSparkPoolBlock, NULL, fNewBlock);
         }
         CheckBlockIndex(chainparams.GetConsensus());
         if (!ret) {
@@ -4950,6 +5011,14 @@ bool ProcessNewBlock(const CChainParams& chainparams, const std::shared_ptr<cons
     }
 
     NotifyHeaderTip();
+
+    if (!spark::IsSparkPoolBalanceReady()) {
+        {
+            LOCK(cs_main);
+            spark::TryCompleteSparkPoolBalance();
+        }
+        FlushStateToDisk();
+    }
 
     CValidationState state; // Only used to report errors, not invalidity - ignore it
     if (!ActivateBestChain(state, chainparams, pblock)) {
@@ -5311,7 +5380,12 @@ bool static LoadBlockIndexDB(const CChainParams& chainparams)
 
     PruneBlockIndexCandidates();
 
-    spark::BuildSparkStateFromIndex(&chainActive);
+    if (!spark::BuildSparkStateFromIndex(&chainActive))
+        return error("LoadBlockIndexDB(): failed to rebuild Spark pool totals");
+    CValidationState flushState;
+    if (!FlushStateToDisk(flushState, FLUSH_STATE_ALWAYS))
+        return error("LoadBlockIndexDB(): failed to write Spark pool totals: %s",
+                     FormatStateMessage(flushState));
 
     // Initialize MTP state
     MTPState::GetMTPState()->InitializeFromChain(&chainActive, chainparams.GetConsensus());
@@ -5433,6 +5507,8 @@ bool CVerifyDB::VerifyDB(const CChainParams& chainparams, CCoinsView *coinsview,
     // check level 4: try reconnecting blocks
     if (nCheckLevel >= 4) {
         spark::CSparkVerifyDBContext sparkContext(pindexState);
+        if (sparkContext.PoolRollbackFailed())
+            return error("VerifyDB(): Spark pool rollback failed");
         CBlockIndex *pindex = pindexState;
         while (pindex != chainActive.Tip()) {
             boost::this_thread::interruption_point();

@@ -16,6 +16,8 @@
 
 namespace spark_mintspend { struct spark_mintspend_test; }
 
+class CConnman;
+
 namespace spark {
 
 // Spark transaction info, added to the CBlock to ensure spark mint/spend transactions got their info stored into index
@@ -61,6 +63,14 @@ std::vector<spark::Coin>  GetSparkMintCoins(const CTransaction &tx);
 size_t GetSpendInputs(const CTransaction &tx);
 CAmount GetSpendTransparentAmount(const CTransaction& tx);
 
+CAmount GetSparkMintValue(const CTransaction& tx);
+CAmount GetSparkSpendPoolOut(const CTransaction& tx);
+bool ApplySparkTransactionToPool(CAmount& poolBalance, const CTransaction& tx, CValidationState* state = nullptr);
+CAmount GetSparkPoolBalance(bool isVerifyDB = false);
+bool IsSparkPoolBalanceReady();
+bool TryCompleteSparkPoolBalance();
+void ThreadFetchSparkPoolBlocks(CConnman& connman);
+
 /** Whether a Spark spend has a format mineable at the given block height. */
 bool IsSparkSpendFormatAllowed(const CTransaction& tx, int height);
 
@@ -82,7 +92,7 @@ bool ConnectBlockSpark(
         bool fJustCheck=false,
         bool isVerifyDB=false);
 
-void DisconnectTipSpark(CBlock &block, CBlockIndex *pindexDelete);
+bool DisconnectTipSpark(CBlock &block, CBlockIndex *pindexDelete);
 
 /** Drop a cached successful proof when the tx leaves the mempool. */
 void EraseCheckedSparkSpendTransaction(const uint256& hashTx);
@@ -213,9 +223,9 @@ public:
     void AddLTagTxHash(const uint256& lTagHash, const uint256& txHash);
     void RemoveSpend(const GroupElement& lTag);
     // Add everything from the block to the state
-    void AddBlock(CBlockIndex *index);
+    bool AddBlock(CBlockIndex *index);
     // Disconnect block from the chain rolling back mints and spends
-    void RemoveBlock(CBlockIndex *index);
+    bool RemoveBlock(CBlockIndex *index);
 
     // Add spend into the mempool.
     // Check if there is a coin with such serial in either blockchain or mempool
@@ -284,6 +294,10 @@ public:
 
     std::size_t GetTotalCoins() const;
 
+    CAmount GetPoolBalance() const { return nPoolBalance; }
+    void ApplyPoolDelta(CAmount mintValue, CAmount spendValue, bool fAdd);
+    void ResetPoolBalance() { nPoolBalance = 0; }
+
 private:
     size_t CountLastNCoins(int groupId, size_t required, CBlockIndex* &first);
 
@@ -294,6 +308,8 @@ private:
 
     // Latest anonymity set id;
     int latestCoinId;
+
+    CAmount nPoolBalance;
 
     // Collection of coin groups. Map from id to LelantusCoinGroupInfo structure
     std::unordered_map<int, SparkCoinGroupInfo> coinGroups;
@@ -327,10 +343,11 @@ public:
     CSparkVerifyDBContext(const CSparkVerifyDBContext&) = delete;
     CSparkVerifyDBContext& operator=(const CSparkVerifyDBContext&) = delete;
 
-    void AddBlock(CBlockIndex* index);
+    bool AddBlock(CBlockIndex* index);
 
     CSparkState& GetSparkState() { return state; }
     CSparkNameManager& GetSparkNameManager() { return sparkNameManager; }
+    bool PoolRollbackFailed() const { return poolRollbackFailed; }
 
     static CSparkVerifyDBContext* GetActive();
 
@@ -338,6 +355,7 @@ private:
     CSparkState state;
     CSparkNameManager sparkNameManager;
     CSparkVerifyDBContext* previous;
+    bool poolRollbackFailed = false;
 };
 
 } // namespace spark
