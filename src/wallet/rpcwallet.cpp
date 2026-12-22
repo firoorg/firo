@@ -5484,6 +5484,16 @@ UniValue bumpfee(const JSONRPCRequest& request)
                                      FormatMoney(nNewFee), FormatMoney(maxTxFee)));
     }
 
+    // Match CreateTransaction's output policy before recording a replacement.
+    for (const auto& output : tx.vout) {
+        if (output.IsDust(::dustRelayFee)) {
+            throw JSONRPCError(RPC_WALLET_ERROR, "Transaction amount too small");
+        }
+    }
+    if (HasTooManyOutputsToScript(tx.vout)) {
+        throw JSONRPCError(RPC_WALLET_ERROR, "Too many outputs to the same destination");
+    }
+
     // Mark new tx not replaceable, if requested.
     if (!replaceable) {
         for (auto& input : tx.vin) {

@@ -175,6 +175,63 @@ class DustPolicyTest(BitcoinTestFramework):
                                   ("sparkmint", 10000000 - change - 19500 - 1)])
             assert txid in node.getblock(node.generate(1)[0])["tx"]
 
+        # A wallet can retain unconfirmed payments made before a policy change.
+        # Refuse a nonstandard replacement without recording it or marking the original.
+        node.lockunspent(True)
+        self.stop_node(0)
+        node = self.nodes[0] = start_node(0, self.options.tmpdir, ["-acceptnonstdtxn=1"])
+        coins = [coin for coin in node.listunspent() if coin["amount"] > 1]
+        originals = []
+        for outputs, error in [
+            ([CTxOut(545, p2pkh)], "Transaction amount too small"),
+            ([CTxOut(546, p2pkh)], None),
+            ([CTxOut(547, p2pkh)], None),
+            ([CTxOut(600, p2pkh)] * 999, None),
+            ([CTxOut(600, p2pkh)] * 1000, None),
+            ([CTxOut(600, p2pkh)] * 1001, "Too many outputs to the same destination"),
+        ]:
+            coin = coins.pop()
+            change = coin["amount"] - Decimal("0.002") - Decimal(sum(out.nValue for out in outputs)) / COIN
+            tx = FromHex(CTransaction(), node.createrawtransaction(
+                [{"txid": coin["txid"], "vout": coin["vout"], "sequence": 0xfffffffd}],
+                {node.getrawchangeaddress(): change}))
+            tx.vout.extend(outputs)
+            signed = node.signrawtransaction(ToHex(tx))
+            assert_equal(signed["complete"], True)
+            txid = node.sendrawtransaction(signed["hex"])
+            assert txid in node.getrawmempool()
+            originals.append((txid, error))
+
+        self.stop_node(0)
+        node = self.nodes[0] = start_node(0, self.options.tmpdir, ["-acceptnonstdtxn=0"])
+        valid_replacements = []
+        for txid, error in originals:
+            if error:
+                assert txid not in node.getrawmempool()
+                original = node.gettransaction(txid)
+                wallet = node.getwalletinfo()
+                mempool = node.getrawmempool()
+                for fee in (400000, 500000):
+                    assert_raises_jsonrpc(-4, error, node.bumpfee, txid, {"totalFee": fee})
+                    assert_equal(node.gettransaction(txid), original)
+                    assert_equal(node.getwalletinfo(), wallet)
+                    assert_equal(node.getrawmempool(), mempool)
+            else:
+                bumped = node.bumpfee(txid, {"totalFee": 400000})
+                assert_equal(bumped["errors"], [])
+                assert bumped["txid"] in node.getrawmempool()
+                assert_equal(node.gettransaction(txid)["replaced_by_txid"], bumped["txid"])
+                valid_replacements.append(bumped["txid"])
+
+        # Policy checks must also preserve intentional offline transaction creation.
+        self.stop_node(0)
+        node = self.nodes[0] = start_node(
+            0, self.options.tmpdir, ["-acceptnonstdtxn=0", "-walletbroadcast=0"])
+        bumped = node.bumpfee(valid_replacements[0], {"totalFee": 500000})
+        assert_equal(bumped["errors"], [])
+        assert bumped["txid"] not in node.getrawmempool()
+        assert_equal(node.gettransaction(bumped["txid"])["replaces_txid"], valid_replacements[0])
+
 
 if __name__ == "__main__":
     DustPolicyTest().main()
