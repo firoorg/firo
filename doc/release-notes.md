@@ -55,9 +55,10 @@ and private change are exempt. Existing small outputs remain spendable.
 Block validity is unchanged.
 
 An unconfirmed wallet transaction made before upgrading that fails either
-check is no longer relayed by upgraded nodes, and `bumpfee` will not
-replace it. A miner that has not upgraded can still confirm it. To spend
-its inputs in a new transaction, release them with `abandontransaction`.
+check is no longer relayed by upgraded nodes. `bumpfee` rejects replacements
+that still fail these checks. A miner can still confirm the original
+transaction. If it is eligible for abandonment, `abandontransaction`
+releases its inputs locally. This does not cancel copies held by other nodes.
 
 Wallet GUI
 ----------
