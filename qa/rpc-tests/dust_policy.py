@@ -234,6 +234,9 @@ class DustPolicyTest(BitcoinTestFramework):
                     assert_equal(node.gettransaction(txid), original)
                     assert_equal(node.getwalletinfo(), wallet)
                     assert_equal(node.getrawmempool(), mempool)
+                # The owner can still release the inputs of a payment that no longer relays.
+                node.abandontransaction(txid)
+                assert_equal(node.gettransaction(txid)["details"][0]["abandoned"], True)
             else:
                 bumped = node.bumpfee(txid, {"totalFee": 400000})
                 assert_equal(bumped["errors"], [])

@@ -54,6 +54,11 @@ These checks also apply to transparent outputs of Spark spends. Spark mints
 and private change are exempt. Existing small outputs remain spendable.
 Block validity is unchanged.
 
+An unconfirmed wallet transaction made before upgrading that fails either
+check is no longer relayed by upgraded nodes, and `bumpfee` will not
+replace it. A miner that has not upgraded can still confirm it. To spend
+its inputs in a new transaction, release them with `abandontransaction`.
+
 Wallet GUI
 ----------
 
