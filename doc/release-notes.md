@@ -67,6 +67,24 @@ RPC
   earlier confirmed registration. Unconfirmed transactions report the pending
   expiry if they are included in the next block.
 
+Dust limit for transparent outputs
+----------------------------------
+
+Nodes no longer accept transactions with a transparent output below the dust
+limit into their mempool, and wallets no longer create such outputs. At the
+default `-dustrelayfee` of 0.00001000 FIRO/kB, the limit is 546 atomic units
+for P2PKH, 540 for P2SH and 549 for exchange addresses. Nodes reject smaller
+outputs with `dust`, so exchanges and pools should hold back such payouts until
+they reach the limit.
+
+The limit includes the transparent outputs of Spark spends. Spark mints and
+private outputs are exempt, existing small outputs remain spendable, and block
+validity is unchanged.
+
+Wallets that have not been upgraded can still create change below the limit,
+which upgraded nodes do not relay. After upgrading, `abandontransaction`
+releases the inputs of such a transaction if it is still unconfirmed.
+
 
 Detailed release notes follow. This overview includes changes that affect
 behavior, not code moves, refactors and string updates. For convenience in locating
