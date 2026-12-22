@@ -94,18 +94,6 @@ public:
 	static bool verify(const Params* params, const std::vector<SpendTransaction>& transactions, const std::unordered_map<uint64_t, std::vector<Coin>>& cover_sets);
 	static bool verify(const Params* params, const std::vector<SpendTransaction>& transactions, const CoverSetProvider& cover_set_provider);
 	static bool verify(const SpendTransaction& transaction, const std::unordered_map<uint64_t, std::vector<Coin>>& cover_sets);
-    static bool verifyHistorical(
-        const Params* params,
-        const std::vector<SpendTransaction>& transactions,
-        const std::unordered_map<uint64_t, std::vector<Coin>>& cover_sets);
-    static bool verifyHistorical(
-        const Params* params,
-        const std::vector<SpendTransaction>& transactions,
-        const CoverSetProvider& cover_set_provider);
-    static bool verifyHistorical(
-        const SpendTransaction& transaction,
-        const std::unordered_map<uint64_t, std::vector<Coin>>& cover_sets);
-    
 	static std::vector<unsigned char> hash_bind_inner(
 		const std::map<uint64_t, std::vector<unsigned char>>& cover_set_representations,
         const std::vector<GroupElement>& S1,
@@ -310,12 +298,6 @@ private:
         ReadWriteFixedVector(s, ser_action, range_proof.L, rounds);
         ReadWriteFixedVector(s, ser_action, range_proof.R, rounds);
     }
-
-	static bool verify(
-        const Params* params,
-        const std::vector<SpendTransaction>& transactions,
-		const CoverSetProvider& cover_set_provider,
-		bool require_single_input);
 
     static ChaumV2Context GetChaumV2Context(
         const std::vector<Coin>& out_coins,

@@ -495,22 +495,6 @@ bool CTxMemPool::addUnchecked(const uint256& hash, const CTxMemPoolEntry &entry,
         if (dmn->pdmnState->pubKeyOperator.Get() != CBLSPublicKey()) {
             newit->isKeyChangeProTx = true;
         }
-    } else if (tx.nType == TRANSACTION_SPORK) {
-        sporkManager.AcceptSporkToMemoryPool(tx);
-
-        // evict all the transactions disabled by sporks
-        std::set<uint256> evictList;
-        for (txiter mi = mapTx.begin(); mi != mapTx.end(); ++mi) {
-            CValidationState state;
-            if (!sporkManager.IsTransactionAllowed(mi->GetTx(), state))
-                evictList.insert(mi->GetTx().GetHash());
-        }
-
-        for (uint256 evictTxHash: evictList) {
-            txiter txit = mapTx.find(evictTxHash);
-            if (txit != mapTx.end())
-                removeRecursive(txit->GetTx(), MemPoolRemovalReason::CONFLICT);
-        }
     }
 
     return true;
@@ -581,8 +565,6 @@ void CTxMemPool::removeUnchecked(txiter it, MemPoolRemovalReason reason)
             assert(false);
         }
         eraseProTxRef(proTx.proTxHash, it->GetTx().GetHash());
-    } else if (it->GetTx().nType == TRANSACTION_SPORK) {
-        sporkManager.RemovedFromMemoryPool(it->GetTx());
     }
 
     else if (it->GetTx().IsSparkTransaction()) {
@@ -855,8 +837,7 @@ void CTxMemPool::removeForReorg(const CCoinsViewCache *pcoins, unsigned int nMem
         const CTransaction& tx = it->GetTx();
         LockPoints lp = it->GetLockPoints();
         bool validLP =  TestLockPointValidity(&lp);
-        if (!spark::IsSparkSpendFormatAllowed(
-                tx, static_cast<int>(nMemPoolHeight)) ||
+        if (!spark::IsSparkSpendFormatAllowed(tx) ||
             !CheckFinalTx(tx, flags) ||
             !CheckSequenceLocks(*this, tx, flags, &lp, validLP)) {
             // Note if CheckSequenceLocks fails the LockPoints may still be invalid
@@ -1077,36 +1058,6 @@ void CTxMemPool::removeForBlock(const std::vector<CTransactionRef>& vtx, unsigne
         removeConflicts(*tx);
         removeProTxConflicts(*tx);
         ClearPrioritisation(tx->GetHash());
-    }
-
-    // After HF-1 connects, the next block is H2. Drop leftover Spark spends
-    // that will fail consensus there so CreateNewBlock does not assemble a
-    // template that TestBlockValidity then rejects. Valid spends are kept.
-    const int h2Height = ::Params().GetConsensus().nSparkChaumV2StartBlock;
-    if (static_cast<int64_t>(nBlockHeight) + 1 ==
-            static_cast<int64_t>(h2Height)) {
-        setEntries toRemove;
-        for (txiter it = mapTx.begin(); it != mapTx.end(); ++it) {
-            if (!it->GetTx().IsSparkSpend())
-                continue;
-            CValidationState consensusState;
-            if (!spark::CheckSparkTransaction(
-                    it->GetTx(),
-                    consensusState,
-                    it->GetTx().GetHash(),
-                    false,
-                    h2Height,
-                    false,
-                    true,
-                    nullptr)) {
-                LogPrintf(
-                    "Removing Spark spend %s from the mempool; it fails H2 consensus: %s\n",
-                    it->GetTx().GetHash().ToString(),
-                    consensusState.GetRejectReason());
-                CalculateDescendants(it, toRemove);
-            }
-        }
-        RemoveStaged(toRemove, false, MemPoolRemovalReason::REORG);
     }
 
     lastRollingFeeUpdate = GetTime();
@@ -1567,11 +1518,6 @@ bool CTxMemPool::HasNoInputsOf(const CTransaction &tx) const
         if (exists(tx.vin[i].prevout.hash))
             return false;
     return true;
-}
-
-bool CTxMemPool::IsTransactionAllowed(const CTransaction &tx, CValidationState &state) const
-{
-    return sporkManager.IsTransactionAllowed(tx, state);
 }
 
 CCoinsViewMemPool::CCoinsViewMemPool(CCoinsView* baseIn, const CTxMemPool& mempoolIn) : CCoinsViewBacked(baseIn), mempool(mempoolIn) { }

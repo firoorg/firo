@@ -28,13 +28,6 @@ public:
         const std::vector<GroupElement>& T,
         ChaumProofV1& proof
     );
-    // Original verification retained for pre-activation historical blocks.
-    bool verify_v1(
-        const Scalar& mu,
-        const std::vector<GroupElement>& S,
-        const std::vector<GroupElement>& T,
-        ChaumProofV1& proof
-    );
     bool verify_single_input(
         const Scalar& mu,
         const std::vector<GroupElement>& S,

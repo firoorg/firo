@@ -310,9 +310,8 @@ bool ActivateBestChain(CValidationState& state, const CChainParams& chainparams,
  * start disables batching and reindexes, and false is returned (no throw).
  */
 bool VerifyPendingSparkBatch(CValidationState& state, const std::string& reason);
-CAmount GetBlockSubsidyWithMTPFlag(int nHeight, const Consensus::Params& consensusParams, bool fMTP, bool fShorterBlockDistance);
-CAmount GetBlockSubsidy(int nHeight, const Consensus::Params& consensusParams, int nTime = 1475020800);
-CAmount GetMasternodePayment(int nHeight, int nTime, CAmount blockValue);
+CAmount GetBlockSubsidy(int nHeight, const Consensus::Params& consensusParams);
+CAmount GetMasternodePayment(CAmount blockValue);
 
 /** Guess verification progress (as a fraction between 0.0=genesis and 1.0=current tip). */
 double GuessVerificationProgress(const ChainTxData& data, CBlockIndex* pindex);
@@ -430,18 +429,12 @@ void UpdateCoins(const CTransaction& tx, CCoinsViewCache& inputs, int nHeight);
 /** Context-independent validity checks */
 bool CheckTransaction(const CTransaction& tx, CValidationState& state, bool fCheckDuplicateInputs, uint256 hashTx, bool isVerifyDB, int nHeight = INT_MAX, bool isCheckWallet = false, bool fStatefulZerocoinCheck = true, spark::CSparkTxInfo* sparkTxInfo = NULL);
 /**
- * Contextual transaction checks (version and type against the previous block).
+ * Transaction version and type checks.
  * @param[in] tx Transaction to check.
  * @param[out] state Filled on failure.
- * @param[in] consensusParams Consensus parameters for the chain.
- * @param[in] pindexPrev Previous block; may be null (treated as height 0).
  * @return true if validation succeeds.
  */
-bool ContextualCheckTransaction(
-    const CTransaction& tx,
-    CValidationState& state,
-    const Consensus::Params& consensusParams,
-    const CBlockIndex* pindexPrev);
+bool ContextualCheckTransaction(const CTransaction& tx, CValidationState &state);
 
 namespace Consensus {
 
@@ -582,10 +575,15 @@ void ReprocessBlocks(int nBlocks);
 int GetInputAge(const CTxIn &txin);
 int GetInputAgeIX(const uint256 &nTXHash, const CTxIn &txin);
 int GetIXConfirmations(const uint256 &nTXHash);
-CAmount GetZnodePayment(const Consensus::Params &params, bool fMTP);
 
 /** Check a block is completely valid from start to finish (only works on top of our current best block, with cs_main held) */
 bool TestBlockValidity(CValidationState& state, const CChainParams& chainparams, const CBlock& block, CBlockIndex* pindexPrev, bool fCheckPOW = true, bool fCheckMerkleRoot = true);
+
+/**
+ * Whether the block is known to be an ancestor or a descendant of the last block accepted without validation.
+ * Blocks that aren't must be neither downloaded nor connected.
+ */
+bool IsOnTrustedChain(const CBlockIndex* pindex, const Consensus::Params& params);
 
 /** Check whether witness commitments are required for block. */
 bool IsWitnessEnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params);

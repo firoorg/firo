@@ -206,15 +206,8 @@ public:
         std::list<CReserveKey> &reserveKeys,
         const CCoinControl *coinControl);
 
-    SendCoinsReturn prepareSpendSparkTransactionsSingleInput(
-        std::vector<WalletModelTransaction> &transactions,
-        const QList<SendCoinsRecipient> &recipients,
-        const CCoinControl *coinControl);
-
     /**
-     * Prepare Spark spend(s) for broadcast. Before Chaum V2 activation the
-     * spend may be split into multiple single-input transactions; afterward
-     * one V2 spend is built.
+     * Prepare a Spark V2 spend for broadcast.
      * @param[in,out] transactions Cleared, then filled with the prepared batch
      *     on success. On failure it is empty, except AmountWithFeeExceedsBalance
      *     may hold a fee-only hint.
@@ -230,15 +223,6 @@ public:
 
     SendCoinsReturn spendSparkCoins(
         std::vector<WalletModelTransaction> &transactions);
-
-    bool sparkNamesAllowed() const;
-
-    /**
-     * True when the next block (chainActive.Height()+1) is at or past
-     * Spark Chaum V2 activation.
-     * @return true if versioned Spark spends are allowed at the next block.
-     */
-    bool versionedSparkSpendsAllowed() const;
 
     bool GetSparkNameByAddress(const QString& sparkAddress, QString& name);
 

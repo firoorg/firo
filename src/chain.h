@@ -167,7 +167,7 @@ enum BlockStatus: uint32_t {
  *
  * Most blocks contain no privacy transactions, so this struct is heap-allocated
  * on demand (see CBlockIndex::ensurePrivacyData / privacyData).  In the live
- * block index only blocks that actually carry Spark coins, sporks, or Spark-name
+ * block index only blocks that actually carry Spark coins or Spark-name
  * records allocate it, which keeps the common-case entry small.
  *
  * CDiskBlockIndex keeps retired privacy-protocol fields directly so old records
@@ -183,19 +183,15 @@ struct CBlockIndexPrivacyData {
     std::unordered_map<GroupElement, int> spentLTags;
     std::unordered_map<uint256, uint256> ltagTxhash;
 
-    // EVO sporks
-    ActiveSporkMap activeDisablingSporks;
-
     // Spark names
     std::map<std::string, CSparkNameBlockIndexData> addedSparkNames;
     std::map<std::string, CSparkNameBlockIndexData> removedSparkNames;
 
-    // Every member above must be checked here. An omitted member could be
-    // discarded when SetActiveDisablingSporks releases an empty allocation.
+    // Every member above must be checked here.
     bool IsEmpty() const {
         return sparkMintedCoins.empty() && sparkSetHash.empty() &&
                sparkTxHashContext.empty() && spentLTags.empty() && ltagTxhash.empty() &&
-               activeDisablingSporks.empty() && addedSparkNames.empty() && removedSparkNames.empty();
+               addedSparkNames.empty() && removedSparkNames.empty();
     }
 };
 
@@ -298,7 +294,7 @@ public:
     //! (memory only) Maximum nTime in the chain upto and including this block.
     unsigned int nTimeMax;
 
-    // Live privacy-protocol data (Spark, sporks, Spark names).
+    // Live privacy-protocol data (Spark, Spark names).
     // Allocated on demand: null for blocks that carry no privacy transactions.
     // Use privacyData() for read-only access and ensurePrivacyData() when a field
     // must be written (the latter allocates the struct on first call).
@@ -313,20 +309,6 @@ public:
     }
 
     bool hasPrivacyData() const { return m_privacyData.get() != nullptr; }
-
-    //! Assign the active disabling spork map without forcing allocation of the
-    //! privacy data structure for an empty map.  Almost every block in the evo
-    //! spork range ends up with no active sporks, so assigning through
-    //! ensurePrivacyData() would allocate for all of them.
-    void SetActiveDisablingSporks(ActiveSporkMap sporkMap) {
-        if (!sporkMap.empty())
-            ensurePrivacyData().activeDisablingSporks = std::move(sporkMap);
-        else if (auto* data = m_privacyData.get()) {
-            data->activeDisablingSporks.clear();
-            if (data->IsEmpty())
-                m_privacyData.reset();
-        }
-    }
 
 private:
     CBlockIndexPrivacyDataPtr m_privacyData;
@@ -546,6 +528,9 @@ public:
     std::map<int, std::vector<unsigned char>> anonymitySetHash;
     std::unordered_map<Scalar, int> lelantusSpentSerials;
 
+    // EVO sporks
+    ActiveSporkMap activeDisablingSporks;
+
     CDiskBlockIndex() {
         hashPrev = uint256();
         // value doesn't really matter but we won't leave it uninitialized
@@ -568,6 +553,7 @@ public:
         lelantusMintData = std::move(other.lelantusMintData);
         anonymitySetHash = std::move(other.anonymitySetHash);
         lelantusSpentSerials = std::move(other.lelantusSpentSerials);
+        activeDisablingSporks = std::move(other.activeDisablingSporks);
     }
 
     ADD_SERIALIZE_METHODS;
@@ -669,7 +655,7 @@ public:
                     nHeight >= params.nEvoSporkStopBlockPrevious &&
                     nHeight < params.nEvoSporkStopBlockPrevious + params.nEvoSporkStopBlockExtensionGracefulPeriod))
 
-                READWRITE(ensurePrivacyData().activeDisablingSporks);
+                READWRITE(activeDisablingSporks);
         }
         nDiskBlockVersion = nVersion;
 

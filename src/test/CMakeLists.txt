@@ -62,9 +62,6 @@ add_executable(test_firo
   ${CMAKE_CURRENT_SOURCE_DIR}/mbstring_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/mempool_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/merkle_tests.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/mtp_halving_tests.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/mtp_tests.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/mtp_trans_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/firopow_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/multisig_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/netbase_tests.cpp
@@ -94,13 +91,12 @@ add_executable(test_firo
   ${CMAKE_CURRENT_SOURCE_DIR}/testutil.h
   ${CMAKE_CURRENT_SOURCE_DIR}/timedata_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/transaction_tests.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/trusted_block_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/txdb_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/uint256_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/univalue_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/util_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/multiexponentation_test.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/firsthalving_tests.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/evospork_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/evo_deterministicmns_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/evo_simplifiedmns_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/progpow_tests.cpp

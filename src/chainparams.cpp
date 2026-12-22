@@ -12,7 +12,6 @@
 #include "util.h"
 #include "utilstrencodings.h"
 #include "bitcoin_bignum/bignum.h"
-#include "blacklists.h"
 
 #include <assert.h>
 
@@ -20,8 +19,6 @@
 
 #include "chainparamsseeds.h"
 #include "arith_uint256.h"
-
-using namespace secp_primitives;
 
 // If some feature is enabled at block intervalStart and its duration is intervalLength halving distance between blocks
 // causes the end to happen sooner in real time. This function adjusts the end block number so the approximate ending time
@@ -196,38 +193,19 @@ public:
 
         consensus.chainType = Consensus::chainMain;
 
-        consensus.nSubsidyHalvingFirst = 302438;
-        consensus.nSubsidyHalvingSecond = AdjustEndingBlockNumberAfterSubsidyHalving(302438, 420000, 486221); // =958655
-        consensus.nSubsidyHalvingInterval = 420000*2;
-
-        consensus.stage2DevelopmentFundShare = 15;
-        consensus.stage2ZnodeShare = 35;
-        consensus.stage2DevelopmentFundAddress = "aFrAVZFr8pva5mG8XKaUH8EXcFVVNxLiuB";
-
         consensus.stage3StartTime = 1655380800; // Thursday, 16 June 2022 12:00:00 UTC
         consensus.stage3StartBlock = 486221;
-        consensus.stage3DevelopmentFundShare = 15;
-        consensus.stage3CommunityFundShare = 10;
-        consensus.stage3MasternodeShare = 50;
-        consensus.stage3DevelopmentFundAddress = "aLgRaYSFk6iVw2FqY1oei8Tdn2aTsGPVmP";
-        consensus.stage3CommunityFundAddress = "aFA2TbqG9cnhhzX5Yny2pBJRK5EaEqLCH7";
+        consensus.communityFundAddress = "aFA2TbqG9cnhhzX5Yny2pBJRK5EaEqLCH7";
 
-        consensus.stage4StartBlock = consensus.nSubsidyHalvingSecond;
-        consensus.stage4CommunityFundShare = 10;
-        consensus.stage4DevelopmentFundShare = 15;
-        consensus.stage4MasternodeShare = 70;
-        consensus.tailEmissionBlockSubsidy = 4 * COIN; // real value would be 1 FIRO (because of two halvings due to different block times)
+        consensus.communityFundShare = 10;
+        consensus.developmentFundShare = 15;
+        consensus.masternodeShare = 70;
+        consensus.nBlockSubsidy = 625 * COIN / 100;
+        consensus.nTailEmissionStartBlock = 1798655;
+        consensus.tailEmissionBlockSubsidy = 1 * COIN;
 
-        consensus.stage41DevelopmentFundAddress = "a7GJ9bYfbZqvXmEmxzxZyZYtUTQmzckpjG";
-        consensus.stage41StartBlockDevFundAddressChange = SPARK_NAME_TRANSFER_MAINNET_START_BLOCK;
-        consensus.stage41SparkNamesGracefulPeriod = 100; // 100 blocks grace period for spark names
+        consensus.developmentFundAddress = "a7GJ9bYfbZqvXmEmxzxZyZYtUTQmzckpjG";
 
-        consensus.nStartBlacklist = 293990;
-        consensus.nStartDuplicationCheck = 293526;
-
-        consensus.nMajorityEnforceBlockUpgrade = 750;
-        consensus.nMajorityRejectBlockOutdated = 950;
-        consensus.nMajorityWindow = 1000;
         consensus.nMinNFactor = 10;
         consensus.nMaxNFactor = 30;
         consensus.nChainStartTime = 1389306217;
@@ -267,25 +245,6 @@ public:
         // By default assume that the signatures in ancestors of this block are valid.
         consensus.defaultAssumeValid = uint256S("50aff78270725ec253a722ec18069deb233f2e57eb7d64479f027141619cdda4 "); //184200
 
-        consensus.nCheckBugFixedAtBlock = ZC_CHECK_BUG_FIXED_AT_BLOCK;
-        consensus.nZnodePaymentsBugFixedAtBlock = ZC_ZNODE_PAYMENT_BUG_FIXED_AT_BLOCK;
-	    consensus.nSpendV15StartBlock = ZC_V1_5_STARTING_BLOCK;
-	    consensus.nSpendV2ID_1 = ZC_V2_SWITCH_ID_1;
-	    consensus.nSpendV2ID_10 = ZC_V2_SWITCH_ID_10;
-	    consensus.nSpendV2ID_25 = ZC_V2_SWITCH_ID_25;
-	    consensus.nSpendV2ID_50 = ZC_V2_SWITCH_ID_50;
-	    consensus.nSpendV2ID_100 = ZC_V2_SWITCH_ID_100;
-	    consensus.nModulusV2StartBlock = ZC_MODULUS_V2_START_BLOCK;
-        consensus.nModulusV1MempoolStopBlock = ZC_MODULUS_V1_MEMPOOL_STOP_BLOCK;
-	    consensus.nModulusV1StopBlock = ZC_MODULUS_V1_STOP_BLOCK;
-        consensus.nMultipleSpendInputsInOneTxStartBlock = ZC_MULTIPLE_SPEND_INPUT_STARTING_BLOCK;
-        consensus.nDontAllowDupTxsStartBlock = 119700;
-
-        // znode params
-        consensus.nZnodePaymentsStartBlock = HF_ZNODE_PAYMENT_START; // not true, but it's ok as long as it's less then nZnodePaymentsIncreaseBlock
-        // consensus.nZnodePaymentsIncreaseBlock = 680000; // actual historical value // not used for now, probably later
-        // consensus.nZnodePaymentsIncreasePeriod = 576*30; // 17280 - actual historical value // not used for now, probably later
-
         // evo znodes
         consensus.DIP0003Height = 278300; // Approximately June 22 2020, 12:00 UTC
         consensus.DIP0003EnforcementHeight = 284400; // Approximately July 13 2020, 12:00 UTC
@@ -302,7 +261,6 @@ public:
         consensus.llmqForInstantSend = Consensus::LLMQ_50_60;
         consensus.nInstantSendConfirmationsRequired = 2;
         consensus.nInstantSendKeepLock = 24;
-        consensus.nInstantSendBlockFilteringStartHeight = 421150;   // Approx Nov 2 2021 06:00:00 GMT+0000
 
         consensus.nMTPSwitchTime = SWITCH_TO_MTP_BLOCK_HEADER;
         consensus.nMTPStartBlock = 117564;
@@ -313,9 +271,6 @@ public:
         consensus.nFixedDifficulty = 0x2000ffff;
         consensus.nPowTargetSpacingMTP = 5*60;
         consensus.nInitialMTPDifficulty = 0x1c021e57;
-        consensus.nMTPRewardReduction = 2;
-
-        consensus.nDisableZerocoinStartBlock = 157000;
 
         nMaxTipAge = 6 * 60 * 60; // ~144 blocks behind -> 2 x fork detection time, was 24 * 60 * 60 in bitcoin
 
@@ -395,79 +350,25 @@ public:
                             //   (the tx=... number in the SetBestChain debug.log lines)
                 0.014       // * estimated number of transactions per second after checkpoint
         };
-        consensus.nSpendV15StartBlock = ZC_V1_5_STARTING_BLOCK;
-        consensus.nSpendV2ID_1 = ZC_V2_SWITCH_ID_1;
-        consensus.nSpendV2ID_10 = ZC_V2_SWITCH_ID_10;
-        consensus.nSpendV2ID_25 = ZC_V2_SWITCH_ID_25;
-        consensus.nSpendV2ID_50 = ZC_V2_SWITCH_ID_50;
-        consensus.nSpendV2ID_100 = ZC_V2_SWITCH_ID_100;
-        consensus.nModulusV2StartBlock = ZC_MODULUS_V2_START_BLOCK;
-        consensus.nModulusV1MempoolStopBlock = ZC_MODULUS_V1_MEMPOOL_STOP_BLOCK;
-        consensus.nModulusV1StopBlock = ZC_MODULUS_V1_STOP_BLOCK;
 
         // Sigma related values.
         consensus.nSigmaStartBlock = ZC_SIGMA_STARTING_BLOCK;
-        consensus.nSigmaPaddingBlock = ZC_SIGMA_PADDING_BLOCK;
-        consensus.nDisableUnpaddedSigmaBlock = ZC_SIGMA_DISABLE_UNPADDED_BLOCK;
-        consensus.nStartSigmaBlacklist = 293790;
-        consensus.nRestartSigmaWithBlacklistCheck = 296900;
-        consensus.nOldSigmaBanBlock = ZC_OLD_SIGMA_BAN_BLOCK;
         consensus.nLelantusStartBlock = ZC_LELANTUS_STARTING_BLOCK;
         consensus.nLelantusFixesStartBlock = ZC_LELANTUS_FIXES_START_BLOCK;
         consensus.nSparkStartBlock = SPARK_START_BLOCK;
-        consensus.nSparkSingleInputStartBlock = 1355970;
         consensus.nSparkChaumV2StartBlock = 1371000; // Approximately September 4 2026, 10:00 UTC
+        consensus.nTrustedBlockHeight = consensus.nSparkChaumV2StartBlock - 1;
+        consensus.hashTrustedBlock = uint256S("0xa6993b0f7415c62f57ce1d9d4d033933667a0118e5984a98227f3c67bb5c79a1");
         consensus.nLelantusGracefulPeriod = LELANTUS_GRACEFUL_PERIOD;
-        consensus.nSigmaEndBlock = ZC_SIGMA_END_BLOCK;
-        consensus.nMaxSigmaInputPerBlock = ZC_SIGMA_INPUT_LIMIT_PER_BLOCK;
-        consensus.nMaxValueSigmaSpendPerBlock = ZC_SIGMA_VALUE_SPEND_LIMIT_PER_BLOCK;
-        consensus.nMaxSigmaInputPerTransaction = ZC_SIGMA_INPUT_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueSigmaSpendPerTransaction = ZC_SIGMA_VALUE_SPEND_LIMIT_PER_TRANSACTION;
-        consensus.nMaxLelantusInputPerBlock = ZC_LELANTUS_INPUT_LIMIT_PER_BLOCK;
-        consensus.nMaxValueLelantusSpendPerBlock = ZC_LELANTUS_VALUE_SPEND_LIMIT_PER_BLOCK;
-        consensus.nMaxLelantusInputPerTransaction = ZC_LELANTUS_INPUT_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueLelantusSpendPerTransaction = ZC_LELANTUS_VALUE_SPEND_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueLelantusMint = ZC_LELANTUS_MAX_MINT;
-        consensus.nMaxValueSparkSpendPerTransaction = SPARK_VALUE_SPEND_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueSparkSpendPerBlock = SPARK_VALUE_SPEND_LIMIT_PER_BLOCK;
-        consensus.nSparkLimitV2StartBlock = SPARK_NAME_TRANSFER_MAINNET_START_BLOCK;
-        consensus.nSparkLimitV2Factor = 5;
+        consensus.nMaxValueSparkSpendPerTransaction = 50000 * COIN;
+        consensus.nMaxValueSparkSpendPerBlock = 100000 * COIN;
         consensus.nMaxSparkOutLimitPerTx = SPARK_OUT_LIMIT_PER_TX;
-        consensus.nZerocoinToSigmaRemintWindowSize = 50000;
 
-        for (const auto& str : lelantus::lelantus_blacklist) {
-            GroupElement coin;
-            try {
-                coin.deserialize(ParseHex(str).data());
-            } catch (const std::exception &) {
-                continue;
-            }
-            consensus.lelantusBlacklist.insert(coin);
-        }
-
-        for (const auto& str : sigma::sigma_blacklist) {
-            GroupElement coin;
-            try {
-                coin.deserialize(ParseHex(str).data());
-            } catch (const std::exception &) {
-                continue;
-            }
-            consensus.sigmaBlacklist.insert(coin);
-        }
-
-        consensus.evoSporkKeyID = "a78fERshquPsTv2TuKMSsxTeKom56uBwLP";
         consensus.nEvoSporkStartBlock = ZC_LELANTUS_STARTING_BLOCK;
         consensus.nEvoSporkStopBlock = AdjustEndingBlockNumberAfterSubsidyHalving(ZC_LELANTUS_STARTING_BLOCK, 4*24*12*365, 486221);  // =1028515, four years after lelantus, one year after spark
         consensus.nEvoSporkStopBlockExtensionVersion = 140903;
         consensus.nEvoSporkStopBlockPrevious = ZC_LELANTUS_STARTING_BLOCK + 1*24*12*365; // one year after lelantus
         consensus.nEvoSporkStopBlockExtensionGracefulPeriod = 24*12*14; // two weeks
-
-        // reorg
-        consensus.nMaxReorgDepth = 5;
-        consensus.nMaxReorgDepthEnforcementBlock = 338000;
-
-        // whitelist
-        consensus.txidWhitelist.insert(uint256S("3ecea345c7b174271bbdcde8cad6097d9a3dc420259743d52cc9cf1945aaba03"));
 
         // Dandelion related values.
         consensus.nDandelionEmbargoMinimum = DANDELION_EMBARGO_MINIMUM;
@@ -488,13 +389,9 @@ public:
         consensus.nMaxPPEpoch = SPARK_NAME_TRANSFER_MAINNET_START_BLOCK/1300 - 1;
         consensus.nTerminalPPEpoch = 650;
 
-        // exchange address
-        consensus.nExchangeAddressStartBlock = consensus.nSparkStartBlock;
-
         // spark names
         consensus.nSparkNamesStartBlock = 1104500;  // ~ May 28th 2025
         consensus.nSparkNamesFee = standardSparkNamesFee;
-        consensus.nSparkNamesV2StartBlock = SPARK_NAME_TRANSFER_MAINNET_START_BLOCK;
         consensus.nSparkNamesV21StartBlock = SPARK_NAME_V21_MAINNET_START_BLOCK;
     }
     virtual bool SkipUndoForBlock(int nHeight) const override
@@ -531,37 +428,19 @@ public:
 
         consensus.chainType = Consensus::chainTestnet;
 
-        consensus.nSubsidyHalvingFirst = 12000;
-        consensus.nSubsidyHalvingSecond = 150000;
-        consensus.nSubsidyHalvingInterval = 150000;
-
-        consensus.stage2DevelopmentFundShare = 15;
-        consensus.stage2ZnodeShare = 35;
-        consensus.stage2DevelopmentFundAddress = "TUuKypsbbnHHmZ2auC2BBWfaP1oTEnxjK2";
-
         consensus.stage3StartTime = 1653409800;  // May 24th 2022 04:30 UTC
         consensus.stage3StartBlock = 84459;
-        consensus.stage3DevelopmentFundShare = 15;
-        consensus.stage3CommunityFundShare = 10;
-        consensus.stage3MasternodeShare = 50;
-        consensus.stage3DevelopmentFundAddress = "TWDxLLKsFp6qcV1LL4U2uNmW4HwMcapmMU";
-        consensus.stage3CommunityFundAddress = "TCkC4uoErEyCB4MK3d6ouyJELoXnuyqe9L";
+        consensus.communityFundAddress = "TCkC4uoErEyCB4MK3d6ouyJELoXnuyqe9L";
 
-        consensus.stage4StartBlock = 167500;
-        consensus.stage4CommunityFundShare = 10;
-        consensus.stage4DevelopmentFundShare = 15;
-        consensus.stage4MasternodeShare = 70;
-        consensus.tailEmissionBlockSubsidy = 4 * COIN; // real value would be 1 FIRO (because of two halvings due to different block times)
+        consensus.communityFundShare = 10;
+        consensus.developmentFundShare = 15;
+        consensus.masternodeShare = 70;
+        consensus.nBlockSubsidy = 625 * COIN / 100;
+        consensus.nTailEmissionStartBlock = 317500;
+        consensus.tailEmissionBlockSubsidy = 1 * COIN;
 
-        consensus.stage41DevelopmentFundAddress = "TEQQi3AraGdo7VHVM7Z8xKYTiiNcy8rydF";
-        consensus.stage41StartBlockDevFundAddressChange = SPARK_NAME_TRANSFER_TESTNET_START_BLOCK;
-        consensus.stage41SparkNamesGracefulPeriod = 100; // 100 blocks grace period for spark names
+        consensus.developmentFundAddress = "TEQQi3AraGdo7VHVM7Z8xKYTiiNcy8rydF";
 
-        consensus.nStartBlacklist = 0;
-        consensus.nStartDuplicationCheck = 0;
-        consensus.nMajorityEnforceBlockUpgrade = 51;
-        consensus.nMajorityRejectBlockOutdated = 75;
-        consensus.nMajorityWindow = 100;
         consensus.nMinNFactor = 10;
         consensus.nMaxNFactor = 30;
         consensus.nChainStartTime = 1389306217;
@@ -601,25 +480,7 @@ public:
         // By default assume that the signatures in ancestors of this block are valid.
         consensus.defaultAssumeValid = uint256S("3825896ac39b8b27220e7bfaed81c5f979ca11dc874e564c5e70756ad06077b0 "); // 50000
 
-        consensus.nSpendV15StartBlock = 5000;
-        consensus.nCheckBugFixedAtBlock = 1;
-        consensus.nZnodePaymentsBugFixedAtBlock = 1;
-
-        consensus.nSpendV2ID_1 = ZC_V2_TESTNET_SWITCH_ID_1;
-        consensus.nSpendV2ID_10 = ZC_V2_TESTNET_SWITCH_ID_10;
-        consensus.nSpendV2ID_25 = ZC_V2_TESTNET_SWITCH_ID_25;
-        consensus.nSpendV2ID_50 = ZC_V2_TESTNET_SWITCH_ID_50;
-        consensus.nSpendV2ID_100 = ZC_V2_TESTNET_SWITCH_ID_100;
-        consensus.nModulusV2StartBlock = ZC_MODULUS_V2_TESTNET_START_BLOCK;
-        consensus.nModulusV1MempoolStopBlock = ZC_MODULUS_V1_TESTNET_MEMPOOL_STOP_BLOCK;
-        consensus.nModulusV1StopBlock = ZC_MODULUS_V1_TESTNET_STOP_BLOCK;
-        consensus.nMultipleSpendInputsInOneTxStartBlock = 1;
-        consensus.nDontAllowDupTxsStartBlock = 1;
-
         // Znode params testnet
-        consensus.nZnodePaymentsStartBlock = 2200;
-        //consensus.nZnodePaymentsIncreaseBlock = 360; // not used for now, probably later
-        //consensus.nZnodePaymentsIncreasePeriod = 650; // not used for now, probably later
         nMaxTipAge = 0x7fffffff; // allow mining on top of old blocks for testnet
 
         // evo znodes
@@ -640,7 +501,6 @@ public:
         consensus.llmqForInstantSend = Consensus::LLMQ_10_70;
         consensus.nInstantSendConfirmationsRequired = 2;
         consensus.nInstantSendKeepLock = 6;
-        consensus.nInstantSendBlockFilteringStartHeight = 48136;
 
         consensus.nMTPSwitchTime = 1539172800;
         consensus.nMTPStartBlock = 1;
@@ -651,9 +511,6 @@ public:
         consensus.nFixedDifficulty = 0x2000ffff;
         consensus.nPowTargetSpacingMTP = 5*60;
         consensus.nInitialMTPDifficulty = 0x2000ffff;  // !!!! change it to the real value
-        consensus.nMTPRewardReduction = 2;
-
-        consensus.nDisableZerocoinStartBlock = 1;
 
         nPoolMaxTransactions = 3;
         nFulfilledRequestExpireTime = 5*60; // fulfilled requests expire in 5 minutes
@@ -714,68 +571,23 @@ public:
             0.001
         };
 
-        consensus.nSpendV15StartBlock = ZC_V1_5_TESTNET_STARTING_BLOCK;
-        consensus.nSpendV2ID_1 = ZC_V2_TESTNET_SWITCH_ID_1;
-        consensus.nSpendV2ID_10 = ZC_V2_TESTNET_SWITCH_ID_10;
-        consensus.nSpendV2ID_25 = ZC_V2_TESTNET_SWITCH_ID_25;
-        consensus.nSpendV2ID_50 = ZC_V2_TESTNET_SWITCH_ID_50;
-        consensus.nSpendV2ID_100 = ZC_V2_TESTNET_SWITCH_ID_100;
-        consensus.nModulusV2StartBlock = ZC_MODULUS_V2_TESTNET_START_BLOCK;
-        consensus.nModulusV1MempoolStopBlock = ZC_MODULUS_V1_TESTNET_MEMPOOL_STOP_BLOCK;
-        consensus.nModulusV1StopBlock = ZC_MODULUS_V1_TESTNET_STOP_BLOCK;
-
         // Sigma related values.
         consensus.nSigmaStartBlock = 1;
-        consensus.nSigmaPaddingBlock = 1;
-        consensus.nDisableUnpaddedSigmaBlock = 1;
-        consensus.nStartSigmaBlacklist = INT_MAX;
-        consensus.nRestartSigmaWithBlacklistCheck = INT_MAX;
-        consensus.nOldSigmaBanBlock = 1;
 
         consensus.nLelantusStartBlock = ZC_LELANTUS_TESTNET_STARTING_BLOCK;
         consensus.nLelantusFixesStartBlock = ZC_LELANTUS_TESTNET_FIXES_START_BLOCK;
         consensus.nSparkStartBlock = SPARK_TESTNET_START_BLOCK;
-        consensus.nSparkSingleInputStartBlock = 210700; // H1
-        consensus.nSparkChaumV2StartBlock = 210800;     // H2: 100 blocks after H1
+        consensus.nSparkChaumV2StartBlock = 210800;
+        consensus.nTrustedBlockHeight = consensus.nSparkChaumV2StartBlock - 1;
+        consensus.hashTrustedBlock = uint256S("0x93486309a39a00882058bacccdd38166803ba58f42298e243f0a1f30ea0f95f0");
         consensus.nLelantusGracefulPeriod = LELANTUS_TESTNET_GRACEFUL_PERIOD;
-        consensus.nSigmaEndBlock = ZC_SIGMA_TESTNET_END_BLOCK;
-        consensus.nMaxSigmaInputPerBlock = ZC_SIGMA_INPUT_LIMIT_PER_BLOCK;
-        consensus.nMaxValueSigmaSpendPerBlock = ZC_SIGMA_VALUE_SPEND_LIMIT_PER_BLOCK;
-        consensus.nMaxSigmaInputPerTransaction = ZC_SIGMA_INPUT_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueSigmaSpendPerTransaction = ZC_SIGMA_VALUE_SPEND_LIMIT_PER_TRANSACTION;
-        consensus.nMaxLelantusInputPerBlock = ZC_LELANTUS_INPUT_LIMIT_PER_BLOCK;
-        consensus.nMaxValueLelantusSpendPerBlock = 1100 * COIN;
-        consensus.nMaxLelantusInputPerTransaction = ZC_LELANTUS_INPUT_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueLelantusSpendPerTransaction = 1001 * COIN;
-        consensus.nMaxValueLelantusMint = 1001 * COIN;
-        consensus.nMaxValueSparkSpendPerTransaction = SPARK_VALUE_SPEND_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueSparkSpendPerBlock = SPARK_VALUE_SPEND_LIMIT_PER_BLOCK;
-        consensus.nSparkLimitV2StartBlock = SPARK_NAME_TRANSFER_TESTNET_START_BLOCK;
-        consensus.nSparkLimitV2Factor = 5;
+        consensus.nMaxValueSparkSpendPerTransaction = 50000 * COIN;
+        consensus.nMaxValueSparkSpendPerBlock = 100000 * COIN;
         consensus.nMaxSparkOutLimitPerTx = SPARK_OUT_LIMIT_PER_TX;
-        consensus.nZerocoinToSigmaRemintWindowSize = 0;
 
-        for (const auto& str : lelantus::lelantus_testnet_blacklist) {
-            GroupElement coin;
-            try {
-                coin.deserialize(ParseHex(str).data());
-            } catch (const std::exception &) {
-                continue;
-            }
-            consensus.lelantusBlacklist.insert(coin);
-        }
-
-        consensus.evoSporkKeyID = "TWSEa1UsZzDHywDG6CZFDNdeJU6LzhbbBL";
         consensus.nEvoSporkStartBlock = 22000;
         consensus.nEvoSporkStopBlock = 40000;
         consensus.nEvoSporkStopBlockExtensionVersion = 0;
-
-        // reorg
-        consensus.nMaxReorgDepth = 4;
-        consensus.nMaxReorgDepthEnforcementBlock = 25150;
-
-        // whitelist
-        consensus.txidWhitelist.insert(uint256S("44b3829117bd248544c71b430d585cb88b4ce156a7d4fdb9ef3ae96efa8f09d3"));
 
         // Dandelion related values.
         consensus.nDandelionEmbargoMinimum = DANDELION_TESTNET_EMBARGO_MINIMUM;
@@ -795,13 +607,9 @@ public:
         consensus.nMaxPPEpoch = SPARK_NAME_TRANSFER_TESTNET_START_BLOCK/1300 - 1;
         consensus.nTerminalPPEpoch = 100;
 
-        // exchange address
-        consensus.nExchangeAddressStartBlock = 147000;
-
         // spark names
         consensus.nSparkNamesStartBlock = 174000;
         consensus.nSparkNamesFee = standardSparkNamesFee;
-        consensus.nSparkNamesV2StartBlock = SPARK_NAME_TRANSFER_TESTNET_START_BLOCK;
         consensus.nSparkNamesV21StartBlock = 200000;
     }
 };
@@ -818,37 +626,19 @@ public:
 
         consensus.chainType = Consensus::chainDevnet;
 
-        consensus.nSubsidyHalvingFirst = 1;
-        consensus.nSubsidyHalvingSecond = 3000;
-        consensus.nSubsidyHalvingInterval = 10000;
-
-        consensus.stage2DevelopmentFundShare = 15;
-        consensus.stage2ZnodeShare = 35;
-        consensus.stage2DevelopmentFundAddress = "Tq99tes2sRbQ1yNUJPJ7BforYnKcitgwWq";
-
         consensus.stage3StartTime = 1653382800;
         consensus.stage3StartBlock = 1514;  // this is incorrect value but we have to leave it for now
-        consensus.stage3DevelopmentFundShare = 15;
-        consensus.stage3CommunityFundShare = 10;
-        consensus.stage3MasternodeShare = 50;
-        consensus.stage3DevelopmentFundAddress = "TfvbHyGTo8hexoKBBS8fz9Gq7g9VZQQpcg";
-        consensus.stage3CommunityFundAddress = "TgoL9nh8vDTz7UB5WkBbknBksBdUaD9qbT";
+        consensus.communityFundAddress = "TgoL9nh8vDTz7UB5WkBbknBksBdUaD9qbT";
 
-        consensus.stage4StartBlock = consensus.nSubsidyHalvingSecond;
-        consensus.stage4CommunityFundShare = 10;
-        consensus.stage4DevelopmentFundShare = 15;
-        consensus.stage4MasternodeShare = 70;
-        consensus.tailEmissionBlockSubsidy = 4 * COIN; // real value would be 1 FIRO (because of two halvings due to different block times)
+        consensus.communityFundShare = 10;
+        consensus.developmentFundShare = 15;
+        consensus.masternodeShare = 70;
+        consensus.nBlockSubsidy = 625 * COIN / 100;
+        consensus.nTailEmissionStartBlock = 13000;
+        consensus.tailEmissionBlockSubsidy = 1 * COIN;
 
-        consensus.stage41DevelopmentFundAddress = "Tv6LBcQB3UVW7c71JyysoEUMoj4NtWGeP8";
-        consensus.stage41StartBlockDevFundAddressChange = SPARK_NAME_TRANSFER_DEVNET_START_BLOCK;
-        consensus.stage41SparkNamesGracefulPeriod = 100; // 100 blocks grace period for spark names
+        consensus.developmentFundAddress = "Tv6LBcQB3UVW7c71JyysoEUMoj4NtWGeP8";
 
-        consensus.nStartBlacklist = 0;
-        consensus.nStartDuplicationCheck = 0;
-        consensus.nMajorityEnforceBlockUpgrade = 51;
-        consensus.nMajorityRejectBlockOutdated = 75;
-        consensus.nMajorityWindow = 100;
         consensus.nMinNFactor = 10;
         consensus.nMaxNFactor = 30;
         consensus.nChainStartTime = 1389306217;
@@ -888,23 +678,7 @@ public:
         // By default assume that the signatures in ancestors of this block are valid.
         consensus.defaultAssumeValid = uint256S("3825896ac39b8b27220e7bfaed81c5f979ca11dc874e564c5e70756ad06077b0 "); // 50000
 
-        consensus.nSpendV15StartBlock = 1;
-        consensus.nCheckBugFixedAtBlock = 1;
-        consensus.nZnodePaymentsBugFixedAtBlock = 1;
-
-        consensus.nSpendV2ID_1 = 1;
-        consensus.nSpendV2ID_10 = 1;
-        consensus.nSpendV2ID_25 = 1;
-        consensus.nSpendV2ID_50 = 1;
-        consensus.nSpendV2ID_100 = 1;
-        consensus.nModulusV2StartBlock = 1;
-        consensus.nModulusV1MempoolStopBlock = 1;
-        consensus.nModulusV1StopBlock = 1;
-        consensus.nMultipleSpendInputsInOneTxStartBlock = 1;
-        consensus.nDontAllowDupTxsStartBlock = 1;
-
         // Znode params testnet
-        consensus.nZnodePaymentsStartBlock = 120;
         nMaxTipAge = 0x7fffffff; // allow mining on top of old blocks for testnet
 
         // evo znodes
@@ -923,7 +697,6 @@ public:
         consensus.llmqForInstantSend = Consensus::LLMQ_5_60;
         consensus.nInstantSendConfirmationsRequired = 2;
         consensus.nInstantSendKeepLock = 6;
-        consensus.nInstantSendBlockFilteringStartHeight = 1000;
 
         consensus.nMTPSwitchTime = 0;
         consensus.nMTPStartBlock = 1;
@@ -934,9 +707,6 @@ public:
         consensus.nFixedDifficulty = 0x2000ffff;
         consensus.nPowTargetSpacingMTP = 5*60;
         consensus.nInitialMTPDifficulty = 0x2000ffff;  // !!!! change it to the real value
-        consensus.nMTPRewardReduction = 2;
-
-        consensus.nDisableZerocoinStartBlock = 1;
 
         nPoolMaxTransactions = 3;
         nFulfilledRequestExpireTime = 5*60; // fulfilled requests expire in 5 minutes
@@ -994,46 +764,23 @@ public:
 
         // Sigma related values.
         consensus.nSigmaStartBlock = 1;
-        consensus.nSigmaPaddingBlock = 1;
-        consensus.nDisableUnpaddedSigmaBlock = 1;
-        consensus.nStartSigmaBlacklist = INT_MAX;
-        consensus.nRestartSigmaWithBlacklistCheck = INT_MAX;
-        consensus.nOldSigmaBanBlock = 1;
 
         consensus.nLelantusStartBlock = 1;
         consensus.nLelantusFixesStartBlock = 1;
 
         consensus.nSparkStartBlock = 1500;
-        consensus.nSparkSingleInputStartBlock = 3600; // H1: ~87 blocks / ~7h15m after devnet height 3513
-        consensus.nSparkChaumV2StartBlock = 3700;      // H2: ~187 blocks / ~15h35m after devnet height 3513
+        consensus.nSparkChaumV2StartBlock = 3700;
+        // Spark names v2.1 is the last rule change on devnet, it happened after nSparkChaumV2StartBlock
+        consensus.nTrustedBlockHeight = SPARK_NAME_TRANSFER_DEVNET_START_BLOCK + 200 - 1;
+        consensus.hashTrustedBlock = uint256S("0xc50b670b84682876093b9abea6cbfbf30be509bbb0977297af21a4b709610c37");
         consensus.nLelantusGracefulPeriod = 6000;
-        consensus.nSigmaEndBlock = 3600;
-        consensus.nMaxSigmaInputPerBlock = ZC_SIGMA_INPUT_LIMIT_PER_BLOCK;
-        consensus.nMaxValueSigmaSpendPerBlock = ZC_SIGMA_VALUE_SPEND_LIMIT_PER_BLOCK;
-        consensus.nMaxSigmaInputPerTransaction = ZC_SIGMA_INPUT_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueSigmaSpendPerTransaction = ZC_SIGMA_VALUE_SPEND_LIMIT_PER_TRANSACTION;
-        consensus.nMaxLelantusInputPerBlock = ZC_LELANTUS_INPUT_LIMIT_PER_BLOCK;
-        consensus.nMaxValueLelantusSpendPerBlock = 1100 * COIN;
-        consensus.nMaxLelantusInputPerTransaction = ZC_LELANTUS_INPUT_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueLelantusSpendPerTransaction = 1001 * COIN;
-        consensus.nMaxValueLelantusMint = 1001 * COIN;
-        consensus.nMaxValueSparkSpendPerTransaction = SPARK_VALUE_SPEND_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueSparkSpendPerBlock = SPARK_VALUE_SPEND_LIMIT_PER_BLOCK;
-        consensus.nSparkLimitV2StartBlock = SPARK_NAME_TRANSFER_DEVNET_START_BLOCK;
-        consensus.nSparkLimitV2Factor = 3;
+        consensus.nMaxValueSparkSpendPerTransaction = 30000 * COIN;
+        consensus.nMaxValueSparkSpendPerBlock = 60000 * COIN;
         consensus.nMaxSparkOutLimitPerTx = SPARK_OUT_LIMIT_PER_TX;
-        consensus.nZerocoinToSigmaRemintWindowSize = 0;
 
-        consensus.evoSporkKeyID = "Tg6CSyHKVTUhMGGNzUQMMDRk88nWW1MdHz";
         consensus.nEvoSporkStartBlock = 1;
         consensus.nEvoSporkStopBlock = 40000;
         consensus.nEvoSporkStopBlockExtensionVersion = 0;
-
-        // reorg
-        consensus.nMaxReorgDepth = 4;
-        consensus.nMaxReorgDepthEnforcementBlock = 25150;
-
-        // whitelist
 
         // Dandelion related values.
         consensus.nDandelionEmbargoMinimum = DANDELION_TESTNET_EMBARGO_MINIMUM;
@@ -1053,13 +800,9 @@ public:
         consensus.nMaxPPEpoch = SPARK_NAME_TRANSFER_DEVNET_START_BLOCK/1300 - 1;
         consensus.nTerminalPPEpoch = 1;
 
-        // exchange address
-        consensus.nExchangeAddressStartBlock = 2500;
-
         // spark names
         consensus.nSparkNamesStartBlock = 3500;
         consensus.nSparkNamesFee = standardSparkNamesFee;
-        consensus.nSparkNamesV2StartBlock = SPARK_NAME_TRANSFER_DEVNET_START_BLOCK;
         consensus.nSparkNamesV21StartBlock = SPARK_NAME_TRANSFER_DEVNET_START_BLOCK + 200;
     }
 };
@@ -1076,37 +819,19 @@ public:
 
         consensus.chainType = Consensus::chainRegtest;
 
-        // To be changed for specific tests
-        consensus.nSubsidyHalvingFirst = 1500;
-        consensus.nSubsidyHalvingSecond = 2500;
-        consensus.nSubsidyHalvingInterval = 1000;
+        consensus.stage3StartTime = INT_MAX;
+        consensus.stage3StartBlock = INT_MAX;
+        consensus.communityFundAddress = "TJmPzeJF4DECrBwUftc265U7rTPxKmpa4F";  // private key cTyPWqTMM1CgT5qy3K3LSgC1H6Q2RHvnXZHvjWtKB4vq9qXqKmMu
 
-        consensus.nStartBlacklist = 0;
-        consensus.nStartDuplicationCheck = 0;
-        consensus.stage2DevelopmentFundShare = 15;
-        consensus.stage2ZnodeShare = 35;
+        consensus.communityFundShare = 10;
+        consensus.developmentFundShare = 10;
+        consensus.masternodeShare = 30;
+        consensus.nBlockSubsidy = 50 * COIN;
+        consensus.nTailEmissionStartBlock = INT_MAX;
+        consensus.tailEmissionBlockSubsidy = 1 * COIN;
 
-        consensus.stage3StartTime = INT_MAX;        // tests should set this value individually
-        consensus.stage3StartBlock = INT_MAX;       // same as above
-        consensus.stage3DevelopmentFundShare = 15;
-        consensus.stage3CommunityFundShare = 10;
-        consensus.stage3MasternodeShare = 50;
-        consensus.stage3DevelopmentFundAddress = "TGEGf26GwyUBE2P2o2beBAfE9Y438dCp5t";  // private key cMrz8Df36VR9TvZjtvSqLPhUQR7pcpkXRXaLNYUxfkKsRuCzHpAN
-        consensus.stage3CommunityFundAddress = "TJmPzeJF4DECrBwUftc265U7rTPxKmpa4F";  // private key cTyPWqTMM1CgT5qy3K3LSgC1H6Q2RHvnXZHvjWtKB4vq9qXqKmMu
+        consensus.developmentFundAddress = "TEK8Kd2hd344LABNbMDTUTM3q4hH9WRn4q";  // private key cMhmPMuRXVfzM8RRNdJM1BxGEwt1okuKKWNP8FeHhz35avXK5SU5
 
-        consensus.stage4StartBlock = consensus.nSubsidyHalvingSecond;
-        consensus.stage4CommunityFundShare = 15;
-        consensus.stage4DevelopmentFundShare = 25;
-        consensus.stage4MasternodeShare = 50;
-        consensus.tailEmissionBlockSubsidy = 4 * COIN; // real value would be 1 FIRO (because of two halvings due to different block times)
-
-        consensus.stage41DevelopmentFundAddress = "TEK8Kd2hd344LABNbMDTUTM3q4hH9WRn4q";  // private key cMhmPMuRXVfzM8RRNdJM1BxGEwt1okuKKWNP8FeHhz35avXK5SU5
-        consensus.stage41StartBlockDevFundAddressChange = 2600;
-        consensus.stage41SparkNamesGracefulPeriod = 100;
-
-        consensus.nMajorityEnforceBlockUpgrade = 750;
-        consensus.nMajorityRejectBlockOutdated = 950;
-        consensus.nMajorityWindow = 1000;
         consensus.BIP34Height = -1; // BIP34 has not necessarily activated on regtest
         consensus.BIP34Hash = uint256();
         consensus.BIP65Height = 1351; // BIP65 activated on regtest (Used in rpc activation tests)
@@ -1116,7 +841,6 @@ public:
         consensus.nPowTargetSpacing = 1; // 10 minute blocks
         consensus.fPowAllowMinDifficultyBlocks = true;
         consensus.fPowNoRetargeting = true;
-        consensus.nZnodePaymentsStartBlock = 120;
         consensus.nRuleChangeActivationThreshold = 108; // 75% for testchains
         consensus.nMinerConfirmationWindow = 144; // Faster than normal for regtest (144 instead of 2016)
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit = 28;
@@ -1138,20 +862,6 @@ public:
         nFulfilledRequestExpireTime = 5*60; // fulfilled requests expire in 5 minutes
         nMaxTipAge = 6 * 60 * 60; // ~144 blocks behind -> 2 x fork detection time, was 24 * 60 * 60 in bitcoin
 
-        consensus.nCheckBugFixedAtBlock = 120;
-        consensus.nZnodePaymentsBugFixedAtBlock = 1;
-        consensus.nSpendV15StartBlock = 1;
-        consensus.nSpendV2ID_1 = 2;
-        consensus.nSpendV2ID_10 = 3;
-        consensus.nSpendV2ID_25 = 3;
-        consensus.nSpendV2ID_50 = 3;
-        consensus.nSpendV2ID_100 = 3;
-        consensus.nModulusV2StartBlock = 130;
-        consensus.nModulusV1MempoolStopBlock = 135;
-        consensus.nModulusV1StopBlock = 140;
-        consensus.nMultipleSpendInputsInOneTxStartBlock = 1;
-        consensus.nDontAllowDupTxsStartBlock = 1;
-
         // evo znodes
         consensus.DIP0003Height = 500;
         consensus.DIP0003EnforcementHeight = 550;
@@ -1170,7 +880,6 @@ public:
         consensus.llmqForInstantSend = Consensus::LLMQ_5_60;
         consensus.nInstantSendConfirmationsRequired = 2;
         consensus.nInstantSendKeepLock = 6;
-        consensus.nInstantSendBlockFilteringStartHeight = 500;
 
         consensus.nMTPSwitchTime = INT_MAX;
         consensus.nMTPStartBlock = 0;
@@ -1181,9 +890,6 @@ public:
         consensus.nFixedDifficulty = 0x207fffff;
         consensus.nPowTargetSpacingMTP = 5*60;
         consensus.nInitialMTPDifficulty = 0x2070ffff;  // !!!! change it to the real value
-        consensus.nMTPRewardReduction = 2;
-
-        consensus.nDisableZerocoinStartBlock = INT_MAX;
 
         // The best chain should have at least this much work.
         consensus.nMinimumChainWork = uint256S("0x00");
@@ -1237,56 +943,20 @@ public:
         base58Prefixes[EXT_PUBLIC_KEY] = boost::assign::list_of(0x04)(0x35)(0x87)(0xCF).convert_to_container < std::vector < unsigned char > > ();
         base58Prefixes[EXT_SECRET_KEY] = boost::assign::list_of(0x04)(0x35)(0x83)(0x94).convert_to_container < std::vector < unsigned char > > ();
 
-        nSpendV15StartBlock = ZC_V1_5_TESTNET_STARTING_BLOCK;
-        nSpendV2ID_1 = ZC_V2_TESTNET_SWITCH_ID_1;
-        nSpendV2ID_10 = ZC_V2_TESTNET_SWITCH_ID_10;
-        nSpendV2ID_25 = ZC_V2_TESTNET_SWITCH_ID_25;
-        nSpendV2ID_50 = ZC_V2_TESTNET_SWITCH_ID_50;
-        nSpendV2ID_100 = ZC_V2_TESTNET_SWITCH_ID_100;
-        nModulusV2StartBlock = ZC_MODULUS_V2_TESTNET_START_BLOCK;
-        nModulusV1MempoolStopBlock = ZC_MODULUS_V1_TESTNET_MEMPOOL_STOP_BLOCK;
-        nModulusV1StopBlock = ZC_MODULUS_V1_TESTNET_STOP_BLOCK;
-
         // Sigma related values.
         consensus.nSigmaStartBlock = 1;
-        consensus.nSigmaPaddingBlock = 1;
-        consensus.nDisableUnpaddedSigmaBlock = 1;
-        consensus.nStartSigmaBlacklist = INT_MAX;
-        consensus.nRestartSigmaWithBlacklistCheck = INT_MAX;
-        consensus.nOldSigmaBanBlock = 1;
         consensus.nLelantusStartBlock = 1;
         consensus.nLelantusFixesStartBlock = 1;
-        consensus.nSparkStartBlock = 100;
-        consensus.nSparkSingleInputStartBlock = 500;
-        consensus.nSparkChaumV2StartBlock = 700;
-        consensus.nExchangeAddressStartBlock = 1000;
-        consensus.nLelantusGracefulPeriod = 600;
-        consensus.nSigmaEndBlock = 1;
-        consensus.nMaxSigmaInputPerBlock = ZC_SIGMA_INPUT_LIMIT_PER_BLOCK;
-        consensus.nMaxValueSigmaSpendPerBlock = ZC_SIGMA_VALUE_SPEND_LIMIT_PER_BLOCK;
-        consensus.nMaxSigmaInputPerTransaction = ZC_SIGMA_INPUT_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueSigmaSpendPerTransaction = ZC_SIGMA_VALUE_SPEND_LIMIT_PER_TRANSACTION;
-        consensus.nMaxLelantusInputPerBlock = ZC_LELANTUS_INPUT_LIMIT_PER_BLOCK;
-        consensus.nMaxValueLelantusSpendPerBlock = ZC_LELANTUS_VALUE_SPEND_LIMIT_PER_BLOCK;
-        consensus.nMaxLelantusInputPerTransaction = ZC_LELANTUS_INPUT_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueLelantusSpendPerTransaction = ZC_LELANTUS_VALUE_SPEND_LIMIT_PER_TRANSACTION;
-        consensus.nMaxValueLelantusMint = ZC_LELANTUS_MAX_MINT;
+        consensus.nSparkStartBlock = 1;
+        consensus.nSparkChaumV2StartBlock = 1;
+        consensus.nLelantusGracefulPeriod = 1;
         consensus.nMaxValueSparkSpendPerTransaction = 1000 * COIN; // 1000 FIRO
         consensus.nMaxValueSparkSpendPerBlock = 1500 * COIN; // 1500 FIRO
-        consensus.nSparkLimitV2StartBlock = 1500;
-        consensus.nSparkLimitV2Factor = 3;
         consensus.nMaxSparkOutLimitPerTx = SPARK_OUT_LIMIT_PER_TX;
-        consensus.nZerocoinToSigmaRemintWindowSize = 1;
 
-        // evo spork
-        consensus.evoSporkKeyID = "TSpmHGzQT4KJrubWa4N2CRmpA7wKMMWDg4";  // private key is cW2YM2xaeCaebfpKguBahUAgEzLXgSserWRuD29kSyKHq1TTgwRQ
-        consensus.nEvoSporkStartBlock = 550;
-        consensus.nEvoSporkStopBlock = 950;
+        consensus.nEvoSporkStartBlock = INT_MAX;
+        consensus.nEvoSporkStopBlock = INT_MAX;
         consensus.nEvoSporkStopBlockExtensionVersion = 0;
-
-        // reorg
-        consensus.nMaxReorgDepth = 4;
-        consensus.nMaxReorgDepthEnforcementBlock = 300;
 
         // Dandelion related values.
         consensus.nDandelionEmbargoMinimum = 0;
@@ -1308,26 +978,15 @@ public:
         consensus.nTerminalPPEpoch = 1;
 
         // spark names
-        consensus.nSparkNamesStartBlock = 2000;
+        consensus.nSparkNamesStartBlock = 1;
         consensus.nSparkNamesFee = standardSparkNamesFee;
-        consensus.nSparkNamesV2StartBlock = 2500;
-        consensus.nSparkNamesV21StartBlock = 2700;
+        consensus.nSparkNamesV21StartBlock = 1;
     }
 
     void UpdateBIP9Parameters(Consensus::DeploymentPos d, int64_t nStartTime, int64_t nTimeout)
     {
         consensus.vDeployments[d].nStartTime = nStartTime;
         consensus.vDeployments[d].nTimeout = nTimeout;
-    }
-
-    void UpdateSparkSingleInputHeight(int height)
-    {
-        consensus.nSparkSingleInputStartBlock = height;
-    }
-
-    void UpdateSparkChaumV2Height(int height)
-    {
-        consensus.nSparkChaumV2StartBlock = height;
     }
 };
 static CRegTestParams regTestParams;
@@ -1357,50 +1016,9 @@ void SelectParams(const std::string& network)
 {
     SelectBaseParams(network);
     pCurrentParams = &Params(network);
-    ValidateSparkActivationHeights(pCurrentParams->GetConsensus());
-}
-
-void ValidateSparkActivationHeights(const Consensus::Params& consensus)
-{
-    if (consensus.nSparkSingleInputStartBlock >
-        consensus.nSparkChaumV2StartBlock) {
-        throw std::runtime_error(
-            "Spark single-input activation must not follow versioned spend activation");
-    }
 }
 
 void UpdateRegtestBIP9Parameters(Consensus::DeploymentPos d, int64_t nStartTime, int64_t nTimeout)
 {
     regTestParams.UpdateBIP9Parameters(d, nStartTime, nTimeout);
-}
-
-void UpdateRegtestSparkSingleInputHeight(int height)
-{
-    UpdateRegtestSparkActivationHeights(&height, nullptr);
-}
-
-void UpdateRegtestSparkChaumV2Height(int height)
-{
-    UpdateRegtestSparkActivationHeights(nullptr, &height);
-}
-
-void UpdateRegtestSparkActivationHeights(
-    const int* singleInputHeight,
-    const int* chaumV2Height)
-{
-    Consensus::Params proposed = regTestParams.GetConsensus();
-    if (singleInputHeight) {
-        proposed.nSparkSingleInputStartBlock = *singleInputHeight;
-    }
-    if (chaumV2Height) {
-        proposed.nSparkChaumV2StartBlock = *chaumV2Height;
-    }
-    ValidateSparkActivationHeights(proposed);
-
-    if (singleInputHeight) {
-        regTestParams.UpdateSparkSingleInputHeight(*singleInputHeight);
-    }
-    if (chaumV2Height) {
-        regTestParams.UpdateSparkChaumV2Height(*chaumV2Height);
-    }
 }

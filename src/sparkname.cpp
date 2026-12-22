@@ -232,20 +232,6 @@ spark::Scalar CSparkNameManager::GetSparkNameOwnershipMessage(
     return message;
 }
 
-bool CSparkNameManager::CheckPaymentToTransparentAddress(const CTransaction &tx, const std::string &address, CAmount amount) const
-{
-    CScript expectedScript = GetScriptForDestination(CBitcoinAddress(address).Get());
-    for (const CTxOut &txout : tx.vout)
-    {
-        CScript baseScript = txout.scriptPubKey.IsSparkNameFee()
-            ? GetBaseScriptFromSparkNameFee(txout.scriptPubKey)
-            : txout.scriptPubKey;
-        if (baseScript == expectedScript && txout.nValue >= amount)
-            return true;
-    }
-    return false;
-}
-
 bool CSparkNameManager::CheckSparkNameTx(
     const CTransaction &tx,
     int nHeight,
@@ -261,31 +247,23 @@ bool CSparkNameManager::CheckSparkNameTx(
     if (!tx.IsSparkSpend())
         return state.Error("CheckSparkNameTx: not a spark name tx");
 
-    if (nHeight < consensusParams.nSparkNamesStartBlock)
-        // silently return true not to cause HF before the start of spark names
-        return true;
-
     CSparkNameTxData sparkNameData;
     const spark::Params *params = spark::Params::get_default();
     spark::SpendTransaction spendTransaction(params);
     size_t sparkNameDataPos;
 
-    const bool requireCanonicalExtension =
-        tx.IsSparkSpendV2() ||
-        nHeight >= consensusParams.nSparkChaumV2StartBlock;
     if (!ParseSparkNameTxData(
             tx,
             spendTransaction,
             sparkNameData,
             sparkNameDataPos,
-            requireCanonicalExtension)) {
+            /* requireCanonicalExtension */ true)) {
         if (sparkNameDataPos == tx.vExtraPayload.size()) {
             const bool hasSparkNameFee = std::any_of(
                 tx.vout.begin(), tx.vout.end(), [](const CTxOut& output) {
                     return output.scriptPubKey.IsSparkNameFee();
                 });
-            if (nHeight >= consensusParams.nSparkChaumV2StartBlock &&
-                hasSparkNameFee) {
+            if (hasSparkNameFee) {
                 return state.DoS(nContextualFailureDoS, error(
                     "CheckSparkNameTx: Spark name fee requires canonical metadata"));
             }
@@ -298,9 +276,6 @@ bool CSparkNameManager::CheckSparkNameTx(
 
     if (sparkNameData.nVersion > CSparkNameTxData::CURRENT_VERSION)
         return state.DoS(100, error("CheckSparkNameTx: invalid version"));
-
-    if (sparkNameData.nVersion >= 2 && nHeight < consensusParams.nSparkNamesV2StartBlock)
-        return state.DoS(nContextualFailureDoS, error("CheckSparkNameTx: spark name tx v2 is not allowed yet"));
 
     if (sparkNameData.nVersion >= 2 && sparkNameData.operationType >= (uint8_t)CSparkNameTxData::opMaximumValue)
         return state.DoS(100, error("CheckSparkNameTx: invalid operation type"));
@@ -341,56 +316,35 @@ bool CSparkNameManager::CheckSparkNameTx(
         return state.DoS(100, error("CheckSparkNameTx: can't be valid for more than 15 years"));
     int validityBlocks = (int)sparkNameData.sparkNameValidityBlocks;
 
-    if (nHeight >= consensusParams.nSparkNamesV21StartBlock) {
-        if (existingExpirationHeight != -1)
-            validityBlocks = std::max(validityBlocks, existingExpirationHeight - nHeight + validityBlocks);
-        // after nSparkNamesV21StartBlock, max validity is 15 years
-        if (validityBlocks > nBlockPerYear * 15)
-            return state.DoS(nContextualFailureDoS, error("CheckSparkNameTx: can't be valid for more than 15 years"));
-    }
-    else {
-        if (validityBlocks > nBlockPerYear * 10)
-            return state.DoS(nContextualFailureDoS, error("CheckSparkNameTx: can't be valid for more than 10 years"));
-    }
+    if (existingExpirationHeight != -1)
+        validityBlocks = std::max(validityBlocks, existingExpirationHeight - nHeight + validityBlocks);
+    if (validityBlocks > nBlockPerYear * 15)
+        return state.DoS(nContextualFailureDoS, error("CheckSparkNameTx: can't be valid for more than 15 years"));
 
     // fee is based on the new time being purchased, not including leftover time from a previous registration
     int nYears = (sparkNameData.sparkNameValidityBlocks + nBlockPerYear-1) / nBlockPerYear;
 
     CAmount nameFee = consensusParams.nSparkNamesFee[sparkNameData.name.size()] * COIN * nYears;
 
-    // After v2.1, the fee output itself must carry the spark name and address.
-    // v2.1 activates after the stage 4.1 dev fund address change and its graceful period, so only the community fund is valid here.
-    if (nHeight >= consensusParams.nSparkNamesV21StartBlock) {
-        const CScript communityFundScript = GetScriptForDestination(CBitcoinAddress(consensusParams.stage3CommunityFundAddress).Get());
-        bool payoutFound = false;
-        for (const CTxOut &txout : tx.vout) {
-            if (txout.scriptPubKey.IsSparkNameFee()) {
-                std::string embeddedName, embeddedAddress;
-                if (!ExtractSparkNameFromScript(txout.scriptPubKey, embeddedName, embeddedAddress))
-                    return state.DoS(100, error("CheckSparkNameTx: malformed spark name fee output"));
-                if (embeddedName != sparkNameData.name)
-                    return state.DoS(100, error("CheckSparkNameTx: spark name in fee output does not match transaction data"));
-                if (embeddedAddress != sparkNameData.sparkAddress)
-                    return state.DoS(100, error("CheckSparkNameTx: spark address in fee output does not match transaction data"));
+    // The fee output itself must carry the spark name and address. Only the community fund is paid.
+    const CScript communityFundScript = GetScriptForDestination(CBitcoinAddress(consensusParams.communityFundAddress).Get());
+    bool payoutFound = false;
+    for (const CTxOut &txout : tx.vout) {
+        if (txout.scriptPubKey.IsSparkNameFee()) {
+            std::string embeddedName, embeddedAddress;
+            if (!ExtractSparkNameFromScript(txout.scriptPubKey, embeddedName, embeddedAddress))
+                return state.DoS(100, error("CheckSparkNameTx: malformed spark name fee output"));
+            if (embeddedName != sparkNameData.name)
+                return state.DoS(100, error("CheckSparkNameTx: spark name in fee output does not match transaction data"));
+            if (embeddedAddress != sparkNameData.sparkAddress)
+                return state.DoS(100, error("CheckSparkNameTx: spark address in fee output does not match transaction data"));
 
-                if (GetBaseScriptFromSparkNameFee(txout.scriptPubKey) == communityFundScript && txout.nValue >= nameFee)
-                    payoutFound = true;
-            }
+            if (GetBaseScriptFromSparkNameFee(txout.scriptPubKey) == communityFundScript && txout.nValue >= nameFee)
+                payoutFound = true;
         }
-        if (!payoutFound)
-            return state.DoS(nContextualFailureDoS, error("CheckSparkNameTx: spark name fee output with name/address tag is required after v2.1"));
-    } else {
-        bool payoutFound = false;
-        // Up until stage 4.1, the fee is paid to the development fund address. Afterwards, it is paid to the community fund address.
-        // Graceful period allows to register spark names with the old address for the payment
-        if (nHeight < consensusParams.stage41StartBlockDevFundAddressChange + consensusParams.stage41SparkNamesGracefulPeriod)
-            payoutFound = CheckPaymentToTransparentAddress(tx, consensusParams.stage3DevelopmentFundAddress, nameFee);
-        if (nHeight >= consensusParams.stage41StartBlockDevFundAddressChange)
-            payoutFound = payoutFound || CheckPaymentToTransparentAddress(tx, consensusParams.stage3CommunityFundAddress, nameFee);
-
-        if (!payoutFound)
-            return state.DoS(nContextualFailureDoS, error("CheckSparkNameTx: name fee is either missing or insufficient"));
     }
+    if (!payoutFound)
+        return state.DoS(nContextualFailureDoS, error("CheckSparkNameTx: spark name fee output with name/address tag is required"));
 
     if (sparkNameData.additionalInfo.size() > 1024)
         return state.DoS(100, error("CheckSparkNameTx: additional info is too long"));
@@ -419,10 +373,9 @@ bool CSparkNameManager::CheckSparkNameTx(
         CDataStream ownershipProofStream(SER_NETWORK, PROTOCOL_VERSION);
         ownershipProofStream.write((const char *)sparkNameData.addressOwnershipProof.data(), sparkNameData.addressOwnershipProof.size());
         ownershipProofStream >> ownershipProof;
-        if (requireCanonicalExtension &&
-            (!ownershipProofStream.empty() ||
-             !IsCanonicalOwnershipProof(
-                 sparkNameData.addressOwnershipProof, ownershipProof))) {
+        if (!ownershipProofStream.empty() ||
+            !IsCanonicalOwnershipProof(
+                sparkNameData.addressOwnershipProof, ownershipProof)) {
             return state.DoS(nContextualFailureDoS, error(
                 "CheckSparkNameTx: non-canonical ownership proof"));
         }
@@ -462,14 +415,12 @@ bool CSparkNameManager::CheckSparkNameTx(
 
     // check the transfer ownership proof (if present)
     if (fSparkNameTransfer) {
-        // V2.1+: inputsHash must commit to the name's current expiration height, which is
+        // inputsHash must commit to the name's current expiration height, which is
         // unique per registration cycle and known by all parties without tx coordination.
-        if (nHeight >= consensusParams.nSparkNamesV21StartBlock) {
-            CHashWriter hw(SER_GETHASH, PROTOCOL_VERSION);
-            hw << (uint64_t)existingExpirationHeight;
-            if (sparkNameData.inputsHash != hw.GetHash())
-                return state.DoS(nContextualFailureDoS, error("CheckSparkNameTx: bad transfer proof inputs hash"));
-        }
+        CHashWriter hw(SER_GETHASH, PROTOCOL_VERSION);
+        hw << (uint64_t)existingExpirationHeight;
+        if (sparkNameData.inputsHash != hw.GetHash())
+            return state.DoS(nContextualFailureDoS, error("CheckSparkNameTx: bad transfer proof inputs hash"));
 
         spark::Address oldSparkAddress(spark::Params::get_default());
         try {
@@ -495,11 +446,10 @@ bool CSparkNameManager::CheckSparkNameTx(
             CDataStream transferOwnershipProofStream(SER_NETWORK, PROTOCOL_VERSION);
             transferOwnershipProofStream.write((const char *)sparkNameData.transferOwnershipProof.data(), sparkNameData.transferOwnershipProof.size());
             transferOwnershipProofStream >> transferOwnershipProof;
-            if (requireCanonicalExtension &&
-                (!transferOwnershipProofStream.empty() ||
-                 !IsCanonicalOwnershipProof(
-                     sparkNameData.transferOwnershipProof,
-                     transferOwnershipProof))) {
+            if (!transferOwnershipProofStream.empty() ||
+                !IsCanonicalOwnershipProof(
+                    sparkNameData.transferOwnershipProof,
+                    transferOwnershipProof)) {
                 return state.DoS(nContextualFailureDoS, error(
                     "CheckSparkNameTx: non-canonical transfer ownership proof"));
             }
@@ -553,14 +503,7 @@ bool CSparkNameManager::GetSparkNameByAddress(const std::string& address, std::s
 CScript CSparkNameManager::GetSparkNameFeeScript(const std::string &feeAddress, const std::string &sparkName, const std::string &sparkAddress)
 {
     CTxDestination dest = CBitcoinAddress(feeAddress).Get();
-    int nHeight;
-    {
-        LOCK(cs_main);
-        nHeight = chainActive.Height() + 1;
-    }
-    if (nHeight >= ::Params().GetConsensus().nSparkNamesV21StartBlock)
-        return GetScriptForSparkNameFee(dest, sparkName, sparkAddress);
-    return GetScriptForDestination(dest);
+    return GetScriptForSparkNameFee(dest, sparkName, sparkAddress);
 }
 
 bool CSparkNameManager::ValidateSparkNameData(const CSparkNameTxData &sparkNameData, std::string &errorDescription)
@@ -587,11 +530,8 @@ bool CSparkNameManager::ValidateSparkNameData(const CSparkNameTxData &sparkNameD
         else if (sparkNameData.additionalInfo.size() > 1024)
             errorDescription = "additional info is too long";
 
-        else if (nHeight >= ::Params().GetConsensus().nSparkNamesV21StartBlock && sparkNameData.sparkNameValidityBlocks > 365*24*24*15)
+        else if (sparkNameData.sparkNameValidityBlocks > 365*24*24*15)
             errorDescription = "transaction can't be valid for more than 15 years";
-
-        else if (nHeight < ::Params().GetConsensus().nSparkNamesV21StartBlock && sparkNameData.sparkNameValidityBlocks > 365*24*24*10)
-            errorDescription = "transaction can't be valid for more than 10 years";
 
         else if (sparkNameData.sparkNameValidityBlocks == 0)
             errorDescription = "validity period must be at least 1 block";
@@ -622,21 +562,19 @@ bool CSparkNameManager::ValidateSparkNameData(const CSparkNameTxData &sparkNameD
             errorDescription = "spark name transaction with that name is already in the mempool";
     }
 
-    // After V2.1, check that total validity (including remaining time from existing registration) doesn't exceed 15 years
-    if (errorDescription.empty() && nHeight >= ::Params().GetConsensus().nSparkNamesV21StartBlock) {
-        if (existingExpirationHeight != -1) {
-            constexpr int nBlockPerYear = 365*24*24;
-            // Explicit uint32_t check before narrowing to int to prevent integer overflow in the update path
-            if (sparkNameData.sparkNameValidityBlocks > (uint32_t)(nBlockPerYear * 15)) {
-                errorDescription = "validity blocks in sparkNameData exceed 15 years limit";
-            } else {
-                int validityBlocks = (int)sparkNameData.sparkNameValidityBlocks;
-                int remainingBlocks = existingExpirationHeight - nHeight;
-                if (remainingBlocks > 0)
-                    validityBlocks += remainingBlocks;
-                if (validityBlocks > nBlockPerYear * 15)
-                    errorDescription = "total validity including remaining time can't exceed 15 years";
-            }
+    // Check that total validity (including remaining time from existing registration) doesn't exceed 15 years
+    if (errorDescription.empty() && existingExpirationHeight != -1) {
+        constexpr int nBlockPerYear = 365*24*24;
+        // Explicit uint32_t check before narrowing to int to prevent integer overflow in the update path
+        if (sparkNameData.sparkNameValidityBlocks > (uint32_t)(nBlockPerYear * 15)) {
+            errorDescription = "validity blocks in sparkNameData exceed 15 years limit";
+        } else {
+            int validityBlocks = (int)sparkNameData.sparkNameValidityBlocks;
+            int remainingBlocks = existingExpirationHeight - nHeight;
+            if (remainingBlocks > 0)
+                validityBlocks += remainingBlocks;
+            if (validityBlocks > nBlockPerYear * 15)
+                errorDescription = "total validity including remaining time can't exceed 15 years";
         }
     }
 
@@ -662,12 +600,9 @@ size_t CSparkNameManager::GetSparkNameTxDataSize(const CSparkNameTxData &sparkNa
     return sparkNameDataStream.size();
 }
 
-void CSparkNameManager::PrepareSparkNameTxData(
-        CSparkNameTxData &sparkNameData,
-        int nHeight)
+void CSparkNameManager::PrepareSparkNameTxData(CSparkNameTxData &sparkNameData)
 {
-    if (sparkNameData.operationType == (uint8_t)CSparkNameTxData::opTransfer &&
-        nHeight >= ::Params().GetConsensus().nSparkNamesV21StartBlock) {
+    if (sparkNameData.operationType == (uint8_t)CSparkNameTxData::opTransfer) {
         try {
             const uint64_t expirationHeight =
                 GetSparkNameBlockHeight(sparkNameData.name);
@@ -695,12 +630,12 @@ uint256 CSparkNameManager::GetSparkNameCommitment(
     return hash.GetHash();
 }
 
-void CSparkNameManager::AppendSparkNameTxData(CMutableTransaction &txSparkSpend, CSparkNameTxData &sparkNameData, const spark::SpendKey &spendKey, const spark::IncomingViewKey &incomingViewKey, int nHeight)
+void CSparkNameManager::AppendSparkNameTxData(CMutableTransaction &txSparkSpend, CSparkNameTxData &sparkNameData, const spark::SpendKey &spendKey, const spark::IncomingViewKey &incomingViewKey)
 {
     const bool useChaumV2 =
         txSparkSpend.nType == TRANSACTION_SPARK_V2;
     if (!useChaumV2) {
-        PrepareSparkNameTxData(sparkNameData, nHeight);
+        PrepareSparkNameTxData(sparkNameData);
     } else {
         const std::size_t privateOutputCount = std::count_if(
             txSparkSpend.vout.begin(), txSparkSpend.vout.end(),

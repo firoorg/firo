@@ -152,29 +152,6 @@ BOOST_AUTO_TEST_CASE(spark_limit_test)
     // Check that the spend of 1100 FIRO has not made it into the mempool
     BOOST_CHECK_MESSAGE(mempool.size() == 0, "1100 FIRO SparkSpend should not be added to mempool");
 
-    // advance to block 1500 so new limits are applied
-    GenerateBlocks(1500 - chainActive.Height());
-    // After block 1500, limits should be updated, so try spending 800 + 800 again
-    int postLimitHeight = chainActive.Height();
-    CBlock block4 = CreateBlock({spend3, spend4}, script);
-    BOOST_CHECK_MESSAGE(ProcessNewBlock(chainparams, std::make_shared<const CBlock>(block4), true, NULL), "Block with two 800 FIRO spends after limit update failed to process");
-    BOOST_CHECK_EQUAL(chainActive.Height(), postLimitHeight + 1);
-
-    BOOST_CHECK_THROW(GenerateSparkSpend({3100 * COIN}, {}, nullptr), std::runtime_error);
-    // Check that the spend of 3100 FIRO has not made it into the mempool
-    BOOST_CHECK_MESSAGE(mempool.size() == 0, "3100 FIRO SparkSpend should not be added to mempool");
-
-    auto spend7 = GenerateSparkSpend({2500 * COIN}, {}, nullptr);
-    BOOST_CHECK_MESSAGE(mempool.size() == 1, "First 2500 FIRO SparkSpend not added to mempool");
-
-    auto spend8 = GenerateSparkSpend({2500 * COIN}, {}, nullptr);
-    BOOST_CHECK_MESSAGE(mempool.size() == 2, "Second 2500 FIRO SparkSpend not added to mempool");
-
-    prevHeight = chainActive.Height();
-    CBlock block6 = CreateBlock({CMutableTransaction(spend7), CMutableTransaction(spend8)}, script);
-    BOOST_CHECK_MESSAGE(!ProcessNewBlock(chainparams, std::make_shared<const CBlock>(block6), true, NULL), "Block with two 2500 FIRO spends should not be processed");
-    BOOST_CHECK_EQUAL(chainActive.Height(), prevHeight);
-
     mempool.clear();
     sparkState->Reset();    
 }

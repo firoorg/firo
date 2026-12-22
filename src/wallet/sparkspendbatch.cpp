@@ -184,7 +184,7 @@ spark::BatchPlanLimits BuildBatchPlanLimits()
         ? consensus.nMaxSparkOutLimitPerTx - 2
         : 0;
     limits.maxTransparentAmount =
-        consensus.GetMaxValueSparkSpendPerTransaction(chainActive.Height());
+        consensus.nMaxValueSparkSpendPerTransaction;
     limits.maxFee = maxTxFee;
     limits.maxMoney = MAX_MONEY;
     limits.maxWeight = MAX_NEW_TX_WEIGHT;

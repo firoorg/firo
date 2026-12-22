@@ -60,9 +60,6 @@ def serialize_script_num(value):
         r[-1] |= 0x80
     return r
 
-def get_halvings(height):
-    return 0 if height < 302438 else int((height - 302438)/420000 + 1)
-
 # Create a coinbase transaction, assuming no miner fees.
 # If pubkey is passed in, the coinbase output will be a P2PK output;
 # otherwise an anyone-can-spend output.
@@ -72,13 +69,11 @@ def create_coinbase(height, pubkey = None, dip4_activated=False):
                 ser_string(serialize_script_num(height)), 0xffffffff))
     coinbaseoutput = CTxOut()
     coinbaseoutput.nValue = 50 * COIN
-    halvings = get_halvings(height)
-    coinbaseoutput.nValue >>= halvings
     if (pubkey != None):
         coinbaseoutput.scriptPubKey = CScript([pubkey, OP_CHECKSIG])
     else:
         coinbaseoutput.scriptPubKey = CScript([OP_TRUE])
-    coinbase.vout = fill_founders_rewards(coinbaseoutput, halvings)
+    coinbase.vout = fill_fund_rewards(coinbaseoutput)
     if dip4_activated:
         coinbase.nVersion = 3
         coinbase.nType = 5
@@ -87,34 +82,21 @@ def create_coinbase(height, pubkey = None, dip4_activated=False):
     coinbase.calc_sha256()
     return coinbase
 
-def fill_founders_rewards(coinbaseOutput, halvings):
-    founderReward = 1 * COIN >> halvings
-    coinbaseOutput.nValue -= 7 * founderReward
-    fr1 = CTxOut()
-    fr1.scriptPubKey = CScript(bytes.fromhex('76a914296134d2415bf1f2b518b3f673816d7e603b160088ac'))
-    fr1.nValue = founderReward
-    fr2 = CTxOut()
-    fr2.scriptPubKey = CScript(bytes.fromhex('76a914e1e1dc06a889c1b6d3eb00eef7a96f6a7cfb884888ac'))
-    fr2.nValue = founderReward
-    fr3 = CTxOut()
-    fr3.scriptPubKey = CScript(bytes.fromhex('76a914ab03ecfddee6330497be894d16c29ae341c123aa88ac'))
-    fr3.nValue = founderReward
-    fr4 = CTxOut()
-    fr4.scriptPubKey = CScript(bytes.fromhex('76a9144281a58a1d5b2d3285e00cb45a8492debbdad4c588ac'))
-    fr4.nValue = 3 * founderReward
-    fr5 = CTxOut()
-    fr5.scriptPubKey = CScript(bytes.fromhex('76a9141fd264c0bb53bd9fef18e2248ddf1383d6e811ae88ac'))
-    fr5.nValue = founderReward
-    return [coinbaseOutput, fr1, fr2, fr3, fr4, fr5]
+# Regtest pays 10% of the block subsidy to each of the development and community funds
+def fill_fund_rewards(coinbaseOutput):
+    development = CTxOut()
+    development.scriptPubKey = CScript(bytes.fromhex('76a9142fa4ea6e650b5c6e787b0d82f2e1083cad66ad6a88ac'))
+    development.nValue = 5 * COIN
+    community = CTxOut()
+    community.scriptPubKey = CScript(bytes.fromhex('76a914607d511ebff4f935cee139e26f1e809a68b8cc6f88ac'))
+    community.nValue = 5 * COIN
+    coinbaseOutput.nValue -= development.nValue + community.nValue
+    return [coinbaseOutput, development, community]
 
-def get_founders_rewards(height):
-    founderReward = float(1 * 1000 >> get_halvings(height)) / 1000
+def get_fund_rewards():
     return {
-        'TDk19wPKYq91i18qmY6U9FeTdTxwPeSveo': founderReward,
-        'TWZZcDGkNixTAMtRBqzZkkMHbq1G6vUTk5': founderReward,
-        'TRZTFdNCKCKbLMQV8cZDkQN9Vwuuq4gDzT': founderReward,
-        'TG2ruj59E5b1u9G3F7HQVs6pCcVDBxrQve': 3 * founderReward,
-        'TCsTzQZKVn4fao8jDmB9zQBk9YQNEZ3XfS': founderReward,
+        'TEK8Kd2hd344LABNbMDTUTM3q4hH9WRn4q': 5,
+        'TJmPzeJF4DECrBwUftc265U7rTPxKmpa4F': 5,
     }
 
 # Create a transaction.

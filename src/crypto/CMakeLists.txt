@@ -16,15 +16,6 @@ add_library(bitcoin_crypto STATIC EXCLUDE_FROM_ALL
   ${CMAKE_CURRENT_SOURCE_DIR}/sha3.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/sha512.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/scrypt.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/MerkleTreeProof/arith_uint256.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/MerkleTreeProof/blake2
-  ${CMAKE_CURRENT_SOURCE_DIR}/MerkleTreeProof/core.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/MerkleTreeProof/merkle-tree.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/MerkleTreeProof/mtp.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/MerkleTreeProof/ref.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/MerkleTreeProof/thread.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/MerkleTreeProof/blake2/blake2b.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/MerkleTreeProof/crypto/sha256.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/Lyra2Z/Lyra2.c
   ${CMAKE_CURRENT_SOURCE_DIR}/Lyra2Z/Lyra2Z.c
   ${CMAKE_CURRENT_SOURCE_DIR}/Lyra2Z/Sponge.c

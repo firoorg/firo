@@ -229,8 +229,6 @@ BOOST_AUTO_TEST_CASE(reconnect_clears_derived_privacy_data)
             CSparkNameBlockIndexData("added", "address", 1, "");
         pd.removedSparkNames["removed"] =
             CSparkNameBlockIndexData("removed", "address", 1, "");
-        pd.activeDisablingSporks.emplace(
-            "feature", std::make_pair(10, 20));
     }
 
     CValidationState state;
@@ -262,7 +260,6 @@ BOOST_AUTO_TEST_CASE(reconnect_clears_derived_privacy_data)
     BOOST_CHECK(
         rebuilt.removedSparkNames.find("removed") !=
         rebuilt.removedSparkNames.end());
-    BOOST_CHECK_EQUAL(rebuilt.activeDisablingSporks.size(), 1U);
 
     // Removed names are undo data. A replay against already-applied name state
     // cannot rediscover an expiry entry, but a later disconnect must restore it.
@@ -622,48 +619,23 @@ BOOST_AUTO_TEST_CASE(mempool)
     sparkState->Reset();
 }
 
-BOOST_AUTO_TEST_CASE(duplicate_mint_consensus_activation)
+BOOST_AUTO_TEST_CASE(duplicate_mint_consensus)
 {
-    struct RestoreActivationHeights {
-        Consensus::Params& consensus;
-        int singleInput;
-        int v2;
-        RestoreActivationHeights()
-            : consensus(const_cast<Consensus::Params&>(::Params().GetConsensus()))
-            , singleInput(consensus.nSparkSingleInputStartBlock)
-            , v2(consensus.nSparkChaumV2StartBlock)
-        {
-        }
-        ~RestoreActivationHeights()
-        {
-            consensus.nSparkSingleInputStartBlock = singleInput;
-            consensus.nSparkChaumV2StartBlock = v2;
-        }
-    } restoreActivationHeights;
-
-    const int activationHeight = chainActive.Height() + 2;
-    UpdateRegtestSparkActivationHeights(
-        &activationHeight, &activationHeight);
+    const int height = chainActive.Height() + 2;
 
     const spark::Coin mint = CreateCoin(spark::COIN_TYPE_MINT, 1 * COIN);
     const spark::Coin spendMint = CreateCoin(spark::COIN_TYPE_SPEND, 2 * COIN);
 
     const auto check = [](
             const std::vector<spark::Coin>& mints,
-            int height,
+            int nHeight,
             CValidationState& state) {
-        if (height < ::Params().GetConsensus().nSparkChaumV2StartBlock)
-            return true;
-        return spark::CheckSparkMintDuplicates(state, mints, height);
+        return spark::CheckSparkMintDuplicates(state, mints, nHeight);
     };
-
-    CValidationState preActivationState;
-    BOOST_CHECK(check(
-        {mint, mint}, activationHeight - 1, preActivationState));
 
     CValidationState mintDuplicateState;
     BOOST_CHECK(!check(
-        {mint, mint}, activationHeight, mintDuplicateState));
+        {mint, mint}, height, mintDuplicateState));
     int mintDuplicateDoS = 0;
     BOOST_REQUIRE(mintDuplicateState.IsInvalid(mintDuplicateDoS));
     BOOST_CHECK_EQUAL(mintDuplicateDoS, 100);
@@ -673,7 +645,7 @@ BOOST_AUTO_TEST_CASE(duplicate_mint_consensus_activation)
     CValidationState spendMintDuplicateState;
     BOOST_CHECK(!check(
         {spendMint, spendMint},
-        activationHeight,
+        height,
         spendMintDuplicateState));
     BOOST_CHECK_EQUAL(
         spendMintDuplicateState.GetRejectReason(),
@@ -681,13 +653,13 @@ BOOST_AUTO_TEST_CASE(duplicate_mint_consensus_activation)
 
     CValidationState distinctState;
     BOOST_CHECK(check(
-        {mint, spendMint}, activationHeight, distinctState));
+        {mint, spendMint}, height, distinctState));
 
     sparkState->AddMint(
-        mint, spark::CMintedCoinInfo::make(1, activationHeight - 1));
+        mint, spark::CMintedCoinInfo::make(1, height - 1));
     CValidationState activeChainState;
     BOOST_CHECK(!check(
-        {mint}, activationHeight, activeChainState));
+        {mint}, height, activeChainState));
     BOOST_CHECK_EQUAL(
         activeChainState.GetRejectReason(), "bad-txns-spark-mint-duplicate");
 
@@ -696,10 +668,10 @@ BOOST_AUTO_TEST_CASE(duplicate_mint_consensus_activation)
     const spark::Coin replayMint =
         CreateCoin(spark::COIN_TYPE_MINT, 3 * COIN);
     sparkState->AddMint(
-        replayMint, spark::CMintedCoinInfo::make(1, activationHeight));
-    CValidationState historicalReplayState;
+        replayMint, spark::CMintedCoinInfo::make(1, height));
+    CValidationState replayState;
     BOOST_CHECK(check(
-        {replayMint}, activationHeight, historicalReplayState));
+        {replayMint}, height, replayState));
 
     sparkState->Reset();
 }
@@ -829,13 +801,12 @@ BOOST_AUTO_TEST_CASE(add_remove_block)
     BOOST_CHECK_EQUAL(0, sparkState->GetSpends().size());
 
     // some mints
-    std::vector<CMutableTransaction> txs;
-    auto mint1 = GenerateMints({1 * COIN}, txs)[0];
-    auto mint2 = GenerateMints({2 * COIN}, txs)[0];
+    const spark::Coin mint1 = CreateCoin(spark::COIN_TYPE_MINT, 1 * COIN);
+    const spark::Coin mint2 = CreateCoin(spark::COIN_TYPE_MINT, 2 * COIN);
 
     auto index2 = GenerateBlock({});
     auto block2 = GetCBlock(index2);
-    PopulateSparkTxInfo(block2, {pwalletMain->sparkWallet->getCoinFromMeta(mint1), pwalletMain->sparkWallet->getCoinFromMeta(mint2)}, {});
+    PopulateSparkTxInfo(block2, {mint1, mint2}, {});
 
     sparkState->AddMintsToStateAndBlockIndex(index2, &block2);
     sparkState->AddBlock(index2);
@@ -859,14 +830,14 @@ BOOST_AUTO_TEST_CASE(add_remove_block)
     BOOST_CHECK_EQUAL(2, sparkState->GetSpends().size());
 
     // both mint and lTag
-    auto mint3 = GenerateMints({3 * COIN}, txs)[0];
+    const spark::Coin mint3 = CreateCoin(spark::COIN_TYPE_MINT, 3 * COIN);
 
     GroupElement lTag3;
     lTag3.randomize();
 
     auto index4 = GenerateBlock({});
     auto block4 = GetCBlock(index4);
-    PopulateSparkTxInfo(block4, {pwalletMain->sparkWallet->getCoinFromMeta(mint3)}, {{lTag3, 1}});
+    PopulateSparkTxInfo(block4, {mint3}, {{lTag3, 1}});
     sparkState->AddMintsToStateAndBlockIndex(index4, &block4);
     index4->ensurePrivacyData().spentLTags = block4.sparkTxInfo->spentLTags;
 
@@ -882,9 +853,9 @@ BOOST_AUTO_TEST_CASE(add_remove_block)
     BOOST_CHECK_EQUAL(2, sparkState->GetSpends().size());
 
     // verify mints and spends on blocks
-    BOOST_CHECK(sparkState->HasCoin(pwalletMain->sparkWallet->getCoinFromMeta(mint1)));
-    BOOST_CHECK(sparkState->HasCoin(pwalletMain->sparkWallet->getCoinFromMeta(mint2)));
-    BOOST_CHECK(!sparkState->HasCoin(pwalletMain->sparkWallet->getCoinFromMeta(mint3)));
+    BOOST_CHECK(sparkState->HasCoin(mint1));
+    BOOST_CHECK(sparkState->HasCoin(mint2));
+    BOOST_CHECK(!sparkState->HasCoin(mint3));
 
     BOOST_CHECK(sparkState->IsUsedLTag(lTag1));
     BOOST_CHECK(sparkState->IsUsedLTag(lTag2));
@@ -1120,21 +1091,9 @@ BOOST_AUTO_TEST_CASE(get_coin_group)
 // The block index keeps every entry alive for the lifetime of the process, so a
 // stray unconditional ensurePrivacyData() on the connect path costs hundreds of
 // megabytes over a full chain.
-//
-// The chain is generated past nSparkStartBlock and into the evo spork range so
-// that the spark and spork connect paths are actually exercised; below those
-// heights only the sigma/lelantus paths run and the check is nearly vacuous.
-// nSparkNamesStartBlock is far too high to reach in a unit test, so the spark
-// name path is not covered here.
 BOOST_AUTO_TEST_CASE(no_privacy_data_for_empty_blocks)
 {
-    const Consensus::Params &consensus = ::Params().GetConsensus();
-
-    // one block past the start of the evo spork range, which is the last of the
-    // protocol activations this test can reach
-    const int targetHeight = consensus.nEvoSporkStartBlock + 1;
-    BOOST_REQUIRE(targetHeight > consensus.nSparkStartBlock);
-    BOOST_REQUIRE(targetHeight < consensus.nEvoSporkStopBlock);
+    const int targetHeight = chainActive.Height() + 100;
 
     std::vector<int> allocatedAt;
     while (chainActive.Height() < targetHeight) {

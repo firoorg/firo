@@ -62,14 +62,11 @@ public:
 
     // static because also called from sendcoinsdialog
     static void updateLabels(WalletModel*, QDialog*, bool anonymousMode = false);
-    /**
-     * @param[in] versionedSpend true selects Spark V2 (Chaum V2) sizing; the default false preserves V1 sizing
-     */
+    /** Estimated size of a Spark V2 spend. */
     static unsigned int estimateSparkTxBytes(
         size_t selectedInputs,
         size_t privateOutputs,
-        size_t transparentOutputs,
-        bool versionedSpend = false);
+        size_t transparentOutputs);
 
     static QList<PayAmount> payAmounts;
     static CCoinControl *coinControl;

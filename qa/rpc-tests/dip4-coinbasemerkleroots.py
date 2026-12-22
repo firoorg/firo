@@ -263,8 +263,6 @@ class LLMQCoinbaseCommitmentsTest(EvoZnodeTestFramework):
 
         set_mocktime(get_mocktime() + 1)
         set_node_times(self.nodes, get_mocktime())
-        self.nodes[0].spork("SPORK_17_QUORUM_DKG_ENABLED", 0)
-        self.wait_for_sporks_same()
 
         # Mine quorum and verify that merkleRootQuorums has changed
         quorum = self.mine_quorum()
