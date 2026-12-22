@@ -3095,7 +3095,7 @@ std::map<CTxDestination, ConsolidationPlan> CWallet::GetConsolidationPlans(const
             GetSizeOfCompactSize(low) - GetSizeOfCompactSize(1);
         CAmount requiredFee = 0;
         bool feePolicyFailure = false;
-        const CAmount minimumOutput = sparkspendbatch::TransparentMinimumOutputAmount(sized.vout[0].scriptPubKey);
+        const CAmount minimumOutput = sized.vout[0].GetDustThreshold(dustRelayFee);
         // Drop the smallest outputs until the batch pays its fee and leaves no dust.
         // Update its serialized size instead of reserializing every remaining input.
         while (low >= 2) {

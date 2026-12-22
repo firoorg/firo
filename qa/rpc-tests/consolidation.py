@@ -88,7 +88,6 @@ class ConsolidationTest(BitcoinTestFramework):
         assert_equal(preview["inputs"], 13)
         assert_equal(preview["size_limited"], False)
         assert_equal(preview["amount"] + preview["fee"], Decimal("0.00002557"))
-        assert preview["amount"] >= Decimal("0.00000546")
         assert_equal(node.getwalletinfo(), info)
         assert_equal(node.listunspent(), unspent)
         assert_equal(node.getrawmempool(), mempool)

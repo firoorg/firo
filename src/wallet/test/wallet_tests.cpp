@@ -292,8 +292,7 @@ BOOST_AUTO_TEST_CASE(consolidation_plan_fee_boundary_and_collateral)
     CMutableTransaction funding;
     funding.vin.emplace_back(COutPoint(uint256S("05"), 0));
     funding.vout.assign(300, CTxOut(1, script));
-    funding.vout[0].nValue = funding.vout[1].nValue = 18545;
-    funding.vout[0].nValue += funding.vout[0].GetDustThreshold(dustRelayFee);
+    funding.vout[0].nValue = funding.vout[1].nValue = 18818;
     CWalletTx received(pwalletMain, MakeTransactionRef(funding));
     received.hashBlock = chainActive.Tip()->GetBlockHash();
     received.nIndex = 1;
@@ -303,7 +302,7 @@ BOOST_AUTO_TEST_CASE(consolidation_plan_fee_boundary_and_collateral)
     BOOST_REQUIRE_EQUAL(plan.inputs.size(), 252);
     BOOST_CHECK_EQUAL(plan.signedBytes, 37340);
     BOOST_CHECK_EQUAL(plan.fee, 37340);
-    BOOST_CHECK_EQUAL(plan.total - plan.fee, funding.vout[0].GetDustThreshold(dustRelayFee));
+    BOOST_CHECK_EQUAL(plan.total - plan.fee, 546);
     BOOST_CHECK(!plan.sizeLimited);
     CWalletTx consolidated;
     CReserveKey reserveKey(pwalletMain);
@@ -318,8 +317,7 @@ BOOST_AUTO_TEST_CASE(consolidation_plan_fee_boundary_and_collateral)
     const CTxDestination wrappedAddress = CScriptID(witnessProgram);
     funding.vin[0].prevout.n = 1;
     funding.vout.assign(300, CTxOut(1, GetScriptForDestination(wrappedAddress)));
-    funding.vout[0].nValue = funding.vout[1].nValue = 21569;
-    funding.vout[0].nValue += funding.vout[0].GetDustThreshold(dustRelayFee);
+    funding.vout[0].nValue = funding.vout[1].nValue = 21839;
     CWalletTx wrappedReceived(pwalletMain, MakeTransactionRef(funding));
     wrappedReceived.hashBlock = received.hashBlock;
     wrappedReceived.nIndex = 4;
@@ -327,7 +325,7 @@ BOOST_AUTO_TEST_CASE(consolidation_plan_fee_boundary_and_collateral)
     const auto wrappedPlan = pwalletMain->GetConsolidationPlans(wrappedAddress).at(wrappedAddress);
     BOOST_REQUIRE_EQUAL(wrappedPlan.inputs.size(), 252);
     BOOST_CHECK_EQUAL(wrappedPlan.signedBytes, 43388);
-    BOOST_CHECK_EQUAL(wrappedPlan.total - wrappedPlan.fee, funding.vout[0].GetDustThreshold(dustRelayFee));
+    BOOST_CHECK_EQUAL(wrappedPlan.total - wrappedPlan.fee, 540);
     BOOST_REQUIRE_MESSAGE(pwalletMain->CreateConsolidationTransaction(wrappedAddress, consolidated, reserveKey, fee, error), error);
     std::vector<std::pair<const CWalletTx*, unsigned int>> wrappedInputs;
     for (const auto& input : consolidated.tx->vin)
