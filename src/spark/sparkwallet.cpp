@@ -1156,12 +1156,10 @@ bool CSparkWallet::CreateSparkMintTransactions(
         bool autoMintAll,
         const std::set<size_t>& feePayers)
 {
-    // Explicit recipient indices only apply to a single, unsplit mint.
-    if (!feePayers.empty() && (!subtractFeeFromAmount || fSplit || autoMintAll || *feePayers.rbegin() >= outputs.size())) {
+    if (!feePayers.empty() && (!subtractFeeFromAmount || autoMintAll || *feePayers.rbegin() >= outputs.size())) {
         strFailReason = _("Invalid Spark fee recipient");
         return false;
     }
-    const size_t firstFeePayer = feePayers.empty() ? 0 : *feePayers.begin();
 
     int nChangePosRequest = nChangePosInOut;
 
@@ -1279,6 +1277,7 @@ bool CSparkWallet::CreateSparkMintTransactions(
                     setCoins.clear();
                     std::vector<spark::MintedCoinData>  remainingOutputs = outputs_;
                     std::vector<spark::MintedCoinData> singleTxOutputs;
+                    std::set<size_t> singleTxFeePayers;
                     if (autoMintAll) {
                         spark::MintedCoinData  mintedCoinData;
                         mintedCoinData.v = mintedValue;
@@ -1294,6 +1293,10 @@ bool CSparkWallet::CreateSparkMintTransactions(
                             mintedCoinData.v = singleMintValue;
                             mintedCoinData.address = remainingOutputs.begin()->address;
                             mintedCoinData.memo = remainingOutputs.begin()->memo;
+                            // A recipient may span several address groups. Retain its
+                            // original fee selection for every fragment.
+                            if (feePayers.count(outputs.size() - remainingOutputs.size()))
+                                singleTxFeePayers.insert(singleTxOutputs.size());
                             singleTxOutputs.push_back(mintedCoinData);
 
                             // subtract minted amount from remaining value
@@ -1306,15 +1309,19 @@ bool CSparkWallet::CreateSparkMintTransactions(
                     }
 
                     if (subtractFeeFromAmount) {
-                        if (singleTxOutputs.empty() || (!feePayers.empty() && singleTxOutputs.size() != outputs.size())) {
+                        if (singleTxOutputs.empty()) {
                             strFailReason = _("Transaction amount too small");
                             return false;
                         }
-                        const CAmount count = static_cast<CAmount>(feePayers.empty() ? singleTxOutputs.size() : feePayers.size());
+                        if (!feePayers.empty() && singleTxFeePayers.empty()) {
+                            strFailReason = _("A split mint has no recipient selected to pay its fee. Select another fee-paying recipient or disable mint splitting.");
+                            return false;
+                        }
+                        const CAmount count = static_cast<CAmount>(feePayers.empty() ? singleTxOutputs.size() : singleTxFeePayers.size());
                         const CAmount share = nFeeRet / count;
                         CAmount remainder = nFeeRet % count;
                         for (size_t i = 0; i < singleTxOutputs.size(); ++i) {
-                            if (!feePayers.empty() && !feePayers.count(i))
+                            if (!feePayers.empty() && !singleTxFeePayers.count(i))
                                 continue;
                             // JSON payments distribute rounding units in recipient order.
                             // All-output mints charge the entire remainder to the first.
@@ -1412,6 +1419,7 @@ bool CSparkWallet::CreateSparkMintTransactions(
                         // CreateTransaction. The final mints are generated below.
                         if (subtractFeeFromAmount && nChange < minimumChange) {
                             const CAmount shortfall = minimumChange - nChange;
+                            const size_t firstFeePayer = feePayers.empty() ? 0 : *singleTxFeePayers.begin();
                             if (cmp::less_equal(singleTxOutputs[firstFeePayer].v, shortfall)) {
                                 strFailReason = _("Transaction amount too small");
                                 return false;

@@ -1309,6 +1309,7 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
 {
     CAmount total = 0;
     bool fSubtractFeeFromAmount = false;
+    std::set<size_t> feePayers;
 
     if (recipients.empty()) {
         return OK;
@@ -1320,8 +1321,10 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
     const spark::Params* params = spark::Params::get_default();
     // Pre-check input data for validity
     Q_FOREACH (const SendCoinsRecipient& rcp, recipients) {
-        if (rcp.fSubtractFeeFromAmount)
+        if (rcp.fSubtractFeeFromAmount) {
             fSubtractFeeFromAmount = true;
+            feePayers.insert(outputs.size());
+        }
 
         { // User-entered Firo address / amount:
             if (!validateSparkAddress(rcp.address)) {
@@ -1331,11 +1334,10 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
                 total > MAX_MONEY - rcp.amount) {
                 return InvalidAmount;
             }
-            setAddress.insert(rcp.address);
-            ++nAddresses;
-
             spark::Address address(params);
             address.decode(rcp.address.toStdString());
+            setAddress.insert(QString::fromStdString(address.encode(spark::GetNetworkType())));
+            ++nAddresses;
             spark::MintedCoinData data;
             data.address = address;
             data.memo = rcp.message.toStdString();
@@ -1354,6 +1356,10 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
         return AmountExceedsBalance;
     }
 
+    // Preserve the existing all-recipient rounding rule when every entry pays.
+    if (feePayers.size() == outputs.size())
+        feePayers.clear();
+
     {
         LOCK2(cs_main, wallet->cs_wallet);
 
@@ -1361,28 +1367,39 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
         int nChangePosRet = -1;
 
         std::string strFailReason;
-        bool fCreated = wallet->CreateSparkMintTransactions(outputs, wtxAndFees, nFeeRequired, reservekeys, nChangePosRet, fSubtractFeeFromAmount, strFailReason, optionsModel->getfSplit(), coinControl, false);
+        bool fCreated = wallet->CreateSparkMintTransactions(outputs, wtxAndFees, nFeeRequired, reservekeys, nChangePosRet, fSubtractFeeFromAmount, strFailReason, optionsModel->getfSplit(), coinControl, false, feePayers);
         transactions.clear();
-        transactions.reserve(wtxAndFees.size());
+        if (!fCreated) {
+            return SendCoinsReturn(TransactionCreationFailed, QString::fromStdString(strFailReason));
+        }
+        std::vector<WalletModelTransaction> preparedTransactions;
+        preparedTransactions.reserve(wtxAndFees.size());
         for (auto &wtxAndFee : wtxAndFees) {
             auto &wtx = wtxAndFee.first;
             auto fee = wtxAndFee.second;
 
-            int changePos = -1;
-            for (size_t i = 0; i != wtx.tx->vout.size(); i++) {
-                if (!wtx.tx->vout[i].scriptPubKey.IsMint()) changePos = i;
+            // Split mints contain only the recipients funded by this transaction.
+            QList<SendCoinsRecipient> preparedRecipients;
+            for (const auto& output : wtx.tx->vout) {
+                if (!output.scriptPubKey.IsSparkMint())
+                    continue;
+                CSparkOutputTx details;
+                if (!wallet->GetSparkOutputTx(output.scriptPubKey, details))
+                    return SendCoinsReturn(TransactionCreationFailed, tr("Unable to read Spark payment details"));
+                const auto recipientOutput = std::find_if(outputs.cbegin(), outputs.cend(), [&](const spark::MintedCoinData& entry) {
+                    return entry.address.encode(spark::GetNetworkType()) == details.address;
+                });
+                if (recipientOutput == outputs.cend())
+                    return SendCoinsReturn(TransactionCreationFailed, tr("Unknown Spark payment recipient"));
+                preparedRecipients.push_back(recipients[std::distance(outputs.cbegin(), recipientOutput)]);
+                preparedRecipients.back().amount = output.nValue;
             }
 
-            transactions.emplace_back(recipients);
-            auto &tx = transactions.back();
+            preparedTransactions.emplace_back(preparedRecipients);
+            auto &tx = preparedTransactions.back();
 
             *tx.getTransaction() = wtx;
             tx.setTransactionFee(fee);
-            tx.reassignAmounts(changePos);
-        }
-        
-        if (!fCreated) {
-            return SendCoinsReturn(TransactionCreationFailed, QString::fromStdString(strFailReason));
         }
 
         if (!fSubtractFeeFromAmount && (total + nFeeRequired) > nBalance) {
@@ -1392,6 +1409,7 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
         if (nFeeRequired > maxTxFee) {
             return AbsurdFee;
         }
+        transactions = std::move(preparedTransactions);
     }
     return SendCoinsReturn(OK);
 }

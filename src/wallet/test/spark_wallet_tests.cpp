@@ -369,6 +369,134 @@ BOOST_AUTO_TEST_CASE(mint_subtract_fee)
     sparkState->Reset();
 }
 
+BOOST_AUTO_TEST_CASE(mint_selected_fee_recipient)
+{
+    uint160 externalKey;
+    GetRandBytes(externalKey.begin(), externalKey.size());
+    CScript externalScript = GetScriptForDestination(CKeyID(externalKey));
+    GenerateBlocks(1001, &externalScript);
+    GenerateBlocks(1);
+    GenerateBlocks(100, &externalScript);
+
+    const CAmount value = pwalletMain->GetBalance();
+    BOOST_REQUIRE_GT(value, COIN);
+    std::vector<spark::MintedCoinData> outputs(2);
+    outputs[0].address = pwalletMain->sparkWallet->getDefaultAddress();
+    outputs[1].address = pwalletMain->sparkWallet->generateNewAddress();
+    CCoinControl control;
+    control.fOverrideFeeRate = true;
+    control.nFeeRate = CFeeRate(1000);
+    const CAmount minimumChange = CTxOut(0, script).GetDustThreshold(dustRelayFee);
+
+    for (bool split : {false, true}) {
+        for (size_t payer : {size_t{0}, size_t{1}}) {
+            for (CAmount unmarked : {CAmount{1}, CAmount{600}}) {
+                for (CAmount left : {CAmount{0}, CAmount{1}, minimumChange - 1, minimumChange, minimumChange + 1}) {
+                    outputs[1 - payer].v = unmarked;
+                    outputs[payer].v = value - unmarked - left;
+                    std::vector<std::pair<CWalletTx, CAmount>> prepared;
+                    CAmount fee = 0;
+                    std::list<CReserveKey> keys;
+                    int changePos = -1;
+                    std::string error;
+                    BOOST_REQUIRE_MESSAGE(pwalletMain->CreateSparkMintTransactions(
+                        outputs, prepared, fee, keys, changePos, true, error, split, &control, false, {payer}), error);
+                    BOOST_REQUIRE_EQUAL(prepared.size(), 1U);
+                    std::vector<CAmount> amounts;
+                    CAmount change = 0;
+                    for (const auto& output : prepared.front().first.tx->vout) {
+                        if (output.scriptPubKey.IsSparkMint())
+                            amounts.push_back(output.nValue);
+                        else
+                            change += output.nValue;
+                    }
+                    BOOST_REQUIRE_EQUAL(amounts.size(), outputs.size());
+                    BOOST_CHECK_EQUAL(amounts[1 - payer], unmarked);
+                    BOOST_CHECK_EQUAL(change, left > 0 ? std::max(left, minimumChange) : 0);
+                    BOOST_CHECK_EQUAL(amounts[payer], value - unmarked - change - fee);
+                    BOOST_CHECK_GT(fee, 0);
+                    BOOST_CHECK_EQUAL(prepared.front().first.tx->GetValueOut() + fee, value);
+                }
+            }
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(mint_selected_fee_recipient_across_groups)
+{
+    uint160 externalKey;
+    GetRandBytes(externalKey.begin(), externalKey.size());
+    CScript externalScript = GetScriptForDestination(CKeyID(externalKey));
+    GenerateBlocks(1001, &externalScript);
+    GenerateBlocks(1);
+    CScript secondScript = GetScriptForDestination(GenerateAddress().GetID());
+    GenerateBlocks(1, &secondScript);
+    GenerateBlocks(100, &externalScript);
+
+    std::vector<std::pair<CAmount, std::vector<COutput>>> groups;
+    pwalletMain->AvailableCoinsForLMint(groups, nullptr);
+    BOOST_REQUIRE_EQUAL(groups.size(), 2U);
+    BOOST_REQUIRE_EQUAL(groups[0].first, groups[1].first);
+    const CAmount value = pwalletMain->GetBalance();
+    std::vector<spark::MintedCoinData> outputs(3);
+    for (auto& output : outputs)
+        output.address = pwalletMain->sparkWallet->generateNewAddress();
+    outputs[0].v = outputs[2].v = 600;
+    outputs[1].v = value - 1201;
+    CCoinControl control;
+    control.fOverrideFeeRate = true;
+    control.nFeeRate = CFeeRate(1000);
+    const CAmount minimumChange = CTxOut(0, script).GetDustThreshold(dustRelayFee);
+    const size_t walletSize = pwalletMain->mapWallet.size();
+
+    std::vector<std::pair<CWalletTx, CAmount>> prepared;
+    CAmount fee = 0;
+    std::list<CReserveKey> keys;
+    int changePos = -1;
+    std::string error;
+    BOOST_REQUIRE_MESSAGE(pwalletMain->CreateSparkMintTransactions(
+        outputs, prepared, fee, keys, changePos, true, error, true, &control, false, {1}), error);
+    BOOST_REQUIRE_EQUAL(prepared.size(), 2U);
+    std::vector<CAmount> amounts(outputs.size(), 0);
+    CAmount change = 0;
+    for (const auto& transaction : prepared) {
+        size_t mintCount = 0;
+        for (const auto& output : transaction.first.tx->vout) {
+            if (!output.scriptPubKey.IsSparkMint()) {
+                change += output.nValue;
+                continue;
+            }
+            CSparkOutputTx details;
+            BOOST_REQUIRE(pwalletMain->GetSparkOutputTx(output.scriptPubKey, details));
+            for (size_t i = 0; i < outputs.size(); ++i) {
+                if (details.address == outputs[i].address.encode(spark::GetNetworkType()))
+                    amounts[i] += output.nValue;
+            }
+            ++mintCount;
+        }
+        BOOST_CHECK_EQUAL(mintCount, 2U);
+    }
+    BOOST_CHECK_EQUAL(amounts[0], 600);
+    BOOST_CHECK_EQUAL(amounts[2], 600);
+    BOOST_CHECK_EQUAL(change, minimumChange);
+    BOOST_CHECK_EQUAL(amounts[1], value - 1200 - change - fee);
+    BOOST_CHECK_EQUAL(pwalletMain->mapWallet.size(), walletSize);
+
+    // The second transaction cannot take its fee from an unmarked recipient.
+    outputs.resize(2);
+    outputs[0].v = COIN;
+    outputs[1].v = value - COIN - 1;
+    prepared.clear();
+    keys.clear();
+    fee = 0;
+    changePos = -1;
+    BOOST_CHECK(!pwalletMain->CreateSparkMintTransactions(
+        outputs, prepared, fee, keys, changePos, true, error, true, &control, false, {0}));
+    BOOST_CHECK_NE(error.find("no recipient selected to pay its fee"), std::string::npos);
+    BOOST_CHECK_EQUAL(prepared.size(), 1U);
+    BOOST_CHECK_EQUAL(pwalletMain->mapWallet.size(), walletSize);
+}
+
 BOOST_AUTO_TEST_CASE(list_spark_mints)
 {
     GenerateBlocks(1001);

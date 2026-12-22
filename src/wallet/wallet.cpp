@@ -4119,7 +4119,7 @@ bool CWallet::EraseFromWallet(uint256 hash) {
  * @param autoMintAll     Whether this is an automatic mint-all request
  * @param fAskFee         Whether to ask the user before paying the fee
  * @param coinControl     Optional coin selection control parameters
- * @param feePayers       For unsplit mints, restrict fee subtraction to these output indices.
+ * @param feePayers       Restrict fee subtraction to these output indices and their split fragments.
  * @return empty string if successful, otherwise an error description
  */
 
@@ -6235,9 +6235,10 @@ bool CWallet::CreateSparkMintTransactions(
     std::string& strFailReason,
     bool fSplit,
     const CCoinControl *coinControl,
-    bool autoMintAll)
+    bool autoMintAll,
+    const std::set<size_t>& feePayers)
 {
-    return sparkWallet->CreateSparkMintTransactions(outputs, wtxAndFee, nAllFeeRet, reservekeys, nChangePosInOut, subtractFeeFromAmount, strFailReason, fSplit, coinControl, autoMintAll);
+    return sparkWallet->CreateSparkMintTransactions(outputs, wtxAndFee, nAllFeeRet, reservekeys, nChangePosInOut, subtractFeeFromAmount, strFailReason, fSplit, coinControl, autoMintAll, feePayers);
 }
 
 std::pair<CAmount, CAmount> CWallet::GetSparkBalance()
