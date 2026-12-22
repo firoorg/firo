@@ -323,4 +323,22 @@ BOOST_AUTO_TEST_CASE(bls_legacy_signing)
     BOOST_CHECK(dh1 == dh2);
 }
 
+BOOST_AUTO_TEST_CASE(bls_legacy_key_exchange)
+{
+    // bls-signatures 1.1.0 threw for a key outside of G1, except for one with a zero y coordinate.
+    // The product with such a key would tell something about the secret key.
+    const CBLSSecretKey sk1{FromHex<CBLSSecretKey>(SK1)};
+    for (const auto& c : PUBLIC_KEYS) {
+        BOOST_TEST_CONTEXT(c.name)
+        {
+            const std::string name{c.name};
+            if (*c.decoded == 0 || name == "sub") continue;
+            const bool onCurve{name == "inf" || name == "nonsub0" || name == "order3" || name == "order11" || name == "torsion" || name == "mod1"};
+            CBLSPublicKey dh;
+            BOOST_CHECK_EQUAL(dh.DHKeyExchange(sk1, FromHex<CBLSPublicKey>(c.encoding)), !onCurve || name == "inf");
+            BOOST_CHECK(!dh.IsValid() || dh.ToString() == G1_INFINITY);
+        }
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

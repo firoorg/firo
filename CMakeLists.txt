@@ -501,16 +501,16 @@ if(BUILD_DAEMON OR BUILD_GUI OR BUILD_CLI OR BUILD_TESTS OR BUILD_BENCH OR BUILD
   find_package(Libevent 2.1.8 MODULE REQUIRED)
 endif()
 
-# Find bls-dash library
-find_library(BLS_DASH_LIBRARY
-  NAMES bls-dash
+# Find blst library
+find_library(BLST_LIBRARY
+  NAMES blst
   REQUIRED
 )
 
-if(${BLS_DASH_LIBRARY} STREQUAL "BLS_DASH_LIBRARY-NOTFOUND")
-  message(FATAL_ERROR "bls-dash library not found")
+if(${BLST_LIBRARY} STREQUAL "BLST_LIBRARY-NOTFOUND")
+  message(FATAL_ERROR "blst library not found")
 else()
-  message(STATUS "Found bls-dash library: ${BLS_DASH_LIBRARY}")
+  message(STATUS "Found blst library: ${BLST_LIBRARY}")
 endif()
 
 # Find tor library
