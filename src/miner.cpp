@@ -124,10 +124,8 @@ BlockAssembler::BlockAssembler(const CChainParams& _chainparams)
         blockMinFeeRate = CFeeRate(DEFAULT_BLOCK_MIN_TX_FEE);
     }
 
-    // Limit weight to between 4K and MAX_BLOCK_WEIGHT-4K for sanity:
-    nBlockMaxWeight = std::max((unsigned int)4000, std::min((unsigned int)(MAX_BLOCK_WEIGHT-4000), nBlockMaxWeight));
-    // Limit size to between 1K and MAX_BLOCK_SERIALIZED_SIZE-1K for sanity:
-    nBlockMaxSize = std::max((unsigned int)1000, std::min((unsigned int)(MAX_BLOCK_SERIALIZED_SIZE-1000), nBlockMaxSize));
+    nBlockMaxWeight = std::clamp(nBlockMaxWeight, 4000U, MAX_BLOCK_TEMPLATE_WEIGHT - 4000);
+    nBlockMaxSize = std::clamp(nBlockMaxSize, 1000U, MAX_BLOCK_SERIALIZED_SIZE - 1000);
     // Whether we need to account for byte usage (in addition to weight usage)
     fNeedSizeAccounting = (nBlockMaxSize < MAX_BLOCK_SERIALIZED_SIZE-1000);
 }
@@ -212,6 +210,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
                 pblocktemplate->vTxFees.emplace_back(0);
                 pblocktemplate->vTxSigOpsCost.emplace_back(0);
                 nBlockSize += qcTx->GetTotalSize();
+                nBlockWeight += GetTransactionWeight(*qcTx);
                 ++nBlockTx;
             }
         }
