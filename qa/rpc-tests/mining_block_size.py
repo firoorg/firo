@@ -35,6 +35,14 @@ class MiningBlockSizeTest(BitcoinTestFramework):
         assert 1_900_000 < block['size'] <= 2_000_000, block['size']
         assert_equal(len(node.getrawmempool()), 1)
 
+        # Block 513 is empty. The template for 514 adds two quorum commitments.
+        node.generate(513 - node.getblockcount())
+        empty_weight = node.getmininginfo()['currentblockweight']
+        commitments = node.getblocktemplate()['transactions']
+        assert_equal(len(commitments), 2)
+        assert_equal(node.getmininginfo()['currentblockweight'] - empty_weight,
+                     sum(tx['weight'] for tx in commitments))
+
 
 if __name__ == '__main__':
     MiningBlockSizeTest().main()
