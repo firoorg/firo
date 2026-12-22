@@ -305,7 +305,9 @@ struct Aggregator {
     T SyncAggregate(const std::vector<TP>& vec, size_t start, size_t count)
     {
         T result = *vec[start];
+        if (!result.IsValid()) return {};
         for (size_t j = 1; j < count; j++) {
+            if (!vec[start + j]->IsValid()) return {};
             result.AggregateInsecure(*vec[start + j]);
         }
         return result;
