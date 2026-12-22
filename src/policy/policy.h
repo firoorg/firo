@@ -15,7 +15,10 @@
 
 class CCoinsViewCache;
 
-/** Firo's GetBlockWeight() counts bytes, but mining uses BIP141 transaction weights. */
+/**
+ * Firo's GetBlockWeight() counts bytes, but mining uses BIP141 transaction weights.
+ * The factor is exact only while witness transactions cannot be mined (see IsWitnessEnabled()).
+ */
 static const unsigned int MAX_BLOCK_TEMPLATE_WEIGHT = MAX_BLOCK_WEIGHT * WITNESS_SCALE_FACTOR;
 /** Default for -blockmaxsize, which controls the maximum size of block the mining code will create **/
 static const unsigned int DEFAULT_BLOCK_MAX_SIZE = MAX_BLOCK_BASE_SIZE;

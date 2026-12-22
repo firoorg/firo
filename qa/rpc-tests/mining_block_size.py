@@ -10,6 +10,7 @@ from test_framework.util import assert_equal, connect_nodes_bi, create_lots_of_b
 
 class MiningBlockSizeTest(BitcoinTestFramework):
     def set_test_params(self):
+        # getblocktemplate refuses to run without a peer.
         self.num_nodes = 2
         self.setup_clean_chain = True
 
