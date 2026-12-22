@@ -10,7 +10,7 @@ from decimal import Decimal
 from test_framework.mininode import COIN, CTransaction, CTxOut, FromHex, ToHex
 from test_framework.script import CScript, OP_CHECKSIG, OP_DUP, OP_EQUALVERIFY, OP_HASH160, OP_RETURN
 from test_framework.test_framework import BitcoinTestFramework
-from test_framework.util import assert_equal, assert_raises_jsonrpc, connect_nodes_bi, start_node, start_nodes, sync_blocks
+from test_framework.util import JSONRPCException, assert_equal, assert_raises_jsonrpc, connect_nodes_bi, start_node, start_nodes, sync_blocks
 
 
 def signed_payment(node, coin, outputs):
@@ -116,6 +116,24 @@ class DustPolicyTest(BitcoinTestFramework):
         txids = node.sendmany("", mixed)
         assert_equal(len(txids), 2)
         assert set(txids).issubset(node.getblock(node.generate(1)[0])["tx"])
+
+        # The mint can spend the coin the transparent payment needed. The error
+        # must then name the committed mint so the caller does not pay it twice.
+        funding = node.getnewaddress()
+        node.sendtransparent(funding, Decimal("0.1"))
+        node.generate(1)
+        node.lockunspent(False, [{"txid": c["txid"], "vout": c["vout"]}
+                                 for c in node.listunspent() if c.get("address") != funding])
+        try:
+            node.sendmany("", {spark: Decimal("0.06"), recipient: Decimal("0.06")})
+            raise AssertionError("the transparent payment should have failed")
+        except JSONRPCException as e:
+            minted, = node.getrawmempool()
+            assert_equal(e.error["code"], -6)
+            assert_equal(e.error["message"], "Spark transaction(s) already committed: " + minted +
+                         ". Do not retry the whole payment. Transparent payment failed: Insufficient funds")
+        node.lockunspent(True)
+        assert minted in node.getblock(node.generate(1)[0])["tx"]
 
         # A real Spark spend can pay a one-unit private recipient alongside
         # an exact-minimum transparent output and private change.
