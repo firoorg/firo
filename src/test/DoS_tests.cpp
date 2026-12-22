@@ -6,7 +6,9 @@
 
 #include "arith_uint256.h"
 #include "blockencodings.h"
+#include "chain.h"
 #include "chainparams.h"
+#include "evo/simplifiedmns.h"
 #include "hash.h"
 #include "keystore.h"
 #include "net.h"
@@ -27,6 +29,7 @@
 #include <boost/assign/list_of.hpp> // for 'map_list_of()'
 #include <boost/date_time/posix_time/posix_time_types.hpp>
 #include <boost/foreach.hpp>
+#include <boost/scope_exit.hpp>
 #include <boost/test/unit_test.hpp>
 
 // Tests these internal-to-net_processing.cpp methods:
@@ -591,6 +594,47 @@ BOOST_AUTO_TEST_CASE(getdata_block_queue_boundary)
         BOOST_CHECK(!ProcessMessages(&node, *connman, interruptDummy));
         BOOST_CHECK(node.vRecvGetData.empty());
     }
+}
+
+BOOST_FIXTURE_TEST_CASE(getmnlistdiff_rate_limit, BlockTxnTestingSetup)
+{
+    std::atomic<bool> interruptDummy(false);
+    const CAddress addr(ip(0xa0b0c006), NODE_NONE);
+    CNode first(id++, NODE_NETWORK, 0, INVALID_SOCKET, addr, 0, 0, "", true);
+    CNode second(id++, NODE_NETWORK, 0, INVALID_SOCKET, addr, 0, 0, "", true);
+    for (auto* peer : {&first, &second}) {
+        peer->SetSendVersion(PROTOCOL_VERSION);
+        peer->nVersion = PROTOCOL_VERSION;
+        peer->fSuccessfullyConnected = true;
+        GetNodeSignals().InitializeNode(peer, *connman);
+    }
+    BOOST_SCOPE_EXIT(&first, &second) {
+        SetMockTime(0);
+        bool update = false;
+        GetNodeSignals().FinalizeNode(first.GetId(), update);
+        GetNodeSignals().FinalizeNode(second.GetId(), update);
+    } BOOST_SCOPE_EXIT_END
+
+    const CGetSimplifiedMNListDiff request{{}, chainActive.Tip()->GetBlockHash()};
+    const auto getsReply = [&](CNode& peer) {
+        CNodeStats before, after;
+        peer.copyStats(before);
+        peer.fPauseSend = false; // The test connection manager has a zero send limit.
+        QueueNetMessage(peer, NetMsgType::GETMNLISTDIFF, request);
+        ProcessMessages(&peer, *connman, interruptDummy);
+        BOOST_CHECK(peer.vProcessMsg.empty());
+        peer.copyStats(after);
+        return after.mapSendBytesPerMsgCmd[NetMsgType::MNLISTDIFF] > before.mapSendBytesPerMsgCmd[NetMsgType::MNLISTDIFF];
+    };
+
+    const int64_t now = GetTime();
+    SetMockTime(now);
+    for (int i = 0; i < 8; ++i) BOOST_CHECK(getsReply(first));
+    BOOST_CHECK(!getsReply(first));
+    BOOST_CHECK(getsReply(second));
+    SetMockTime(now + 1);
+    BOOST_CHECK(getsReply(first));
+    BOOST_CHECK(!getsReply(first));
 }
 
 BOOST_FIXTURE_TEST_CASE(blocktxn_repeated_response, BlockTxnTestingSetup)
