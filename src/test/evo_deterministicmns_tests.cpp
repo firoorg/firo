@@ -4,6 +4,7 @@
 
 #include "test/test_bitcoin.h"
 
+#include "arith_uint256.h"
 #include "script/interpreter.h"
 #include "script/standard.h"
 #include "script/sign.h"
@@ -728,4 +729,40 @@ BOOST_FIXTURE_TEST_CASE(dip3_invalidate_tip_list_remains_consistent_for_parallel
 
     BOOST_CHECK(!failed);
 }
+
+BOOST_FIXTURE_TEST_CASE(mn_list_cache_is_bounded, BasicTestingSetup)
+{
+    constexpr int capacity = 576;
+    auto tx = evoDb->BeginTransaction();
+    std::vector<uint256> hashes(capacity + 1);
+    std::vector<CBlockIndex> blocks(hashes.size());
+    const auto diffKey = [&](int i) { return std::make_pair(std::string("dmn_D"), hashes[i]); };
+    for (int i = 0; i <= capacity; ++i) {
+        hashes[i] = ArithToUint256(i + 1);
+        blocks[i].phashBlock = &hashes[i];
+        blocks[i].nHeight = i;
+        blocks[i].pprev = i ? &blocks[i - 1] : nullptr;
+        if (i) evoDb->Write(diffKey(i), CDeterministicMNListDiff{});
+    }
+    const auto snapshotKey = std::make_pair(std::string("dmn_S"), hashes[0]);
+    evoDb->Write(snapshotKey, CDeterministicMNList(hashes[0], 0, 0));
+    const auto height = [&](int i) { return deterministicMNManager->GetListForBlock(&blocks[i]).GetHeight(); };
+
+    // Hide the snapshot and intermediate diff. Neither should have been cached.
+    BOOST_REQUIRE_EQUAL(height(2), 2);
+    evoDb->Erase(snapshotKey);
+    evoDb->Erase(diffKey(1));
+    BOOST_CHECK_EQUAL(height(0), -1);
+    BOOST_CHECK_EQUAL(height(1), -1);
+
+    // Refresh list 2 just before eviction, then remove the backing data to expose cache misses.
+    for (int i = 3; i < capacity; ++i) BOOST_REQUIRE_EQUAL(height(i), i);
+    BOOST_CHECK_EQUAL(height(2), 2);
+    BOOST_REQUIRE_EQUAL(height(capacity), capacity);
+    tx->Rollback();
+    BOOST_CHECK_EQUAL(height(3), -1);
+    BOOST_CHECK_EQUAL(height(2), 2);
+    BOOST_CHECK_EQUAL(height(capacity), capacity);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
