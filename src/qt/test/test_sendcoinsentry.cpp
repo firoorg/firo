@@ -1,6 +1,7 @@
 #include "test_sendcoinsentry.h"
 
 #include "base58.h"
+#include "bitcoinamountfield.h"
 #include "bitcoinunits.h"
 #include "chain.h"
 #include "clientmodel.h"
@@ -8,18 +9,24 @@
 #include "libspark/params.h"
 #include "optionsmodel.h"
 #include "platformstyle.h"
+#include "policy/policy.h"
+#include "pubkey.h"
 #include "sendcoinsdialog.h"
 #include "ui_interface.h"
+#include "validation.h"
 #include "wallet/coincontrol.h"
 #include "wallet/wallet.h"
+#include "walletmodeltransaction.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QRadioButton>
 #include <QScopedValueRollback>
 #include <QScopeGuard>
+#include <QTextDocument>
 #include <QTimer>
 
 #include <limits>
@@ -138,6 +145,7 @@ void TestSendCoinsEntry::testCoinControlDust()
     const QScopedValueRollback restorePayments(CoinControlDialog::payAmounts);
     const QScopedValueRollback restoreBytes(CoinControlDialog::extraOutputBytes);
     const QScopedValueRollback restoreFee(payTxFee);
+    const QScopedValueRollback restoreDustFee(dustRelayFee);
     const auto restoreFeatures = qScopeGuard([&] { options.setData(features, enabled); });
     options.setData(features, true);
     const std::unique_ptr<const PlatformStyle> style(PlatformStyle::instantiate("other"));
@@ -211,6 +219,144 @@ void TestSendCoinsEntry::testCoinControlDust()
     second->setValue(payment);
     second->setSubtractFeeFromAmount(true);
     QVERIFY(dust->property("dust").toBool());
+
+    // Recipient scripts have different sizes, which affects net dust near the boundary.
+    dialog.clear();
+    control.nMinimumTotalFee = 0;
+    payment.address = p2sh;
+    payment.amount = 764;
+    payment.fSubtractFeeFromAmount = true;
+    dialog.entry->setValue(payment);
+    QVERIFY(dialog.entry->getValue().fSubtractFeeFromAmount);
+    QVERIFY(control.HasSelected());
+    QCOMPARE(CoinControlDialog::payAmounts.size(), qsizetype(1));
+    QCOMPARE(CoinControlDialog::payAmounts.front().address, payment.address);
+    QCOMPARE(CoinControlDialog::payAmounts.front().amount, payment.amount);
+    QVERIFY(CoinControlDialog::payAmounts.front().subtractFee);
+    QVERIFY(!dust->property("dust").toBool());
+    payment.address = QString::fromStdString(CBitcoinAddress(CExchangeKeyID()).ToString());
+    payment.amount = 775;
+    dialog.entry->setValue(payment);
+    QVERIFY(dust->property("dust").toBool());
+    payment.amount = 776;
+    dialog.entry->setValue(payment);
+    QVERIFY(!dust->property("dust").toBool());
+
+    // A configured threshold can exceed MIN_CHANGE. Check both ways of paying the fee.
+    CMutableTransaction smallFunding;
+    smallFunding.vout.emplace_back(COIN / 10, GetScriptForDestination(CKeyID()));
+    wallet.mapWallet.emplace(smallFunding.GetHash(), CWalletTx(&wallet, MakeTransactionRef(smallFunding)));
+    control.UnSelectAll();
+    control.Select(COutPoint(smallFunding.GetHash(), 0));
+    control.nMinimumTotalFee = 10000;
+    dustRelayFee = CFeeRate(COIN / 10);
+    payment.address = p2pkh;
+    payment.amount = 8 * COIN / 100;
+    dialog.entry->setValue(payment);
+    QCOMPARE(change->text(), formatted(5460000));
+    QVERIFY(dust->property("dust").toBool());
+    dialog.entry->setSubtractFeeFromAmount(false);
+    QCOMPARE(change->text(), formatted(0));
+    QVERIFY(!dust->property("dust").toBool());
+}
+
+void TestSendCoinsEntry::testTransparentConfirmationAmounts()
+{
+    ECCVerifyHandle verifyHandle;
+    CWallet wallet;
+    const QScopedValueRollback restoreWallet(pwalletMain, &wallet);
+    auto& control = *CoinControlDialog::coinControl;
+    const QScopedValueRollback restoreControl(control, CCoinControl{});
+    const QScopedValueRollback restorePayments(CoinControlDialog::payAmounts);
+    const QScopedValueRollback restoreBytes(CoinControlDialog::extraOutputBytes);
+    const QScopedValueRollback restoreFee(payTxFee);
+    const QScopedValueRollback restoreDustFee(dustRelayFee, CFeeRate(1000));
+    CBlockIndex* previousTip = chainActive.Tip();
+    const uint256 blockHash = uint256S("2043");
+    CBlockIndex tip;
+    tip.phashBlock = &blockHash;
+    tip.nHeight = 0;
+    {
+        LOCK(cs_main);
+        QVERIFY(!mapBlockIndex.count(blockHash));
+    }
+    const auto restoreChain = qScopeGuard([&] {
+        LOCK(cs_main);
+        chainActive.SetTip(previousTip);
+        mapBlockIndex.erase(blockHash);
+    });
+    {
+        LOCK(cs_main);
+        mapBlockIndex.emplace(blockHash, &tip);
+        chainActive.SetTip(&tip);
+    }
+
+    CKey key;
+    key.MakeNewKey(true);
+    {
+        LOCK(wallet.cs_wallet);
+        QVERIFY(wallet.AddKeyPubKey(key, key.GetPubKey()));
+    }
+    CMutableTransaction funding;
+    funding.vin.emplace_back(COutPoint(uint256S("01"), 0));
+    funding.vout.emplace_back(COIN, GetScriptForDestination(key.GetPubKey().GetID()));
+    CWalletTx received(&wallet, MakeTransactionRef(funding));
+    received.hashBlock = blockHash;
+    received.nIndex = 1;
+    wallet.mapWallet.emplace(received.GetHash(), received);
+    control.Select(COutPoint(funding.GetHash(), 0));
+    control.destChange = key.GetPubKey().GetID();
+
+    OptionsModel options;
+    const auto features = options.index(OptionsModel::CoinControlFeatures);
+    const bool enabled = options.getCoinControlFeatures();
+    const auto restoreFeatures = qScopeGuard([&] { options.setData(features, enabled); });
+    options.setData(features, true);
+    const std::unique_ptr<const PlatformStyle> style(PlatformStyle::instantiate("other"));
+    WalletModel model(style.get(), &wallet, &options);
+    SendCoinsDialog dialog(style.get());
+    dialog.setModel(&model);
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "setAnonymizeMode", Qt::DirectConnection, Q_ARG(bool, false)));
+    auto* custom = dialog.findChild<QRadioButton*>("radioCustomFee");
+    auto* atLeast = dialog.findChild<QRadioButton*>("radioCustomAtLeast");
+    auto* fee = dialog.findChild<BitcoinAmountField*>("customFee");
+    QVERIFY(custom && atLeast && fee);
+    custom->setChecked(true);
+    atLeast->setChecked(true);
+    fee->setValue(10000);
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "updateGlobalFeeVariables", Qt::DirectConnection));
+
+    SendCoinsRecipient payment;
+    payment.address = QString::fromStdString(CBitcoinAddress(CKeyID()).ToString());
+    payment.amount = COIN - 1;
+    payment.fSubtractFeeFromAmount = true;
+    WalletModelTransaction prepared({payment});
+    QCOMPARE(model.prepareTransaction(prepared, &control).status, WalletModel::OK);
+    QCOMPARE(prepared.getTransactionFee(), CAmount(10000));
+    QCOMPARE(prepared.getRecipients().front().amount, COIN - 10000 - 546);
+    dialog.entry->setValue(payment);
+    QVERIFY(dialog.entry->getValue().fSubtractFeeFromAmount);
+
+    QString confirmation;
+    QTimer closeConfirmation;
+    connect(&closeConfirmation, &QTimer::timeout, &dialog, [&] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            if (qobject_cast<SendConfirmationDialog*>(box)) {
+                QTextDocument text;
+                text.setHtml(box->text());
+                confirmation = text.toPlainText();
+            }
+            box->done(QMessageBox::No);
+        }
+    });
+    closeConfirmation.start(10);
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "on_sendButton_clicked", Qt::DirectConnection));
+    closeConfirmation.stop();
+    const QString net = BitcoinUnits::formatWithUnit(options.getDisplayUnit(), prepared.getRecipients().front().amount);
+    const QString gross = BitcoinUnits::formatWithUnit(options.getDisplayUnit(), payment.amount);
+    QVERIFY(confirmation.contains(net + " to " + payment.address));
+    QVERIFY(!confirmation.contains(gross + " to " + payment.address));
+    QCOMPARE(wallet.mapWallet.size(), size_t(1));
 }
 
 void TestSendCoinsEntry::testSparkCoinControlSizeEstimate()

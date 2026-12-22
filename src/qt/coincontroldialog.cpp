@@ -6,6 +6,7 @@
 #include "ui_coincontroldialog.h"
 
 #include "addresstablemodel.h"
+#include "base58.h"
 #include "bitcoinunits.h"
 #include "guitheme.h"
 #include "chainparams.h"
@@ -684,7 +685,18 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
             }
         } else {
             // Bytes
-            nBytes = nBytesInputs + ((CoinControlDialog::payAmounts.size() > 0 ? CoinControlDialog::payAmounts.size() + 1 : 2) * 34) + 10; // always assume +1 output for change here
+            const auto& destination = coinControl->destChange;
+            const CScript changeScript = GetScriptForDestination(
+                boost::get<CNoDestination>(&destination) ? CTxDestination(CKeyID()) : destination);
+            const unsigned int changeBytes = GetSerializeSize(CTxOut(0, changeScript), SER_DISK, 0);
+            nBytes = nBytesInputs + changeBytes + 10;
+            if (payAmounts.empty())
+                nBytes += 34;
+            for (const PayAmount& payment : payAmounts) {
+                const CBitcoinAddress address(payment.address.toStdString());
+                nBytes += address.IsValid() ?
+                    GetSerializeSize(CTxOut(0, GetScriptForDestination(address.Get())), SER_DISK, 0) : 34;
+            }
             nBytes += extraOutputBytes;
             if (fWitness)
             {
@@ -698,7 +710,7 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
             // in the subtract fee from amount case, we can tell if zero change already and subtract the bytes, so that fee calculation afterwards is accurate
             if (feePayers > 0)
                 if (nAmount - nPayAmount == 0)
-                    nBytes -= 34;
+                    nBytes -= changeBytes;
 
             // Fee
             nPayFee = CWallet::GetMinimumFee(nBytes, nTxConfirmTarget, mempool);
@@ -722,10 +734,8 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
                     nChange -= nPayFee;
 
                 // Never create dust outputs; if we would, just add the dust to the fee.
-                if (nChange > 0 && nChange < MIN_CHANGE) {
-                    const auto& destination = coinControl->destChange;
-                    const CTxOut txout(nChange, GetScriptForDestination(
-                        boost::get<CNoDestination>(&destination) ? CTxDestination(CKeyID()) : destination));
+                if (nChange > 0) {
+                    const CTxOut txout(nChange, changeScript);
                     if (txout.IsDust(dustRelayFee)) {
                         if (feePayers > 0) {
                             changeTopUp = txout.GetDustThreshold(dustRelayFee) - nChange;
@@ -738,7 +748,7 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
                 }
 
                 if (nChange == 0 && feePayers == 0)
-                    nBytes -= 34;
+                    nBytes -= changeBytes;
             }
         }
 

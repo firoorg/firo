@@ -746,6 +746,8 @@ void SendCoinsDialog::on_sendButton_clicked()
                 }
             }
         }
+    } else if (sparkAddressCount == 0) {
+        realRecipients = currentTransaction.getRecipients();
     }
 
     // Format confirmation message

@@ -565,6 +565,8 @@ void SendCoinsEntry::setValue(const SendCoinsRecipient &value)
     if (!recipient.opReturnData.empty()) {
         recipient.fSubtractFeeFromAmount = false;
     }
+    // Updating the amount can notify listeners that read the previous checkbox state.
+    const bool subtractFeeFromAmount = recipient.fSubtractFeeFromAmount;
     {
         // message
         ui->messageTextLabel->setText(recipient.message);
@@ -576,7 +578,7 @@ void SendCoinsEntry::setValue(const SendCoinsRecipient &value)
         if (!recipient.label.isEmpty()) // if a label had been set from the addressbook, don't overwrite with an empty label
             ui->addAsLabel->setText(recipient.label);
         ui->payAmount->setValue(recipient.amount);
-        ui->checkboxSubtractFeeFromAmount->setChecked(recipient.fSubtractFeeFromAmount);
+        ui->checkboxSubtractFeeFromAmount->setChecked(subtractFeeFromAmount);
     }
     applyingRecipient = false;
     updateRosenBridgeDisplay();
