@@ -63,39 +63,105 @@ void CDKGSessionManager::UpdatedBlockTip(const CBlockIndex* pindexNew, bool fIni
     }
 }
 
+// Check the wire lengths before deserialization can allocate vectors. Leave BLS parsing to the worker.
+static bool CheckDKGMessage(CDataStream& msg, int type, const Consensus::LLMQParams& params, uint256& quorumHash)
+{
+    const size_t size = msg.size();
+    const size_t members = params.size;
+    try {
+        msg.ignore(1); // llmqType
+        msg >> quorumHash;
+        msg.ignore(32); // proTxHash
+        if (type == MSG_QUORUM_CONTRIB) {
+            if (ReadCompactSize(msg) != size_t(params.threshold)) return false;
+            msg.ignore((params.threshold + 1) * BLS_CURVE_PUBKEY_SIZE + 32); // vector, ephemeral key, IV seed
+            const auto count = ReadCompactSize(msg);
+            if (count < size_t(params.minSize) || count > members) return false;
+            for (size_t i = 0; i < count; ++i) {
+                if (ReadCompactSize(msg) != BLS_CURVE_SECKEY_SIZE) return false;
+                msg.ignore(BLS_CURVE_SECKEY_SIZE);
+            }
+        } else if (type == MSG_QUORUM_JUSTIFICATION) {
+            const auto count = ReadCompactSize(msg);
+            if (count > members) return false;
+            msg.ignore(count * (sizeof(uint32_t) + BLS_CURVE_SECKEY_SIZE));
+        } else {
+            if (ReadCompactSize(msg) != members) return false;
+            msg.ignore((members + 7) / 8);
+            if (type == MSG_QUORUM_COMPLAINT) {
+                if (ReadCompactSize(msg) != members) return false;
+                msg.ignore((members + 7) / 8);
+            } else {
+                msg.ignore(BLS_CURVE_PUBKEY_SIZE + 32 + BLS_CURVE_SIG_SIZE);
+            }
+        }
+        return msg.size() == BLS_CURVE_SIG_SIZE && msg.Rewind(size - msg.size());
+    } catch (const std::ios_base::failure&) {
+        return false;
+    }
+}
+
 void CDKGSessionManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStream& vRecv, CConnman& connman)
 {
-    if (!deterministicMNManager->IsDIP3Enforced())
-        return;
+    int type;
+    if (strCommand == NetMsgType::QCONTRIB) type = MSG_QUORUM_CONTRIB;
+    else if (strCommand == NetMsgType::QCOMPLAINT) type = MSG_QUORUM_COMPLAINT;
+    else if (strCommand == NetMsgType::QJUSTIFICATION) type = MSG_QUORUM_JUSTIFICATION;
+    else if (strCommand == NetMsgType::QPCOMMITMENT) type = MSG_QUORUM_PREMATURE_COMMITMENT;
+    else if (strCommand == NetMsgType::QWATCH) type = 0;
+    else return;
 
-    if (strCommand != NetMsgType::QCONTRIB
-        && strCommand != NetMsgType::QCOMPLAINT
-        && strCommand != NetMsgType::QJUSTIFICATION
-        && strCommand != NetMsgType::QPCOMMITMENT
-        && strCommand != NetMsgType::QWATCH) {
-        return;
-    }
-
+    if (!fMasternodeMode && !GetBoolArg("-watchquorums", DEFAULT_WATCH_QUORUMS)) return;
+    const auto identity = pfrom->GetVerifiedProRegTxHash();
+    if (identity.IsNull() || pfrom->fDisconnect) return;
     if (strCommand == NetMsgType::QWATCH) {
         pfrom->qwatch = true;
         return;
     }
+    if (IsInitialBlockDownload() || !deterministicMNManager->IsDIP3Enforced()) return;
 
-    if (vRecv.size() < 1) {
+    auto it = vRecv.empty() ? dkgSessionHandlers.end() :
+              dkgSessionHandlers.find(static_cast<Consensus::LLMQType>(*vRecv.begin()));
+    uint256 quorumHash;
+    if (it == dkgSessionHandlers.end() || !CheckDKGMessage(vRecv, type, it->second.params, quorumHash)) {
         LOCK(cs_main);
         Misbehaving(pfrom->id, 100);
         return;
     }
 
-    // peek into the message and see which LLMQType it is. First byte of all messages is always the LLMQType
-    Consensus::LLMQType llmqType = (Consensus::LLMQType)*vRecv.begin();
-    if (!dkgSessionHandlers.count(llmqType)) {
-        LOCK(cs_main);
-        Misbehaving(pfrom->id, 100);
+    auto& handler = it->second;
+    const CInv inv(type, ::Hash(vRecv.begin(), vRecv.end()));
+    LOCK(cs_main);
+    if (IsBanned(pfrom->id) || pfrom->fDisconnect) return;
+    if (!pfrom->requestedDKG.count(inv)) {
+        Misbehaving(pfrom->id, 10);
         return;
     }
+    pfrom->requestedDKG.erase(inv);
+    connman.RemoveAskFor(inv.hash);
 
-    dkgSessionHandlers.at(llmqType).ProcessMessage(pfrom, strCommand, vRecv, connman);
+    const auto [phase, currentHash] = handler.GetPhaseAndQuorumHash();
+    if (currentHash != quorumHash) return;
+    CDKGPendingMessages* queue = nullptr;
+    if (type == MSG_QUORUM_CONTRIB && phase >= QuorumPhase_Initialized && phase <= QuorumPhase_Contribute)
+        queue = &handler.pendingContributions;
+    if (type == MSG_QUORUM_COMPLAINT && phase >= QuorumPhase_Contribute && phase <= QuorumPhase_Complain)
+        queue = &handler.pendingComplaints;
+    if (type == MSG_QUORUM_JUSTIFICATION && phase >= QuorumPhase_Complain && phase <= QuorumPhase_Justify)
+        queue = &handler.pendingJustifications;
+    if (type == MSG_QUORUM_PREMATURE_COMMITMENT && phase >= QuorumPhase_Justify && phase <= QuorumPhase_Commit)
+        queue = &handler.pendingPrematureCommitments;
+    if (queue) queue->PushPendingMessage(pfrom->id, identity, inv.hash, vRecv);
+}
+
+void CDKGSessionManager::RemovePeer(NodeId id)
+{
+    for (auto& [type, handler] : dkgSessionHandlers) {
+        handler.pendingContributions.RemovePeer(id);
+        handler.pendingComplaints.RemovePeer(id);
+        handler.pendingJustifications.RemovePeer(id);
+        handler.pendingPrematureCommitments.RemovePeer(id);
+    }
 }
 
 bool CDKGSessionManager::AlreadyHave(const CInv& inv) const

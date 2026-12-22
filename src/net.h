@@ -856,6 +856,8 @@ public:
     std::vector<CInv> vInventoryOtherToSend;
     CCriticalSection cs_inventory;
     std::set<uint256> setAskFor;
+    // DKG GETDATA actually sent to this peer, distinct from scheduled requests. Protected by cs_main.
+    limitedmap<CInv, int64_t> requestedDKG{4096};
     std::vector<std::pair<int64_t, CInv>> vecAskFor;
     int64_t nNextInvSend;
     // Used for headers announcements - unfiltered blocks to relay
@@ -896,6 +898,12 @@ public:
     uint256 verifiedPubKeyHash;
     // pending verification from node
     CMNAuth *pendingMNVerification;
+
+    uint256 GetVerifiedProRegTxHash() const
+    {
+        LOCK(cs_mnauth);
+        return verifiedProRegTxHash;
+    }
 
     // If true, we will announce/send him plain recovered sigs (usually true for full nodes)
     std::atomic<bool> fSendRecSigs{false};

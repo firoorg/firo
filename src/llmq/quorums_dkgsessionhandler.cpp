@@ -17,41 +17,37 @@
 namespace llmq
 {
 
-CDKGPendingMessages::CDKGPendingMessages(size_t _maxMessagesPerNode) :
-    maxMessagesPerNode(_maxMessagesPerNode)
+CDKGPendingMessages::CDKGPendingMessages(size_t maxMessages) :
+    maxMessagesPerIdentity(maxMessages)
 {
 }
 
-void CDKGPendingMessages::PushPendingMessage(NodeId from, CDataStream& vRecv)
+void CDKGPendingMessages::PushPendingMessage(NodeId from, const uint256& identity, const uint256& hash, CDataStream& vRecv)
 {
-    // this will also consume the data, even if we bail out early
-    auto pm = std::make_shared<CDataStream>(std::move(vRecv));
+    LOCK(cs);
+    if (identity.IsNull() || seenMessages.count(hash)) return;
 
-    {
-        LOCK(cs);
-
-        if (messagesPerNode[from] >= maxMessagesPerNode) {
-            // TODO ban?
-            LogPrintf("CDKGPendingMessages::%s -- too many messages, peer=%d\n", __func__, from);
-            return;
-        }
-        messagesPerNode[from]++;
+    // Reserve room for our own message even when remote senders fill the round.
+    if (from != -1) {
+        if (seenMessages.size() >= 4 * maxMessagesPerIdentity) return;
+        auto& count = messagesPerIdentity[identity];
+        if (count >= maxMessagesPerIdentity) return;
+        ++count;
     }
 
-    CHashWriter hw(SER_GETHASH, 0);
-    hw.write(pm->data(), pm->size());
-    uint256 hash = hw.GetHash();
+    seenMessages.emplace(hash);
+    pendingMessages.emplace_back(from, std::make_shared<CDataStream>(std::move(vRecv)));
+}
 
-    LOCK2(cs_main, cs);
-
-    if (!seenMessages.emplace(hash).second) {
-        LogPrint("llmq-dkg", "CDKGPendingMessages::%s -- already seen %s, peer=%d", __func__, from);
-        return;
-    }
-
-    g_connman->RemoveAskFor(hash);
-
-    pendingMessages.emplace_back(std::make_pair(from, std::move(pm)));
+void CDKGPendingMessages::RemovePeer(NodeId id)
+{
+    LOCK(cs);
+    // Allow another peer to relay unprocessed messages, but never refund the sender's quota.
+    pendingMessages.remove_if([&](const BinaryMessage& msg) {
+        if (msg.first != id) return false;
+        seenMessages.erase(::Hash(msg.second->begin(), msg.second->end()));
+        return true;
+    });
 }
 
 std::list<CDKGPendingMessages::BinaryMessage> CDKGPendingMessages::PopPendingMessages(size_t maxCount)
@@ -77,7 +73,7 @@ void CDKGPendingMessages::Clear()
 {
     LOCK(cs);
     pendingMessages.clear();
-    messagesPerNode.clear();
+    messagesPerIdentity.clear();
     seenMessages.clear();
 }
 
@@ -122,20 +118,6 @@ void CDKGSessionHandler::UpdatedBlockTip(const CBlockIndex* pindexNew)
     int phaseInt = quorumStageInt / params.dkgPhaseBlocks + 1;
     if (fNewPhase && phaseInt >= QuorumPhase_Initialized && phaseInt <= QuorumPhase_Idle) {
         phase = static_cast<QuorumPhase>(phaseInt);
-    }
-}
-
-void CDKGSessionHandler::ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStream& vRecv, CConnman& connman)
-{
-    // We don't handle messages in the calling thread as deserialization/processing of these would block everything
-    if (strCommand == NetMsgType::QCONTRIB) {
-        pendingContributions.PushPendingMessage(pfrom->id, vRecv);
-    } else if (strCommand == NetMsgType::QCOMPLAINT) {
-        pendingComplaints.PushPendingMessage(pfrom->id, vRecv);
-    } else if (strCommand == NetMsgType::QJUSTIFICATION) {
-        pendingJustifications.PushPendingMessage(pfrom->id, vRecv);
-    } else if (strCommand == NetMsgType::QPCOMMITMENT) {
-        pendingPrematureCommitments.PushPendingMessage(pfrom->id, vRecv);
     }
 }
 

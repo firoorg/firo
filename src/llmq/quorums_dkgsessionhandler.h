@@ -54,15 +54,16 @@ public:
 
 private:
     mutable CCriticalSection cs;
-    size_t maxMessagesPerNode;
+    const size_t maxMessagesPerIdentity;
     std::list<BinaryMessage> pendingMessages;
-    std::map<NodeId, size_t> messagesPerNode;
+    std::map<uint256, size_t> messagesPerIdentity;
     std::set<uint256> seenMessages;
 
 public:
-    CDKGPendingMessages(size_t _maxMessagesPerNode);
+    explicit CDKGPendingMessages(size_t maxMessages);
 
-    void PushPendingMessage(NodeId from, CDataStream& vRecv);
+    void PushPendingMessage(NodeId from, const uint256& identity, const uint256& hash, CDataStream& vRecv);
+    void RemovePeer(NodeId id);
     std::list<BinaryMessage> PopPendingMessages(size_t maxCount);
     bool HasSeen(const uint256& hash) const;
     void Clear();
@@ -72,7 +73,7 @@ public:
     {
         CDataStream ds(SER_NETWORK, PROTOCOL_VERSION);
         ds << msg;
-        PushPendingMessage(from, ds);
+        PushPendingMessage(from, msg.proTxHash, ::Hash(ds.begin(), ds.end()), ds);
     }
 
     // Might return nullptr messages, which indicates that deserialization failed for some reason
@@ -90,6 +91,7 @@ public:
             auto msg = std::make_shared<Message>();
             try {
                 *bm.second >> *msg;
+                if (!bm.second->empty()) msg = nullptr;
             } catch (...) {
                 msg = nullptr;
             }
@@ -136,7 +138,6 @@ public:
     ~CDKGSessionHandler();
 
     void UpdatedBlockTip(const CBlockIndex *pindexNew);
-    void ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStream& vRecv, CConnman& connman);
 
 private:
     bool InitNewQuorum(const CBlockIndex* pindexQuorum);
