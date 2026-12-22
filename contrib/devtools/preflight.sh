@@ -33,8 +33,9 @@ if [ "$MERGE_BASE" != "$(git rev-parse FETCH_HEAD)" ]; then
     echo "FAIL: not based on the latest $BASE; rebase first"
     fail=1
 fi
-# Patch files and the CRLF Windows readme keep whitespace that --check flags.
-if ! git diff --check "$MERGE_BASE" HEAD -- . ':!*/patches/*' ':!doc/README_windows.txt'; then
+# Patch files, the CRLF Windows readme and the RELIC sources of the src/bls24
+# subtree keep whitespace that --check flags.
+if ! git diff --check "$MERGE_BASE" HEAD -- . ':!*/patches/*' ':!doc/README_windows.txt' ':!src/bls24/relic'; then
     echo "FAIL: whitespace errors in added lines (above)"
     fail=1
 fi

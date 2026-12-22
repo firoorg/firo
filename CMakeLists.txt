@@ -930,6 +930,7 @@ add_subdirectory(doc)
 
 include(cmake/crc32c.cmake)
 include(cmake/leveldb.cmake)
+include(cmake/bls24.cmake)
 add_subdirectory(src)
 
 # Ensure build info is generated early for all targets that need it
