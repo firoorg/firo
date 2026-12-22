@@ -44,6 +44,7 @@ class MempoolPackagesTest(BitcoinTestFramework):
     def run_test(self):
         ''' Mine some blocks and have them mature. '''
         self.nodes[0].generate(101)
+        empty_template_size = self.nodes[0].getmininginfo()['currentblocksize']
         utxo = self.nodes[0].listunspent(10)
         txid = utxo[0]['txid']
         vout = utxo[0]['vout']
@@ -135,6 +136,13 @@ class MempoolPackagesTest(BitcoinTestFramework):
         self.nodes[0].generate(1)
         sync_blocks(self.nodes)
         assert_equal(len(self.nodes[0].getrawmempool()), 0)
+        # Both templates have the same overhead, so the size increase should match the whole package.
+        template_size = self.nodes[0].getmininginfo()['currentblocksize']
+        assert_equal(template_size, empty_template_size + descendant_size)
+        # Mining only rewrites the coinbase scriptSig (at most 100 bytes) after assembly.
+        mined_size = self.nodes[0].getblock(self.nodes[0].getbestblockhash())['size']
+        assert abs(mined_size - template_size) < 100, (mined_size, template_size)
+
         # Prioritise a transaction that has been mined, then add it back to the
         # mempool by using invalidateblock.
         self.nodes[0].prioritisetransaction(chain[-1], 0, 2000)
