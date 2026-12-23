@@ -1,3 +1,0 @@
-# The cases here are those of Dash Core's tests, with their bodies as they are there.
-InheritParentConfig: true
-Checks: '-performance-inefficient-vector-operation'

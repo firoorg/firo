@@ -513,6 +513,13 @@ else()
   message(STATUS "Found bls-dash library: ${BLS_DASH_LIBRARY}")
 endif()
 
+# Find bls24 library
+find_library(BLS24_LIBRARY
+  NAMES bls24
+  REQUIRED
+)
+message(STATUS "Found bls24 library: ${BLS24_LIBRARY}")
+
 # Find tor library
 find_library(TOR_LIBRARY
   NAMES tor
@@ -930,7 +937,6 @@ add_subdirectory(doc)
 
 include(cmake/crc32c.cmake)
 include(cmake/leveldb.cmake)
-include(cmake/bls24.cmake)
 add_subdirectory(src)
 
 # Ensure build info is generated early for all targets that need it
