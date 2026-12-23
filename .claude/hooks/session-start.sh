@@ -14,6 +14,7 @@ BUILD_STAMP_FILE="${BUILD_DIR}/.build_stamp"
 BLS_STAMP_FILE="${HOOK_STATE_DIR}/bls-dash.stamp"
 LIBBACKTRACE_STAMP_FILE="${HOOK_STATE_DIR}/libbacktrace.stamp"
 LIBTOR_STAMP_FILE="${HOOK_STATE_DIR}/libtor.stamp"
+IMMER_STAMP_FILE="${HOOK_STATE_DIR}/immer.stamp"
 PATH_EXPORT_LINE="export PATH=\"${BUILD_DIR}/bin:\$PATH\""
 
 REQUIRED_BUILD_BINS=(
@@ -32,6 +33,10 @@ RELIC_SHA256="ddad83b1406985a1e4703bd03bdbab89453aa700c0c99567cf8de51c205e5dde"
 LIBBACKTRACE_COMMIT="b9e40069c0b47a722286b94eb5231f7f05c08713"
 LIBBACKTRACE_SHA256="81b37e762965c676b3316e90564c89f6480606add446651c785862571a1fdbca"
 LIBTOR_STUB_VERSION="1"
+
+# Pin to the same version and hash used by depends/packages/immer.mk
+IMMER_VERSION="0.9.1"
+IMMER_SHA256="b18b92ba60ec3186dc36ef671d3c2ae542cbb63eb6dc0e258476c6111a67c971"
 
 ensure_path_export()
 {
@@ -137,6 +142,15 @@ libtor_stub_version=${LIBTOR_STUB_VERSION}
 EOF
 }
 
+immer_stamp_content()
+{
+  cat <<EOF
+schema=1
+immer_version=${IMMER_VERSION}
+immer_sha256=${IMMER_SHA256}
+EOF
+}
+
 ensure_boost_runtime_override()
 {
   local boost_cmake
@@ -155,6 +169,7 @@ ensure_boost_runtime_override()
 BLS_STAMP_CONTENT="$(bls_stamp_content)"
 LIBBACKTRACE_STAMP_CONTENT="$(libbacktrace_stamp_content)"
 LIBTOR_STAMP_CONTENT="$(libtor_stamp_content)"
+IMMER_STAMP_CONTENT="$(immer_stamp_content)"
 BUILD_STAMP_CONTENT="$(build_stamp_content)"
 
 # Skip only when dependencies and build outputs match the current workspace state.
@@ -164,6 +179,8 @@ if [ -f "${BLS_PREFIX}/lib/libbls-dash.a" ] \
   && stamp_matches "${LIBBACKTRACE_STAMP_FILE}" "${LIBBACKTRACE_STAMP_CONTENT}" \
   && [ -f "${BLS_PREFIX}/lib/libtor.a" ] \
   && stamp_matches "${LIBTOR_STAMP_FILE}" "${LIBTOR_STAMP_CONTENT}" \
+  && [ -f "${BLS_PREFIX}/include/immer/map.hpp" ] \
+  && stamp_matches "${IMMER_STAMP_FILE}" "${IMMER_STAMP_CONTENT}" \
   && [ -f "${BUILD_DIR}/build.ninja" ] \
   && build_outputs_present \
   && stamp_matches "${BUILD_STAMP_FILE}" "${BUILD_STAMP_CONTENT}"; then
@@ -341,7 +358,27 @@ STUBEOF
 fi
 
 ########################################
-# 6. Configure CMake
+# 6. Install immer headers
+#    (header-only, nothing to build)
+########################################
+if [ ! -f "${BLS_PREFIX}/include/immer/map.hpp" ] \
+  || ! stamp_matches "${IMMER_STAMP_FILE}" "${IMMER_STAMP_CONTENT}"; then
+  WORK_DIR=$(mktemp -d)
+  curl -sL "https://github.com/arximboldi/immer/archive/refs/tags/v${IMMER_VERSION}.tar.gz" \
+    -o "${WORK_DIR}/immer.tar.gz"
+  echo "${IMMER_SHA256}  ${WORK_DIR}/immer.tar.gz" | sha256sum -c - || \
+    { echo "ERROR: immer tarball SHA256 mismatch"; rm -rf "${WORK_DIR}"; exit 1; }
+  mkdir -p "${WORK_DIR}/immer"
+  tar -xzf "${WORK_DIR}/immer.tar.gz" -C "${WORK_DIR}/immer" --strip-components=1
+
+  sudo cp -r "${WORK_DIR}/immer/immer" "${BLS_PREFIX}/include/"
+  write_stamp "${IMMER_STAMP_FILE}" "${IMMER_STAMP_CONTENT}"
+
+  rm -rf "${WORK_DIR}"
+fi
+
+########################################
+# 7. Configure CMake
 #    The upstream AddBoostIfNeeded.cmake
 #    hardcodes Boost_USE_STATIC_RUNTIME=ON.
 #    Cloud uses system shared Boost, so we
@@ -369,7 +406,7 @@ if [ ! -f "${BUILD_DIR}/build.ninja" ] \
 fi
 
 ########################################
-# 7. Build
+# 8. Build
 ########################################
 if ! build_outputs_present \
   || ! stamp_matches "${BUILD_STAMP_FILE}" "${BUILD_STAMP_CONTENT}"; then
@@ -381,6 +418,6 @@ if build_outputs_present; then
 fi
 
 ########################################
-# 8. Set environment variables
+# 9. Set environment variables
 ########################################
 ensure_path_export
