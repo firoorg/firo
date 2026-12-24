@@ -10,10 +10,13 @@
 #include "validation.h"
 #include "script/script.h"
 #include "script/standard.h"
+#include "support/allocators/secure.h"
+#include "support/cleanse.h"
 #include "sync.h"
 #include "util.h"
 #include "utiltime.h"
 #include "wallet.h"
+#include "walletexcept.h"
 #include "merkleblock.h"
 #include "core_io.h"
 #include "authhelper.h"
@@ -591,6 +594,70 @@ UniValue dumpsparkviewkey(const JSONRPCRequest& request) {
     }
 
   return {pwallet->GetSparkViewKeyStr()};
+}
+
+UniValue dumpsparkspendkey(const JSONRPCRequest& request)
+{
+    CWallet* const pwallet = GetWalletForJSONRPCRequest(request);
+    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+        return NullUniValue;
+    }
+
+    if (request.fHelp || request.params.size() > 1) {
+        throw std::runtime_error(
+            "dumpsparkspendkey ( \"one-time-auth-code\" )\n"
+            "\nExport the spending key for ALL Spark addresses in this wallet."
+            + HelpRequiringPassphrase(pwallet) + "\n"
+            "Anyone with this key can spend all your Spark funds. Never share it.\n"
+            "\nArguments:\n"
+            "1. \"one-time-auth-code\"  (string, optional) Call without arguments first to get a warning and a one-time code.\n"
+            "\nResult:\n"
+            "\"key\"  (string) The 32-byte Spark spend key scalar r as 64 big-endian hex digits.\n"
+            "Firo Core cannot import this key with importprivkey. Keep your wallet backup.\n"
+            "\nExamples:\n"
+            + HelpExampleCli("dumpsparkspendkey", "")
+            + HelpExampleCli("dumpsparkspendkey", "\"12aB\"")
+            + HelpExampleRpc("dumpsparkspendkey", "\"12aB\"")
+        );
+    }
+
+    RPCTypeCheck(request.params, {UniValue::VSTR});
+    auto& auth = AuthorizationHelper::inst();
+    LOCK2(cs_main, pwallet->cs_wallet);
+    EnsureSparkWalletIsAvailable();
+    EnsureWalletIsUnlocked(pwallet);
+
+    if (request.params.empty() || !auth.authorize(__func__, request.params[0].get_str())) {
+        throw std::runtime_error(
+            "WARNING! Your one time authorization code is: " + auth.generateAuthorizationCode(__func__) + "\n"
+            "Anyone with this key can spend funds from ALL Spark addresses in this wallet.\n"
+            "Never share the key. Firo team members will never ask for it.\n"
+            "To export the key, call dumpsparkspendkey again with the code above.");
+    }
+
+    try {
+        const auto spendKey = pwallet->sparkWallet->generateSpendKey(spark::Params::get_default());
+        // A different -sparkncount can derive a key unrelated to the stored Spark addresses.
+        const spark::FullViewKey derived(spendKey);
+        const auto stored = pwallet->GetSparkViewKey();
+        if (derived.get_s1() != stored.get_s1() || derived.get_s2() != stored.get_s2() ||
+            derived.get_D() != stored.get_D() || derived.get_P2() != stored.get_P2()) {
+            throw JSONRPCError(RPC_WALLET_ERROR, "Derived Spark spend key does not match this wallet's view key");
+        }
+
+        // SpendKey(params, r) reconstructs the complete deterministic spending key.
+        const auto& r = spendKey.get_r();
+        SecureVector bytes(r.memoryRequired());
+        r.serialize(bytes.data());
+        std::string hex = HexStr(bytes);
+        UniValue result(hex);
+        memory_cleanse(hex.data(), hex.size());
+        return result;
+    } catch (const WalletLocked&) {
+        throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Wallet is locked");
+    } catch (const std::exception&) {
+        throw JSONRPCError(RPC_WALLET_ERROR, "Unable to export the Spark spend key");
+    }
 }
 
 UniValue dumpprivkey(const JSONRPCRequest& request)

@@ -5851,6 +5851,7 @@ static const CRPCCommand commands[] =
     { "wallet",             "consolidateaddress",       &consolidateaddress,       false,  {"address", "dryrun"} },
     { "wallet",             "dumpprivkey",              &dumpprivkey_firo,         true,   {"address"}  },
     { "wallet",             "dumpsparkviewkey",         &dumpsparkviewkey,         true,   {}  },
+    { "wallet",             "dumpsparkspendkey",        &dumpsparkspendkey,        true,   {"one-time-auth-code"}  },
     { "wallet",             "dumpwallet",               &dumpwallet_firo,          true,   {"filename"} },
     { "wallet",             "encryptwallet",            &encryptwallet,            true,   {"passphrase"} },
     { "wallet",             "getaccountaddress",        &getaccountaddress,        true,   {"account"} },
