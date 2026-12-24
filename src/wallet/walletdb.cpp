@@ -666,6 +666,15 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
                 return false;
             }
         }
+        else if (strType == "csparkkey") {
+            CImportedSparkKey key;
+            ssValue >> key;
+            if (key.ciphertext.size() != secp_primitives::Scalar::memoryRequired() + WALLET_CRYPTO_IV_SIZE ||
+                key.viewKey.get_s1().isZero() || !ssValue.empty()) {
+                strErr = "Invalid encrypted Spark spend key record";
+                return false;
+            }
+        }
         else if (strType == "mnemonic") {
             MnemonicContainer mnContainer;
             ssValue >> mnContainer;
@@ -684,7 +693,7 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
 static bool IsKeyType(std::string strType)
 {
     return (strType== "key" || strType == "wkey" ||
-            strType == "mkey" || strType == "ckey");
+            strType == "mkey" || strType == "ckey" || strType == "csparkkey");
 }
 
 DBErrors CWalletDB::LoadWallet(CWallet* pwallet)
@@ -1278,12 +1287,49 @@ bool CWalletDB::writeDiversifier(const int32_t& diversifier)
 
 bool CWalletDB::readFullViewKey(spark::FullViewKey& fullViewKey)
 {
-    return Read(std::string("fullViewKey"), fullViewKey);
+    if (!HasImportedSparkKey())
+        return Read(std::string("fullViewKey"), fullViewKey);
+    CImportedSparkKey imported;
+    if (Exists(std::string("fullViewKey")) || !ReadImportedSparkKey(imported))
+        return false;
+    fullViewKey = imported.viewKey;
+    return true;
 }
 
 bool CWalletDB::writeFullViewKey(const spark::FullViewKey& fullViewKey)
 {
     return Write(std::string("fullViewKey"), fullViewKey);
+}
+
+bool CWalletDB::HasImportedSparkKey()
+{
+    return Exists(std::string("csparkkey"));
+}
+
+bool CWalletDB::ReadImportedSparkKey(CImportedSparkKey& key)
+{
+    return Read(std::string("csparkkey"), key);
+}
+
+bool CWalletDB::WriteImportedSparkKey(const CImportedSparkKey& key)
+{
+    if (Exists(std::string("fullViewKey")) || Exists(std::string("div")) || HasScannedImportedSparkKey())
+        return false;
+    if (!Write(std::string("csparkkey"), key, false))
+        return false;
+    IncrementUpdateCounter();
+    return true;
+}
+
+bool CWalletDB::HasScannedImportedSparkKey()
+{
+    bool scanned = false;
+    return Read(std::string("csparkscanned"), scanned) && scanned;
+}
+
+bool CWalletDB::MarkImportedSparkKeyScanned()
+{
+    return Write(std::string("csparkscanned"), true);
 }
 
 bool CWalletDB::WritePubcoin(const uint256& hashSerial, const GroupElement& pubcoin)

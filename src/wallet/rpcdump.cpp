@@ -5,6 +5,7 @@
 #include "base58.h"
 #include "chain.h"
 #include "libspark/keys.h"
+#include "spark/state.h"
 #include "rpc/server.h"
 #include "init.h"
 #include "validation.h"
@@ -14,6 +15,7 @@
 #include "util.h"
 #include "utiltime.h"
 #include "wallet.h"
+#include "walletexcept.h"
 #include "merkleblock.h"
 #include "core_io.h"
 #include "authhelper.h"
@@ -75,6 +77,65 @@ std::string DecodeDumpString(const std::string &str) {
         ret << c;
     }
     return ret.str();
+}
+
+UniValue importsparkspendkey(const JSONRPCRequest& request)
+{
+    CWallet* const pwallet = GetWalletForJSONRPCRequest(request);
+    if (!EnsureWalletIsAvailable(pwallet, request.fHelp))
+        return NullUniValue;
+
+    if (request.fHelp || request.params.size() != 1) {
+        throw std::runtime_error(
+            "importsparkspendkey \"spendkey\"\n"
+            "\nImport the spending key for all Spark addresses into a separate encrypted wallet created with -usehd=0.\n"
+            "Unlock the destination wallet first. An existing Spark key cannot be replaced.\n"
+            "Restart with this wallet to activate the key and scan the unpruned blockchain for earlier payments.\n"
+            "The key does not include address labels or a record of unused addresses.\n"
+            "Back up the wallet with backupwallet. Keep the key secret and use -stdin to avoid shell history.\n"
+            "\nArguments:\n"
+            "1. \"spendkey\"  (string, required) The 32-byte Spark scalar r as 64 big-endian hex digits.\n"
+            "\nResult:\n"
+            "{\n"
+            "  \"address\": \"...\",        (string) Default Spark address. Check it against the source wallet.\n"
+            "  \"restart_required\": true  (boolean) Activation and scanning happen on restart.\n"
+            "}\n"
+            "\nExamples:\n"
+            + HelpExampleCli("-stdin importsparkspendkey", "")
+        );
+    }
+
+    RPCTypeCheck(request.params, {UniValue::VSTR});
+    LOCK2(cs_main, pwallet->cs_wallet);
+    if (pwallet->IsHDSeedAvailable() || pwallet->sparkWallet || CWalletDB(pwallet->strWalletFile).HasImportedSparkKey())
+        throw JSONRPCError(RPC_WALLET_ERROR, "Wallet already has a Spark key. Use a separate wallet created with -usehd=0.");
+    if (!pwallet->IsCrypted())
+        throw JSONRPCError(RPC_WALLET_WRONG_ENC_STATE, "Encrypt the destination wallet before importing a Spark spend key");
+    EnsureWalletIsUnlocked(pwallet);
+    if (fPruneMode)
+        throw JSONRPCError(RPC_WALLET_ERROR, "Spark key import requires an unpruned blockchain");
+
+    const auto& hex = request.params[0].get_str();
+    secp_primitives::Scalar r;
+    if (hex.size() != 2 * r.memoryRequired() || !IsHex(hex))
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Expected a Spark spend key of exactly 64 hex digits");
+    try {
+        r.SetHex(hex);
+    } catch (const std::exception&) {
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Spark spend key");
+    }
+    if (r.isZero())
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Spark spend key");
+
+    UniValue result(UniValue::VOBJ);
+    try {
+        const auto address = pwallet->ImportSparkSpendKey(r);
+        result.push_back(Pair("address", address.encode(spark::GetNetworkType())));
+    } catch (const WalletError& e) {
+        throw JSONRPCError(RPC_WALLET_ERROR, e.what());
+    }
+    result.push_back(Pair("restart_required", true));
+    return result;
 }
 
 UniValue importprivkey(const JSONRPCRequest& request)
@@ -812,7 +873,10 @@ UniValue dumpwallet(const JSONRPCRequest& request)
         }
     }
 
-    if (pwallet->sparkWallet) {
+    const bool importedSpark = CWalletDB(pwallet->strWalletFile).HasImportedSparkKey();
+    if (importedSpark) {
+        file << "\n# Imported Spark spend key omitted. Use backupwallet for a complete backup.\n";
+    } else if (pwallet->sparkWallet) {
         file << "\n";
         CKey key;
         uint32_t nCount;
@@ -831,6 +895,8 @@ UniValue dumpwallet(const JSONRPCRequest& request)
 
     UniValue reply(UniValue::VOBJ);
     reply.push_back(Pair("filename", filePath.string()));
+    if (importedSpark)
+        reply.push_back(Pair("warning", "Imported Spark spend key omitted. Use backupwallet for a complete backup."));
     return reply;
 }
 

@@ -35,6 +35,8 @@ CSparkWallet::CSparkWallet(const std::string& strWalletFile) {
 
     // try to get incoming view key from db, if it fails, that means it is first start
     if (!walletdb.readFullViewKey(fullViewKey)) {
+        if (!pwalletMain->IsHDSeedAvailable())
+            throw std::runtime_error("Unable to load imported Spark view key");
         if (pwalletMain->IsLocked()) {
             pwalletMain->RequestUnlock();
             if (pwalletMain->WaitForUnlock()) {
@@ -308,6 +310,23 @@ spark::SpendKey CSparkWallet::generateSpendKey(const spark::Params* params) {
         throw WalletLocked();
     }
 
+    if (!pwalletMain->IsHDSeedAvailable()) {
+        CImportedSparkKey imported;
+        CKeyingMaterial secret;
+        if (!CWalletDB(strWalletFile).ReadImportedSparkKey(imported) ||
+            !pwalletMain->DecryptSparkSpendKey(imported.iv, imported.ciphertext, secret))
+            throw std::runtime_error("Unable to decrypt imported Spark spend key");
+
+        secp_primitives::Scalar r;
+        r.deserialize(secret.data());
+        spark::SpendKey key(params, r);
+        const spark::FullViewKey derived(key);
+        if (r.isZero() || derived.get_s1() != fullViewKey.get_s1() || derived.get_s2() != fullViewKey.get_s2() ||
+            derived.get_D() != fullViewKey.get_D() || derived.get_P2() != fullViewKey.get_P2())
+            throw std::runtime_error("Imported Spark spend key does not match this wallet");
+        return key;
+    }
+
     CKey secret;
     uint32_t nCount;
     {
@@ -496,9 +515,14 @@ void CSparkWallet::eraseMint(const uint256& hash, CWalletDB& walletdb) {
 void CSparkWallet::addOrUpdateMint(const CSparkMintMeta& mint, const uint256& lTagHash, CWalletDB& walletdb) {
     LOCK(cs_spark_wallet);
 
-    if (cmp::greater(mint.i, lastDiversifier)) {
-        lastDiversifier = mint.i;
-        walletdb.writeDiversifier(lastDiversifier);
+    if (!isChangeAddress(mint.i) && std::in_range<int32_t>(mint.i)) {
+        // A rescan can discover an address before it has been generated locally.
+        const auto index = static_cast<int32_t>(mint.i);
+        addresses.try_emplace(index, viewKey, mint.i);
+        if (index > lastDiversifier) {
+            lastDiversifier = index;
+            walletdb.writeDiversifier(lastDiversifier);
+        }
     }
     auto it = coinMeta.find(lTagHash);
     if (it != coinMeta.end())

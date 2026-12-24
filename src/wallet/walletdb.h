@@ -179,6 +179,24 @@ public:
     }
 };
 
+/** A single recoverable record. Only the view key is available while locked. */
+struct CImportedSparkKey
+{
+    uint256 iv;
+    std::vector<unsigned char> ciphertext;
+    spark::FullViewKey viewKey{spark::Params::get_default()};
+
+    ADD_SERIALIZE_METHODS;
+
+    template <typename Stream, typename Operation>
+    inline void SerializationOp(Stream& s, Operation ser_action)
+    {
+        READWRITE(iv);
+        READWRITE(ciphertext);
+        READWRITE(viewKey);
+    }
+};
+
 /** Access to the wallet database */
 class CWalletDB : public CDB
 {
@@ -259,6 +277,11 @@ public:
 
     bool readFullViewKey(spark::FullViewKey& viewKey);
     bool writeFullViewKey(const spark::FullViewKey& viewKey);
+    bool HasImportedSparkKey();
+    bool ReadImportedSparkKey(CImportedSparkKey& key);
+    bool WriteImportedSparkKey(const CImportedSparkKey& key);
+    bool HasScannedImportedSparkKey();
+    bool MarkImportedSparkKeyScanned();
 
     bool WritePubcoinHashes(const uint256& fullHash, const uint256& reducedHash);
     bool ReadPubcoinHashes(const uint256& fullHash, uint256& reducedHash);

@@ -137,6 +137,9 @@ protected:
     bool EncryptMnemonicSecret(const CKeyingMaterial& vMasterKey, const CKeyingMaterial &vchPlaintext, const uint256& nIV, std::vector<unsigned char> &vchCiphertext);
     bool DecryptMnemonicSecret(const std::vector<unsigned char>& vchCiphertext, const uint256& nIV, CKeyingMaterial& vchPlaintext);
 
+    // Imported Spark keys use the wallet master key but never enter the transparent key map.
+    bool EncryptSparkSpendKey(const CKeyingMaterial& key, uint256& iv, std::vector<unsigned char>& ciphertext) const;
+    bool DecryptSparkSpendKey(const uint256& iv, const std::vector<unsigned char>& ciphertext, CKeyingMaterial& key) const;
 
 public:
     CCryptoKeyStore() : fUseCrypto(false), fDecryptionThoroughlyChecked(false)
