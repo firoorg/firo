@@ -20,17 +20,19 @@ struct CSparkMintMeta
     char type;
     spark::Coin coin;
     mutable boost::optional<uint256> nonceHash;
+    // Wallet-local owner, reconstructed on load. Keep the on-disk mint format unchanged.
+    size_t keyIndex{0};
 
     uint256 GetNonceHash() const;
 
     bool operator==(const CSparkMintMeta& other) const
     {
-        return this->k == other.k;
+        return keyIndex == other.keyIndex && k == other.k;
     }
 
     bool operator!=(const CSparkMintMeta& other) const
     {
-        return this->k != other.k;
+        return !(*this == other);
     }
 
     ADD_SERIALIZE_METHODS;

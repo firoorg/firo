@@ -2203,9 +2203,8 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
         pwalletMain = NULL;
         LogPrintf("Wallet disabled!\n");
     } else {
-    CWallet::InitLoadWallet();
-    if (!pwalletMain)
-        return false;
+        if (!CWallet::InitLoadWallet() || !pwalletMain)
+            return false;
     }
 #else // ENABLE_WALLET
     LogPrintf("No wallet support compiled in!\n");

@@ -28,22 +28,26 @@ public:
     // increment diversifier and generate address for that
     spark::Address generateNextAddress();
     spark::Address generateNewAddress();
-    spark::Address getDefaultAddress();
-    spark::Address getChangeAddress();
+    spark::Address getDefaultAddress(size_t keyIndex = 0);
+    spark::Address getChangeAddress(size_t keyIndex = 0);
     // assign difersifier to the value from db
     void resetDiversifierFromDB(CWalletDB& walletdb);
     // assign diversifier in to to current value
     void updatetDiversifierInDB(CWalletDB& walletdb);
 
     // functions for key set generation
-    spark::SpendKey generateSpendKey(const spark::Params* params);
+    // Index zero is always the original key. Imports are activated together at startup.
+    size_t numSparkKeys() const { return 1 + additionalKeys.size(); }
+    size_t keyIndexForAddress(const spark::Address& address) const;
+    spark::SpendKey generateSpendKey(const spark::Params* params, size_t keyIndex = 0);
     spark::FullViewKey generateFullViewKey(const spark::SpendKey& spend_key);
     spark::IncomingViewKey generateIncomingViewKey(const spark::FullViewKey& full_view_key);
 
-    // get map diversifier to Address
-    std::unordered_map<int32_t, spark::Address> getAllAddresses();
+    // Primary diversifiers retain their numeric names. Imports use "key:diversifier".
+    std::map<std::string, spark::Address> getAllAddresses() const;
     // get address for a diversifier
     spark::Address getAddress(const int32_t& i);
+    spark::Address getAddress(const CSparkMintMeta& mint) const;
     bool isAddressMine(const std::string& encodedAddr);
     bool isAddressMine(const spark::Address& address);
     bool isChangeAddress(const uint64_t& i) const;
@@ -224,6 +228,8 @@ public:
     /** Wait for all Spark wallet tasks queued before this call. */
     void WaitForPendingTasks();
     void FinishTasks();
+    /** Mark a startup import scan complete only if all scanned records were saved. */
+    bool FinishImportScan();
 
 public:
     // Protects lastDiversifier, addresses, and coinMeta.
@@ -236,6 +242,9 @@ private:
         GroupElement lTag;
     };
 
+    const spark::FullViewKey& fullViewKeyFor(size_t keyIndex) const;
+    const spark::IncomingViewKey& viewKeyFor(size_t keyIndex) const;
+    std::pair<size_t, spark::IdentifiedCoinData> IdentifyCoin(spark::Coin& coin) const;
     IdentifiedMint IdentifyMint(spark::Coin coin, const uint256& txHash) const;
     void RecordMint(IdentifiedMint mint, CWalletDB& walletdb);
 
@@ -247,6 +256,9 @@ private:
     spark::FullViewKey fullViewKey;
     // this is incoming view key
     spark::IncomingViewKey viewKey;
+    // Immutable while the worker runs. Spending material remains encrypted until use.
+    std::vector<CImportedSparkKey> additionalKeys;
+    std::vector<spark::IncomingViewKey> additionalViewKeys;
 
     // map diversifier to address.
     std::unordered_map<int32_t, spark::Address> addresses GUARDED_BY(cs_spark_wallet);
@@ -264,6 +276,7 @@ private:
     // when true (-sparkcacheverify), every lookup index hit is cross-checked
     // against identification and rejected on divergence
     bool fCacheAudit{false};
+    bool writeFailed GUARDED_BY(cs_spark_wallet){false};
 
     void addToLookups(const uint256& lTagHash, const CSparkMintMeta& mint)
         EXCLUSIVE_LOCKS_REQUIRED(cs_spark_wallet);

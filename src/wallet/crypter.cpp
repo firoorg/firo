@@ -6,6 +6,8 @@
 
 #include "crypto/aes.h"
 #include "crypto/sha512.h"
+#include "random.h"
+#include <secp256k1/include/Scalar.h>
 #include "script/script.h"
 #include "script/standard.h"
 #include "util.h"
@@ -164,6 +166,31 @@ bool CCryptoKeyStore::DecryptMnemonicSecret(const std::vector<unsigned char>& vc
     if(!cKeyCrypter.SetKey(vMasterKey, chIV))
         return false;
     return cKeyCrypter.Decrypt(vchCiphertext, *((CKeyingMaterial*)&vchPlaintext));
+}
+
+bool CCryptoKeyStore::EncryptSparkSpendKey(const CKeyingMaterial& key, uint256& iv, std::vector<unsigned char>& ciphertext) const
+{
+    LOCK(cs_KeyStore);
+    if (!IsCrypted() || vMasterKey.empty() || key.size() != secp_primitives::Scalar::memoryRequired())
+        return false;
+
+    iv = GetRandHash();
+    return EncryptSecret(vMasterKey, key, iv, ciphertext);
+}
+
+bool CCryptoKeyStore::DecryptSparkSpendKey(const uint256& iv, const std::vector<unsigned char>& ciphertext, CKeyingMaterial& key) const
+{
+    LOCK(cs_KeyStore);
+    constexpr size_t keySize = secp_primitives::Scalar::memoryRequired();
+    if (!IsCrypted() || vMasterKey.empty() || ciphertext.size() != keySize + AES_BLOCKSIZE)
+        return false;
+
+    CKeyingMaterial plaintext;
+    if (!DecryptSecret(vMasterKey, ciphertext, iv, plaintext) || plaintext.size() != keySize)
+        return false;
+
+    key.swap(plaintext);
+    return true;
 }
 
 bool CCryptoKeyStore::SetCrypted()
