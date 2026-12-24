@@ -46,6 +46,7 @@
 
 #include "evo/deterministicmns.h"
 
+#include <algorithm>
 #include <assert.h>
 #include <atomic>
 #include <boost/algorithm/string.hpp>
@@ -1310,8 +1311,10 @@ bool CWallet::LoadToWallet(const CWalletTx& wtxIn)
  * Abandoned state should probably be more carefuly tracked via different
  * posInBlock signals or by checking mempool presence when necessary.
  */
-bool CWallet::AddToWalletIfInvolvingMe(const CTransaction& tx, const CBlockIndex* pIndex, int posInBlock, bool fUpdate)
+bool CWallet::AddToWalletIfInvolvingMe(const CTransaction& tx, const CBlockIndex* pIndex, int posInBlock, bool fUpdate, bool* writeFailed)
 {
+    if (writeFailed)
+        *writeFailed = false;
     {
         AssertLockHeld(cs_wallet);
 
@@ -1363,7 +1366,10 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransaction& tx, const CBlockIndex
             if (posInBlock != -1)
                 wtx.SetMerkleBranch(pIndex, posInBlock);
 
-            return AddToWallet(wtx, false);
+            const bool saved = AddToWallet(wtx, false);
+            if (writeFailed)
+                *writeFailed = !saved;
+            return saved;
         }
     }
     return false;
@@ -2256,7 +2262,12 @@ CBlockIndex* CWallet::ScanForWalletTransactions(CBlockIndex *pindexStart, bool f
                         if (existing != mapWallet.end())
                             HandleSparkTransaction(existing->second);
                     }
-                    AddToWalletIfInvolvingMe(tx, pindex, posInBlock, fUpdate);
+                    // A transaction unrelated to this wallet also returns false.
+                    // Only a failed write should prevent marking the import complete.
+                    bool writeFailed;
+                    AddToWalletIfInvolvingMe(tx, pindex, posInBlock, fUpdate, &writeFailed);
+                    if (fSparkImport && writeFailed)
+                        return nullptr;
                 }
                 if (!ret) {
                     ret = pindex;
@@ -4895,21 +4906,38 @@ void CWallet::MarkReserveKeysAsUsed(int64_t keypool_id)
 spark::Address CWallet::ImportSparkSpendKey(const secp_primitives::Scalar& r)
 {
     LOCK(cs_wallet);
-    if (IsHDSeedAvailable() || sparkWallet || r.isZero())
-        throw WalletError("Cannot replace an existing Spark key or import an invalid key");
+    if (r.isZero())
+        throw WalletError("Invalid Spark spend key");
+
+    CWalletDB walletdb(strWalletFile);
+    const bool hasPrimary = IsHDSeedAvailable() || walletdb.HasImportedSparkKey();
+    std::vector<CImportedSparkKey> keys;
+    spark::FullViewKey primary(spark::Params::get_default());
+    if ((hasPrimary && !walletdb.readFullViewKey(primary)) || !walletdb.ReadAdditionalSparkKeys(keys))
+        throw WalletError("Could not read existing Spark keys");
 
     CImportedSparkKey imported;
+    const spark::SpendKey spendKey(spark::Params::get_default(), r);
+    imported.viewKey = spark::FullViewKey(spendKey);
+    // Compare the public commitment to r, including imports pending a restart.
+    const auto& id = imported.viewKey.get_D();
+    if ((hasPrimary && primary.get_D() == id) ||
+        std::any_of(keys.begin(), keys.end(), [&](const CImportedSparkKey& key) { return key.viewKey.get_D() == id; }))
+        throw WalletError("Spark spend key already belongs to this wallet");
+
     CKeyingMaterial secret(r.memoryRequired());
     r.serialize(secret.data());
     if (!EncryptSparkSpendKey(secret, imported.iv, imported.ciphertext))
         throw WalletError("Could not encrypt the Spark spend key");
 
-    const spark::SpendKey spendKey(spark::Params::get_default(), r);
-    imported.viewKey = spark::FullViewKey(spendKey);
     const spark::Address address(spark::IncomingViewKey(imported.viewKey), 0);
-    // The wallet worker and its keys are created together on the next startup.
-    if (!CWalletDB(strWalletFile).WriteImportedSparkKey(imported))
-        throw WalletError("A Spark key already exists or the wallet could not save the key");
+    if (hasPrimary) {
+        keys.push_back(std::move(imported));
+        if (!walletdb.WriteAdditionalSparkKeys(keys))
+            throw WalletError("Could not save the additional Spark spend key");
+    } else if (!walletdb.WriteImportedSparkKey(imported)) {
+        throw WalletError("Could not save the primary Spark spend key");
+    }
     return address;
 }
 
@@ -5288,10 +5316,11 @@ CWallet* CWallet::CreateWalletFromFile(const std::string walletFile)
         }
     }
 
-    const bool importedSpark = CWalletDB(walletFile).HasImportedSparkKey();
+    const bool importedPrimary = CWalletDB(walletFile).HasImportedSparkKey();
+    const bool importedSpark = importedPrimary || CWalletDB(walletFile).HasAdditionalSparkKeys();
     const bool scanImportedSpark = importedSpark && (GetBoolArg("-rescan", false) || !CWalletDB(walletFile).HasScannedImportedSparkKey());
-    if (importedSpark && (!walletInstance->IsCrypted() || walletInstance->IsHDSeedAvailable())) {
-        InitError(_("An imported Spark key requires an encrypted non-HD wallet"));
+    if (importedSpark && (!walletInstance->IsCrypted() || importedPrimary == walletInstance->IsHDSeedAvailable())) {
+        InitError(_("An encrypted wallet with exactly one primary Spark key is required for imported Spark keys"));
         return nullptr;
     }
     if (scanImportedSpark && fPruneMode) {
@@ -5373,13 +5402,15 @@ CWallet* CWallet::CreateWalletFromFile(const std::string walletFile)
         // if it is first run, we need to generate the full key set for spark, if not we are loading spark wallet from db
         walletInstance->sparkWallet = std::make_unique<CSparkWallet>(pwalletMain->strWalletFile);
 
-        spark::Address address = walletInstance->sparkWallet->getDefaultAddress();
-        std::string addrStr = address.encode(spark::GetNetworkType());
-
-        if (walletInstance->mapSparkAddressBook.count(addrStr) == 0) {
-            if (!walletInstance->SetSparkAddressBook(addrStr, "", "receive")) {
-                InitError(_("Cannot write default spark address") += "\n");
-                return NULL;
+        for (size_t i = 0; i < walletInstance->sparkWallet->numSparkKeys(); ++i) {
+            const auto address = walletInstance->sparkWallet->getDefaultAddress(i).encode(spark::GetNetworkType());
+            const auto entry = walletInstance->mapSparkAddressBook.find(address);
+            if (entry != walletInstance->mapSparkAddressBook.end() && entry->second.purpose == "receive")
+                continue;
+            const std::string label = entry == walletInstance->mapSparkAddressBook.end() ? "" : entry->second.name;
+            if (!walletInstance->SetSparkAddressBook(address, label, "receive")) {
+                InitError(_("Cannot write default Spark address"));
+                return nullptr;
             }
         }
     }
@@ -5435,7 +5466,7 @@ CWallet* CWallet::CreateWalletFromFile(const std::string walletFile)
         if (!(GetBoolArg("-newwallet", false))) {uiInterface.InitMessage(_("Rescanning..."));}
         nStart = GetTimeMillis();
         CBlockIndex* scannedFrom = walletInstance->ScanForWalletTransactions(pindexRescan, true, fRecoverMnemonic, scanImportedSpark);
-        if (scanImportedSpark && (scannedFrom != pindexRescan || !CWalletDB(walletFile).MarkImportedSparkKeyScanned())) {
+        if (scanImportedSpark && (scannedFrom != pindexRescan || !walletInstance->sparkWallet->FinishImportScan())) {
             InitError(_("Spark import scan incomplete. Restart with the full blockchain to retry."));
             return nullptr;
         }

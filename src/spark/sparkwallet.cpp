@@ -15,9 +15,22 @@
 #include "../init.h"
 #include <boost/format.hpp>
 #include <algorithm>
+#include <optional>
 #include <string>
 
 const uint32_t DEFAULT_SPARK_NCOUNT = 1;
+
+// A decrypted diversifier is a lookup hint, not proof that an address is ours.
+static std::optional<uint64_t> DecodeDiversifier(const spark::IncomingViewKey& incoming, const std::vector<unsigned char>& d)
+{
+    try {
+        return incoming.get_diversifier(d);
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    } catch (const std::invalid_argument&) {
+        return std::nullopt;
+    }
+}
 
 CSparkWallet::CSparkWallet(const std::string& strWalletFile) {
 
@@ -30,6 +43,10 @@ CSparkWallet::CSparkWallet(const std::string& strWalletFile) {
 
     fullViewKey = spark::FullViewKey(params);
     viewKey = spark::IncomingViewKey(params);
+    if (!walletdb.ReadAdditionalSparkKeys(additionalKeys))
+        throw std::runtime_error("Unable to load additional Spark keys");
+    for (const auto& key : additionalKeys)
+        additionalViewKeys.emplace_back(key.viewKey);
 
     bool fWalletJustUnlocked = false;
 
@@ -103,10 +120,23 @@ CSparkWallet::CSparkWallet(const std::string& strWalletFile) {
         {
             LOCK(cs_spark_wallet);
             coinMeta = std::move(loadedMints);
-            for (auto& mint : coinMeta) {
-                mint.second.coin.setParams(params);
-                mint.second.coin.setSerialContext(mint.second.serial_context);
-                addToLookups(mint.first, mint.second);
+            for (auto it = coinMeta.begin(); it != coinMeta.end();) {
+                auto& mint = it->second;
+                mint.coin.setParams(params);
+                mint.coin.setSerialContext(mint.serial_context);
+                // Reconstruct the owner without changing the mint's disk format.
+                // verifyCachedCoins checks this hint against the coin itself.
+                if (!additionalKeys.empty()) {
+                    while (mint.keyIndex < numSparkKeys() && DecodeDiversifier(viewKeyFor(mint.keyIndex), mint.d) != mint.i)
+                        ++mint.keyIndex;
+                    if (mint.keyIndex == numSparkKeys()) {
+                        LogPrintf("CSparkWallet: skipping mint with unknown owner in %s; rescan to recover\n", mint.txid.ToString());
+                        it = coinMeta.erase(it);
+                        continue;
+                    }
+                }
+                addToLookups(it->first, mint);
+                ++it;
             }
         }
 
@@ -155,6 +185,12 @@ void CSparkWallet::WaitForPendingTasks() {
         return;
 
     pool->PostTask([]() {}).wait();
+}
+
+bool CSparkWallet::FinishImportScan()
+{
+    LOCK(cs_spark_wallet);
+    return !writeFailed && CWalletDB(strWalletFile).MarkImportedSparkKeyScanned();
 }
 
 void CSparkWallet::resetDiversifierFromDB(CWalletDB& walletdb) {
@@ -292,7 +328,9 @@ spark::Address CSparkWallet::generateNewAddress() {
     return  address;
 }
 
-spark::Address CSparkWallet::getDefaultAddress() {
+spark::Address CSparkWallet::getDefaultAddress(size_t keyIndex) {
+    if (keyIndex != 0)
+        return spark::Address(viewKeyFor(keyIndex), 0);
     LOCK(cs_spark_wallet);
     if (addresses.count(0))
         return addresses[0];
@@ -300,29 +338,42 @@ spark::Address CSparkWallet::getDefaultAddress() {
     return spark::Address(viewKey, lastDiversifier);
 }
 
-spark::Address CSparkWallet::getChangeAddress() {
-    return spark::Address(viewKey, SPARK_CHANGE_D);
+spark::Address CSparkWallet::getChangeAddress(size_t keyIndex) {
+    return spark::Address(viewKeyFor(keyIndex), SPARK_CHANGE_D);
 }
 
-spark::SpendKey CSparkWallet::generateSpendKey(const spark::Params* params) {
+const spark::FullViewKey& CSparkWallet::fullViewKeyFor(size_t keyIndex) const
+{
+    return keyIndex == 0 ? fullViewKey : additionalKeys.at(keyIndex - 1).viewKey;
+}
+
+const spark::IncomingViewKey& CSparkWallet::viewKeyFor(size_t keyIndex) const
+{
+    return keyIndex == 0 ? viewKey : additionalViewKeys.at(keyIndex - 1);
+}
+
+spark::SpendKey CSparkWallet::generateSpendKey(const spark::Params* params, size_t keyIndex) {
     if (pwalletMain->IsLocked()) {
         LogPrintf("Spark spend key generation FAILED, wallet is locked\n");
         throw WalletLocked();
     }
 
-    if (!pwalletMain->IsHDSeedAvailable()) {
-        CImportedSparkKey imported;
+    if (keyIndex != 0 || !pwalletMain->IsHDSeedAvailable()) {
+        CImportedSparkKey primary;
+        if (keyIndex == 0 && !CWalletDB(strWalletFile).ReadImportedSparkKey(primary))
+            throw std::runtime_error("Unable to load imported Spark spend key");
+        const auto& imported = keyIndex == 0 ? primary : additionalKeys.at(keyIndex - 1);
         CKeyingMaterial secret;
-        if (!CWalletDB(strWalletFile).ReadImportedSparkKey(imported) ||
-            !pwalletMain->DecryptSparkSpendKey(imported.iv, imported.ciphertext, secret))
+        if (!pwalletMain->DecryptSparkSpendKey(imported.iv, imported.ciphertext, secret))
             throw std::runtime_error("Unable to decrypt imported Spark spend key");
 
         secp_primitives::Scalar r;
         r.deserialize(secret.data());
         spark::SpendKey key(params, r);
         const spark::FullViewKey derived(key);
-        if (r.isZero() || derived.get_s1() != fullViewKey.get_s1() || derived.get_s2() != fullViewKey.get_s2() ||
-            derived.get_D() != fullViewKey.get_D() || derived.get_P2() != fullViewKey.get_P2())
+        const auto& expected = fullViewKeyFor(keyIndex);
+        if (r.isZero() || derived.get_s1() != expected.get_s1() || derived.get_s2() != expected.get_s2() ||
+            derived.get_D() != expected.get_D() || derived.get_P2() != expected.get_P2())
             throw std::runtime_error("Imported Spark spend key does not match this wallet");
         return key;
     }
@@ -359,9 +410,26 @@ spark::IncomingViewKey CSparkWallet::generateIncomingViewKey(const spark::FullVi
     return viewKey;
 }
 
-std::unordered_map<int32_t, spark::Address> CSparkWallet::getAllAddresses() {
+std::map<std::string, spark::Address> CSparkWallet::getAllAddresses() const
+{
     LOCK(cs_spark_wallet);
-    return addresses;
+    std::map<std::string, spark::Address> result;
+    for (const auto& [index, address] : addresses)
+        result.emplace(std::to_string(index), address);
+    if (!additionalKeys.empty()) {
+        for (size_t i = 1; i < numSparkKeys(); ++i)
+            result.try_emplace(std::to_string(i) + ":0", viewKeyFor(i), 0);
+        for (const auto& [hash, mint] : coinMeta) {
+            if (mint.keyIndex != 0 && !isChangeAddress(mint.i))
+                result.try_emplace(std::to_string(mint.keyIndex) + ":" + std::to_string(mint.i), viewKeyFor(mint.keyIndex), mint.i);
+        }
+    }
+    return result;
+}
+
+spark::Address CSparkWallet::getAddress(const CSparkMintMeta& mint) const
+{
+    return spark::Address(viewKeyFor(mint.keyIndex), mint.i);
 }
 
 spark::Address CSparkWallet::getAddress(const int32_t& i) {
@@ -385,23 +453,26 @@ bool CSparkWallet::isAddressMine(const std::string& encodedAddr) {
 }
 
 bool CSparkWallet::isAddressMine(const spark::Address& address) {
-    LOCK(cs_spark_wallet);
-
-    uint64_t d;
-
     try {
-        d = viewKey.get_diversifier(address.get_d());
+        keyIndexForAddress(address);
+        return true;
     } catch (const std::exception &) {
         return false;
     }
+}
 
-    spark::Address newAddr = d <= static_cast<uint64_t>(std::numeric_limits<int32_t>::max())
-        ? getAddress(static_cast<int32_t>(d))
-        : spark::Address(viewKey, d);
-    if (newAddr.get_Q1() == address.get_Q1() && newAddr.get_Q2() == address.get_Q2())
-        return true;
-
-    return false;
+size_t CSparkWallet::keyIndexForAddress(const spark::Address& address) const
+{
+    for (size_t i = 0; i < numSparkKeys(); ++i) {
+        const auto& incoming = viewKeyFor(i);
+        const auto diversifier = DecodeDiversifier(incoming, address.get_d());
+        if (!diversifier)
+            continue;
+        const spark::Address candidate(incoming, *diversifier);
+        if (candidate.get_Q1() == address.get_Q1() && candidate.get_Q2() == address.get_Q2())
+            return i;
+    }
+    throw std::runtime_error("Spark address does not belong to this wallet");
 }
 
 bool CSparkWallet::isChangeAddress(const uint64_t& i) const {
@@ -409,14 +480,13 @@ bool CSparkWallet::isChangeAddress(const uint64_t& i) const {
 }
 
 std::string CSparkWallet::SignMessage(const spark::Address& address, const std::string& message) {
-    if (!isAddressMine(address))
-        throw std::runtime_error("Spark address does not belong to this wallet");
+    const size_t keyIndex = keyIndexForAddress(address);
 
     const spark::Params* params = spark::Params::get_default();
 
     spark::SpendKey spendKey(params);
     try {
-        spendKey = std::move(generateSpendKey(params));
+        spendKey = std::move(generateSpendKey(params, keyIndex));
     } catch (const WalletLocked&) {
         throw;
     } catch (const std::exception&) {
@@ -424,8 +494,7 @@ std::string CSparkWallet::SignMessage(const spark::Address& address, const std::
     }
 
     spark::OwnershipProof proof;
-    spark::FullViewKey fullViewKey(spendKey);
-    address.prove_own(spark::MessageScalar(message), spendKey, fullViewKey, proof);
+    address.prove_own(spark::MessageScalar(message), spendKey, viewKeyFor(keyIndex), proof);
 
     CDataStream proofStream(SER_NETWORK, PROTOCOL_VERSION);
     proofStream << proof;
@@ -469,7 +538,7 @@ spark::Coin CSparkWallet::getCoinFromMeta(const CSparkMintMeta& meta) const {
     if (meta.coin != spark::Coin())
         return meta.coin;
 
-    spark::Address address(viewKey, meta.i);
+    const auto address = getAddress(meta);
     return spark::Coin(params, meta.type, meta.k, address, meta.v, meta.memo, meta.serial_context);
 }
 
@@ -515,13 +584,14 @@ void CSparkWallet::eraseMint(const uint256& hash, CWalletDB& walletdb) {
 void CSparkWallet::addOrUpdateMint(const CSparkMintMeta& mint, const uint256& lTagHash, CWalletDB& walletdb) {
     LOCK(cs_spark_wallet);
 
-    if (!isChangeAddress(mint.i) && std::in_range<int32_t>(mint.i)) {
+    if (mint.keyIndex == 0 && !isChangeAddress(mint.i) && std::in_range<int32_t>(mint.i)) {
         // A rescan can discover an address before it has been generated locally.
         const auto index = static_cast<int32_t>(mint.i);
         addresses.try_emplace(index, viewKey, mint.i);
         if (index > lastDiversifier) {
             lastDiversifier = index;
-            walletdb.writeDiversifier(lastDiversifier);
+            if (!walletdb.writeDiversifier(lastDiversifier))
+                writeFailed = true;
         }
     }
     auto it = coinMeta.find(lTagHash);
@@ -529,7 +599,8 @@ void CSparkWallet::addOrUpdateMint(const CSparkMintMeta& mint, const uint256& lT
         removeFromLookups(lTagHash, it->second);
     coinMeta[lTagHash] = mint;
     addToLookups(lTagHash, mint);
-    walletdb.WriteSparkMint(lTagHash, mint);
+    if (!walletdb.WriteSparkMint(lTagHash, mint))
+        writeFailed = true;
 }
 
 void CSparkWallet::updateMint(const CSparkMintMeta& mint, CWalletDB& walletdb) {
@@ -603,7 +674,7 @@ const CSparkMintMeta* CSparkWallet::findMintMeta(const spark::Coin& coin) const 
         // Audit mode: reject the hit unless identification confirms the record
         try {
             spark::Coin coinCopy = coin;
-            spark::IdentifiedCoinData data = coinCopy.identify(viewKey);
+            spark::IdentifiedCoinData data = coinCopy.identify(viewKeyFor(meta.keyIndex));
             if (data.k != meta.k || data.v != meta.v || data.i != meta.i || data.d != meta.d) {
                 LogPrintf("CSparkWallet::%s: audit: cached mint %s diverges from identification\n", __func__, it->second.GetHex());
                 return nullptr;
@@ -649,7 +720,7 @@ size_t CSparkWallet::verifyCachedCoins() {
         bool fValid = false;
         try {
             spark::Coin coin = meta.coin;
-            spark::IdentifiedCoinData data = coin.identify(viewKey);
+            spark::IdentifiedCoinData data = coin.identify(viewKeyFor(meta.keyIndex));
             fValid = data.k == meta.k && data.v == meta.v && data.i == meta.i && data.d == meta.d;
         } catch (const std::exception&) {
             fValid = false;
@@ -725,16 +796,13 @@ bool CSparkWallet::getMintMeta(spark::Coin coin, CSparkMintMeta& mintMeta) {
             return true;
         }
     }
-    spark::IdentifiedCoinData identifiedCoinData;
     try {
-        identifiedCoinData = coin.identify(this->viewKey);
-    } catch (...) {
+        const auto [index, data] = IdentifyCoin(coin);
+        mintMeta = getMintMeta(data.k);
+        return mintMeta != CSparkMintMeta() && mintMeta.keyIndex == index;
+    } catch (const std::exception&) {
         return false;
     }
-    mintMeta = getMintMeta(identifiedCoinData.k);
-    if(mintMeta == CSparkMintMeta())
-        return false;
-    return true;
 }
 
 bool CSparkWallet::getMintAmount(spark::Coin coin, CAmount& amount) {
@@ -748,7 +816,7 @@ bool CSparkWallet::getMintAmount(spark::Coin coin, CAmount& amount) {
     }
     spark::IdentifiedCoinData identifiedCoinData;
     try {
-        identifiedCoinData = coin.identify(this->viewKey);
+        identifiedCoinData = IdentifyCoin(coin).second;
     } catch (const std::exception &) {
         return false;
     }
@@ -768,7 +836,8 @@ void CSparkWallet::UpdateSpendState(const GroupElement& lTag, const uint256& lTa
         spendEntry.amount = mintMeta.v;
 
         CWalletDB walletdb(strWalletFile);
-        walletdb.WriteSparkSpendEntry(spendEntry);
+        if (!walletdb.WriteSparkSpendEntry(spendEntry))
+            writeFailed = true;
 
         if (fUpdateMint) {
             mintMeta.isUsed = true;
@@ -834,7 +903,7 @@ bool CSparkWallet::isMine(spark::Coin coin) const {
             return true;
     }
     try {
-        spark::IdentifiedCoinData identifiedCoinData = coin.identify(this->viewKey);
+        IdentifyCoin(coin);
     } catch (const std::exception &) {
         return false;
     }
@@ -863,8 +932,7 @@ CAmount CSparkWallet::getMyCoinV(spark::Coin coin) const {
     }
     CAmount v(0);
     try {
-        spark::IdentifiedCoinData identifiedCoinData = coin.identify(this->viewKey);
-        v = identifiedCoinData.v;
+        v = IdentifyCoin(coin).second.v;
     } catch (const std::runtime_error& e) {
         //don nothing
     }
@@ -879,8 +947,7 @@ bool CSparkWallet::getMyCoinIsChange(spark::Coin coin) const {
             return isChangeAddress(meta->i);
     }
     try {
-        spark::IdentifiedCoinData identifiedCoinData = coin.identify(this->viewKey);
-        return isChangeAddress(identifiedCoinData.i);
+        return isChangeAddress(IdentifyCoin(coin).second.i);
     } catch (const std::runtime_error& e) {
         return false;
     }
@@ -891,12 +958,12 @@ spark::Address CSparkWallet::getMyCoinAddress(spark::Coin coin) {
         LOCK(cs_spark_wallet);
         const CSparkMintMeta* meta = findMintMeta(coin);
         if (meta)
-            return getAddress(int32_t(meta->i));
+            return getAddress(*meta);
     }
     spark::Address address;
     try {
-        spark::IdentifiedCoinData identifiedCoinData = coin.identify(this->viewKey);
-        address = getAddress(int32_t(identifiedCoinData.i));
+        const auto [index, data] = IdentifyCoin(coin);
+        address = spark::Address(viewKeyFor(index), data.i);
     } catch (const std::runtime_error& e) {
         // do nothing
     }
@@ -916,12 +983,24 @@ CAmount CSparkWallet::getMySpendAmount(const std::vector<GroupElement>& lTags) c
     return result;
 }
 
+std::pair<size_t, spark::IdentifiedCoinData> CSparkWallet::IdentifyCoin(spark::Coin& coin) const
+{
+    for (size_t i = 0;; ++i) {
+        try {
+            return {i, coin.identify(viewKeyFor(i))};
+        } catch (const std::runtime_error&) {
+            if (i + 1 == numSparkKeys())
+                throw;
+        }
+    }
+}
+
 CSparkWallet::IdentifiedMint CSparkWallet::IdentifyMint(spark::Coin coin, const uint256& txHash) const
 {
-    // These keys are initialized before the wallet worker starts and never change.
-    const auto identified = coin.identify(viewKey);
-    const auto recovered = coin.recover(fullViewKey, identified);
+    const auto [index, identified] = IdentifyCoin(coin);
+    const auto recovered = coin.recover(fullViewKeyFor(index), identified);
     IdentifiedMint mint{};
+    mint.meta.keyIndex = index;
     mint.meta.txid = txHash;
     mint.meta.i = identified.i;
     mint.meta.d = identified.d;
@@ -1072,8 +1151,8 @@ void CSparkWallet::RemoveSparkMints(const std::vector<spark::Coin>& mints) {
     LOCK(cs_spark_wallet);
     for (auto coin : mints) {
         try {
-            spark::IdentifiedCoinData identifiedCoinData = coin.identify(this->viewKey);
-            spark::RecoveredCoinData recoveredCoinData = coin.recover(this->fullViewKey, identifiedCoinData);
+            const auto [index, data] = IdentifyCoin(coin);
+            const auto recoveredCoinData = coin.recover(fullViewKeyFor(index), data);
 
             CWalletDB walletdb(strWalletFile);
             uint256 lTagHash = primitives::GetLTagHash(recoveredCoinData.T);
@@ -1113,7 +1192,7 @@ std::vector<CSparkMintMeta> CSparkWallet::listAddressCoins(const int32_t& i, boo
     std::vector<CSparkMintMeta> listMints;
     LOCK(cs_spark_wallet);
     for (auto& itr : coinMeta) {
-        if (cmp::equal(itr.second.i, i)) {
+        if (itr.second.keyIndex == 0 && cmp::equal(itr.second.i, i)) {
             if (fUnusedOnly && itr.second.isUsed)
                 continue;
             listMints.push_back(itr.second);
@@ -1774,7 +1853,6 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
             nHeight + 1 >= consensusParams.nSparkChaumV2StartBlock;
         enforceBoundCoverSetHash =
             nHeight + 1 >= consensusParams.nSparkChaumV2StartBlock - 10;
-        fullViewKeySnapshot = fullViewKey;
 
         if (vOut > consensusParams.GetMaxValueSparkSpendPerTransaction(nHeight + 1))
             throw std::runtime_error(_("Spend to transparent address limit exceeded."));
@@ -1818,7 +1896,7 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
                 estimated = SelectSparkCoins(
                     vOut + mintVOut,
                     recipientsToSubtractFee,
-                    coins,
+                    std::move(coins),
                     privateRecipients.size(),
                     recipients.size(),
                     coinControl,
@@ -1881,9 +1959,14 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
                 }
             }
 
+            if (selectedCoins.empty()) {
+                throw InsufficientFunds();
+            }
             spark::CSparkState *sparkState = spark::CSparkState::GetState();
+            const size_t keyIndex = selectedCoins.front().keyIndex;
+            fullViewKeySnapshot = fullViewKeyFor(keyIndex);
             try {
-                spendKey = std::move(generateSpendKey(params));
+                spendKey = generateSpendKey(params, keyIndex);
             } catch (const WalletLocked&) {
                 throw std::runtime_error(_("Unable to generate spend key, wallet is locked."));
             } catch (const std::exception&) {
@@ -1950,7 +2033,7 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
 
             if (!privOutputs.size() || spendInCurrentTx > 0) {
                 spark::OutputCoinData output;
-                output.address = getChangeAddress();
+                output.address = getChangeAddress(keyIndex);
                 output.memo = "";
                 if (spendInCurrentTx > 0)
                     output.v = spendInCurrentTx;
@@ -2229,24 +2312,22 @@ CWalletTx CSparkWallet::CreateSparkNameTransaction(
         : uint256();
 
     const spark::Params* params = spark::Params::get_default();
+    spark::Address address(params);
+    try {
+        address.decode(nameData.sparkAddress);
+    } catch (const std::exception&) {
+        throw std::runtime_error(_("Invalid spark address"));
+    }
+
+    const size_t keyIndex = keyIndexForAddress(address);
     spark::SpendKey spendKey(params);
     try {
-        spendKey = std::move(generateSpendKey(params));
+        spendKey = generateSpendKey(params, keyIndex);
     } catch (const WalletLocked&) {
         throw std::runtime_error(_("Unable to generate spend key, wallet is locked."));
     } catch (const std::exception&) {
         throw std::runtime_error(_("Unable to generate spend key."));
     }
-
-    spark::Address  address(spark::Params::get_default());
-    try {
-        address.decode(nameData.sparkAddress);
-    } catch (std::exception& e) {
-        throw std::runtime_error(_("Invalid spark address"));
-    }
-
-    if (!isAddressMine(address))
-        throw std::runtime_error(_("Spark address doesn't belong to the wallet"));
 
     size_t additionalTxSize =
         sparkNameManager->GetSparkNameTxDataSize(nameData) + 20;
@@ -2262,7 +2343,7 @@ CWalletTx CSparkWallet::CreateSparkNameTransaction(
 
         CMutableTransaction tx(*wtxSparkSpend.tx);
         sparkNameManager->AppendSparkNameTxData(
-            tx, nameData, spendKey, viewKey, nHeight);
+            tx, nameData, spendKey, viewKeyFor(keyIndex), nHeight);
 
         const unsigned int finalSize = GetVirtualTransactionSize(tx);
         const CAmount finalFeeNeeded =
@@ -2393,10 +2474,10 @@ bool GetCoinsToSpend(
     return true;
 }
 
-std::pair<CAmount, std::vector<CSparkMintMeta>> CSparkWallet::SelectSparkCoins(
+static std::pair<CAmount, std::vector<CSparkMintMeta>> EstimateSparkSelection(
         CAmount required,
         bool subtractFeeFromAmount,
-        std::list<CSparkMintMeta> coins,
+        const std::list<CSparkMintMeta>& coins,
         std::size_t mintNum,
         std::size_t utxoNum,
         const CCoinControl *coinControl,
@@ -2493,6 +2574,62 @@ std::pair<CAmount, std::vector<CSparkMintMeta>> CSparkWallet::SelectSparkCoins(
         throw std::invalid_argument(_("Unable to select cons for spend"));
 
     return std::make_pair(fee, spendCoins);
+}
+
+std::pair<CAmount, std::vector<CSparkMintMeta>> CSparkWallet::SelectSparkCoins(
+        CAmount required,
+        bool subtractFeeFromAmount,
+        std::list<CSparkMintMeta> coins,
+        std::size_t mintNum,
+        std::size_t utxoNum,
+        const CCoinControl *coinControl,
+        bool useChaumV2,
+        size_t additionalTxSize)
+{
+    const auto estimate = [&](const std::list<CSparkMintMeta>& candidates) {
+        return EstimateSparkSelection(required, subtractFeeFromAmount, candidates,
+            mintNum, utxoNum, coinControl, useChaumV2, additionalTxSize);
+    };
+    if (coins.empty() || std::all_of(coins.begin(), coins.end(), [&coins](const CSparkMintMeta& coin) {
+            return coin.keyIndex == coins.front().keyIndex;
+        })) {
+        return estimate(coins);
+    }
+    if (coinControl && coinControl->HasSelected()) {
+        throw SparkFundsFragmented(_("Selected Spark coins belong to different spending keys."));
+    }
+
+    // A spend proof uses one spending key. Try the primary key first, then
+    // imports in order, recalculating the fee for each set of inputs.
+    std::map<size_t, std::list<CSparkMintMeta>> byKey;
+    while (!coins.empty()) {
+        auto& group = byKey[coins.front().keyIndex];
+        group.splice(group.end(), coins, coins.begin());
+    }
+    bool needsMultipleInputs = false;
+    for (auto& entry : byKey) {
+        auto& group = entry.second;
+        try {
+            auto selection = estimate(group);
+            if (useChaumV2 || selection.second.size() == 1) {
+                return selection;
+            }
+            needsMultipleInputs = true;
+        } catch (const InsufficientFunds&) {
+            // Another key may cover the amount plus its fee.
+        } catch (const std::invalid_argument&) {
+            // Another key may need fewer inputs and fit the V2 size limits.
+        }
+        coins.splice(coins.end(), group);
+    }
+
+    if (needsMultipleInputs) {
+        throw SparkFundsFragmented();
+    }
+    // Preserve amount, fee and size errors when even the combined balance
+    // cannot fund the payment. Never return a selection spanning keys.
+    estimate(coins);
+    throw SparkFundsFragmented(_("A Spark transaction cannot combine funds from different spending keys."));
 }
 
 std::list<CSparkMintMeta> CSparkWallet::GetAvailableSparkCoins(const CCoinControl *coinControl) const {

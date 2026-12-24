@@ -280,6 +280,9 @@ public:
     bool HasImportedSparkKey();
     bool ReadImportedSparkKey(CImportedSparkKey& key);
     bool WriteImportedSparkKey(const CImportedSparkKey& key);
+    bool HasAdditionalSparkKeys();
+    bool ReadAdditionalSparkKeys(std::vector<CImportedSparkKey>& keys);
+    bool WriteAdditionalSparkKeys(const std::vector<CImportedSparkKey>& keys);
     bool HasScannedImportedSparkKey();
     bool MarkImportedSparkKeyScanned();
 

@@ -4036,22 +4036,20 @@ UniValue getallsparkaddresses(const JSONRPCRequest& request) {
     if (request.fHelp || request.params.size() > 0) {
         throw std::runtime_error(
                 "getallsparkaddresses \n"
-                "Returns array  spark address in encoded form\n"
-                "Results are an array of Objects, each of which has:\n"
-                "{diversifier and address}");
+                "Returns Spark addresses indexed by diversifier for the default key.\n"
+                "Additional keys use \"key:diversifier\" in import order, starting at key 1.\n"
+                "These include the default address and addresses discovered by scanning.");
     }
 
     EnsureSparkWalletIsAvailable();
 
     assert(pwallet != NULL);
 
-    std::unordered_map<int32_t, spark::Address> addresses = pwallet->sparkWallet->getAllAddresses();
+    const auto addresses = pwallet->sparkWallet->getAllAddresses();
     unsigned char network = spark::GetNetworkType();
     UniValue results(UniValue::VOBJ);
-    for (auto &itr : addresses) {
-
-        results.push_back(Pair(std::to_string(itr.first), itr.second.encode(network)));
-    }
+    for (const auto& [index, address] : addresses)
+        results.push_back(Pair(index, address.encode(network)));
     return results;
 }
 
@@ -5095,15 +5093,6 @@ UniValue transfersparkname(const JSONRPCRequest &request) {
     EnsureSparkWalletIsAvailable();
 
     const spark::Params* params = spark::Params::get_default();
-    spark::SpendKey spendKey(params);
-    try {
-        spendKey = std::move(pwallet->sparkWallet->generateSpendKey(params));
-    } catch (const WalletLocked&) {
-        throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Unable to generate spend key, wallet may be locked");
-    } catch (const std::exception&) {
-        throw std::runtime_error(_("Unable to generate spend key."));
-    }
-
     std::string oldSparkAddress = request.params[0].get_str();
     std::string requestHash = request.params[1].get_str();
 
@@ -5114,9 +5103,16 @@ UniValue transfersparkname(const JSONRPCRequest &request) {
         throw std::runtime_error(_("Invalid spark address"));
     }
 
-    if (!pwallet->sparkWallet->isAddressMine(address))
-        throw std::runtime_error(_("Spark address doesn't belong to the wallet"));
-    
+    const size_t keyIndex = pwallet->sparkWallet->keyIndexForAddress(address);
+    spark::SpendKey spendKey(params);
+    try {
+        spendKey = pwallet->sparkWallet->generateSpendKey(params, keyIndex);
+    } catch (const WalletLocked&) {
+        throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Unable to generate spend key, wallet may be locked");
+    } catch (const std::exception&) {
+        throw std::runtime_error(_("Unable to generate spend key."));
+    }
+
     spark::Scalar m;
     try {
         m.SetHex(requestHash);
@@ -5206,7 +5202,7 @@ UniValue getsparkcoinaddr(const JSONRPCRequest& request)
     for (const auto& coin : coins)
     {
         if (txHash == coin.second.txid) {
-            spark::Address address = pwallet->sparkWallet->getAddress(coin.second.i);
+            spark::Address address = pwallet->sparkWallet->getAddress(coin.second);
             UniValue entry(UniValue::VOBJ);
             entry.push_back(Pair("address", address.encode(network)));
             entry.push_back(Pair("memo", SanitizeString(coin.second.memo)));

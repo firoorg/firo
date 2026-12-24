@@ -88,16 +88,16 @@ UniValue importsparkspendkey(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() != 1) {
         throw std::runtime_error(
             "importsparkspendkey \"spendkey\"\n"
-            "\nImport the spending key for all Spark addresses into a separate encrypted wallet created with -usehd=0.\n"
-            "Unlock the destination wallet first. An existing Spark key cannot be replaced.\n"
-            "Restart with this wallet to activate the key and scan the unpruned blockchain for earlier payments.\n"
+            "\nAdd a Spark spending key to an encrypted, unlocked wallet. Existing keys and the default address are preserved.\n"
+            "You can import several keys before restarting. Restart to activate them and scan the unpruned blockchain for earlier payments.\n"
             "The key does not include address labels or a record of unused addresses.\n"
-            "Back up the wallet with backupwallet. Keep the key secret and use -stdin to avoid shell history.\n"
+            "Back up the wallet with backupwallet after importing. The wallet seed cannot restore imported keys.\n"
+            "Keep the key secret and use -stdin to avoid shell history.\n"
             "\nArguments:\n"
             "1. \"spendkey\"  (string, required) The 32-byte Spark scalar r as 64 big-endian hex digits.\n"
             "\nResult:\n"
             "{\n"
-            "  \"address\": \"...\",        (string) Default Spark address. Check it against the source wallet.\n"
+            "  \"address\": \"...\",        (string) Default address of the imported key. Check it against the source wallet.\n"
             "  \"restart_required\": true  (boolean) Activation and scanning happen on restart.\n"
             "}\n"
             "\nExamples:\n"
@@ -107,8 +107,6 @@ UniValue importsparkspendkey(const JSONRPCRequest& request)
 
     RPCTypeCheck(request.params, {UniValue::VSTR});
     LOCK2(cs_main, pwallet->cs_wallet);
-    if (pwallet->IsHDSeedAvailable() || pwallet->sparkWallet || CWalletDB(pwallet->strWalletFile).HasImportedSparkKey())
-        throw JSONRPCError(RPC_WALLET_ERROR, "Wallet already has a Spark key. Use a separate wallet created with -usehd=0.");
     if (!pwallet->IsCrypted())
         throw JSONRPCError(RPC_WALLET_WRONG_ENC_STATE, "Encrypt the destination wallet before importing a Spark spend key");
     EnsureWalletIsUnlocked(pwallet);
@@ -750,7 +748,7 @@ UniValue dumpwallet(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() != 1)
         throw std::runtime_error(
             "dumpwallet \"filename\"\n"
-            "\nDumps all wallet keys in a human-readable format.\n"
+            "\nDumps wallet keys in a human-readable format. Imported Spark spend keys are excluded.\n"
             "\nArguments:\n"
             "1. \"filename\"    (string, required) The filename\n"
             "\nExamples:\n"
@@ -873,10 +871,12 @@ UniValue dumpwallet(const JSONRPCRequest& request)
         }
     }
 
-    const bool importedSpark = CWalletDB(pwallet->strWalletFile).HasImportedSparkKey();
-    if (importedSpark) {
-        file << "\n# Imported Spark spend key omitted. Use backupwallet for a complete backup.\n";
-    } else if (pwallet->sparkWallet) {
+    CWalletDB walletdb(pwallet->strWalletFile);
+    const bool importedSpark = walletdb.HasImportedSparkKey() || walletdb.HasAdditionalSparkKeys();
+    const std::string sparkWarning = "Imported Spark spend keys omitted. Use backupwallet for a complete backup.";
+    if (importedSpark)
+        file << "\n# " << sparkWarning << "\n";
+    if (pwallet->sparkWallet && pwallet->IsHDSeedAvailable()) {
         file << "\n";
         CKey key;
         uint32_t nCount;
@@ -896,7 +896,7 @@ UniValue dumpwallet(const JSONRPCRequest& request)
     UniValue reply(UniValue::VOBJ);
     reply.push_back(Pair("filename", filePath.string()));
     if (importedSpark)
-        reply.push_back(Pair("warning", "Imported Spark spend key omitted. Use backupwallet for a complete backup."));
+        reply.push_back(Pair("warning", sparkWarning));
     return reply;
 }
 
@@ -906,7 +906,7 @@ UniValue dumpwallet_firo(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() < 1 || request.params.size() > 2)
         throw std::runtime_error(
             "dumpwallet \"filename\"\n"
-            "\nDumps all wallet keys in a human-readable format.\n"
+            "\nDumps wallet keys in a human-readable format. Imported Spark spend keys are excluded.\n"
             "\nArguments:\n"
             "1. \"filename\"             (string, required) The filename\n"
             "2. \"one-time-auth-code\"   (string, optional) A one time authorization code received from a previous call of dumpwallet"
@@ -921,7 +921,7 @@ UniValue dumpwallet_firo(const JSONRPCRequest& request)
     {
         std::string warning =
             "WARNING! Your one time authorization code is: " + AuthorizationHelper::inst().generateAuthorizationCode(__FUNCTION__ + request.params[0].get_str()) + "\n"
-            "This command exports all your private keys. Anyone with these keys has complete control over your funds. \n"
+            "This command exports private keys. Anyone with these keys can spend the funds they control. \n"
             "If someone asked you to type in this command, chances are they want to steal your coins. \n"
             "Firo team members will never ask for this command's output and it is not needed for masternode setup or diagnosis!\n"
             "\n"

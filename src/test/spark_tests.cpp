@@ -1537,6 +1537,84 @@ BOOST_AUTO_TEST_CASE(spark_single_input_wallet_requires_one_coin_immediately)
     sparkState->Reset();
 }
 
+BOOST_AUTO_TEST_CASE(spark_import_retries_failed_writes)
+{
+    // A wallet without a backing file cannot persist a transaction update.
+    CWallet memoryWallet;
+    CBlockIndex* tip = chainActive.Tip();
+    const auto block = GetCBlock(tip);
+    BOOST_REQUIRE(!block.vtx.empty());
+    BOOST_CHECK(memoryWallet.ScanForWalletTransactions(tip, true, false, true) == tip);
+    BOOST_REQUIRE(memoryWallet.LoadToWallet(CWalletTx(&memoryWallet, block.vtx.front())));
+    BOOST_CHECK(memoryWallet.ScanForWalletTransactions(tip, true, false, true) == nullptr);
+
+    // A failed mint write must also leave the scan marker unset.
+    CWalletDB unavailable("");
+    CSparkMintMeta mint{};
+    mint.k.randomize();
+    pwalletMain->sparkWallet->addOrUpdateMint(mint, uint256(), unavailable);
+    BOOST_CHECK(!pwalletMain->sparkWallet->FinishImportScan());
+    BOOST_CHECK(!CWalletDB(pwalletMain->strWalletFile).HasScannedImportedSparkKey());
+}
+
+BOOST_AUTO_TEST_CASE(spark_wallet_selects_one_spending_key)
+{
+    const auto mint = [](size_t keyIndex, CAmount amount) {
+        CSparkMintMeta coin{};
+        coin.keyIndex = keyIndex;
+        coin.v = amount;
+        return coin;
+    };
+    CCoinControl control;
+    control.fOverrideFeeRate = true;
+    control.nFeeRate = CFeeRate(CAmount{1000});
+    std::list<CSparkMintMeta> coins;
+    const auto selectCoins = [&](CAmount amount, bool subtractFee, bool v2 = true) {
+        return pwalletMain->sparkWallet->SelectSparkCoins(
+            amount, subtractFee, coins, 0, 1, &control, v2);
+    };
+    BOOST_CHECK_THROW(selectCoins(COIN, false), InsufficientFunds);
+
+    // Prefer the primary key even when an imported coin would need fewer inputs.
+    coins = {mint(2, 9 * COIN), mint(0, 2 * COIN), mint(1, 5 * COIN), mint(0, 2 * COIN)};
+    const auto primary = selectCoins(4 * COIN, true);
+    BOOST_REQUIRE_EQUAL(primary.second.size(), 2U);
+    BOOST_CHECK_EQUAL(primary.second[0].keyIndex, 0U);
+    BOOST_CHECK_EQUAL(primary.second[1].keyIndex, 0U);
+
+    // Adding the fee requires the first import. Reprice its single input.
+    const auto imported = selectCoins(4 * COIN, false);
+    BOOST_REQUIRE_EQUAL(imported.second.size(), 1U);
+    BOOST_CHECK_EQUAL(imported.second.front().keyIndex, 1U);
+    BOOST_CHECK_LT(imported.first, primary.first);
+    const auto nextImport = selectCoins(5 * COIN, false);
+    BOOST_REQUIRE_EQUAL(nextImport.second.size(), 1U);
+    BOOST_CHECK_EQUAL(nextImport.second.front().keyIndex, 2U);
+    const auto legacy = selectCoins(4 * COIN, true, false);
+    BOOST_REQUIRE_EQUAL(legacy.second.size(), 1U);
+    BOOST_CHECK_EQUAL(legacy.second.front().keyIndex, 1U);
+
+    BOOST_CHECK_THROW(selectCoins(10 * COIN, true), SparkFundsFragmented);
+    BOOST_CHECK_THROW(selectCoins(19 * COIN, true), InsufficientFunds);
+    BOOST_CHECK_THROW(selectCoins(18 * COIN, false), InsufficientFunds);
+
+    // An oversized primary selection must not hide a usable imported key.
+    const CAmount amount = static_cast<CAmount>(MAX_CHAUM_V2_INPUTS + 1) * COIN;
+    coins.assign(MAX_CHAUM_V2_INPUTS + 1, mint(0, COIN));
+    coins.push_back(mint(1, amount));
+    const auto bounded = selectCoins(amount, true);
+    BOOST_REQUIRE_EQUAL(bounded.second.size(), 1U);
+    BOOST_CHECK_EQUAL(bounded.second.front().keyIndex, 1U);
+
+    // GetAvailableSparkCoins passes only the coins selected by coin control.
+    control.Select(COutPoint(uint256(), 0));
+    control.Select(COutPoint(uint256(), 1));
+    coins = {mint(0, 2 * COIN), mint(1, 2 * COIN)};
+    BOOST_CHECK_THROW(selectCoins(COIN, true), SparkFundsFragmented);
+    coins.front().keyIndex = 1;
+    BOOST_CHECK_EQUAL(selectCoins(COIN, true).second.size(), 2U);
+}
+
 BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
 {
     Consensus::Params& mutableConsensus =
