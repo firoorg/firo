@@ -5,6 +5,7 @@
 #include "base58.h"
 #include "chain.h"
 #include "libspark/keys.h"
+#include "spark/state.h"
 #include "rpc/server.h"
 #include "init.h"
 #include "validation.h"
@@ -596,6 +597,30 @@ UniValue dumpsparkviewkey(const JSONRPCRequest& request) {
   return {pwallet->GetSparkViewKeyStr()};
 }
 
+// Single-key wallets have only the default key. Wallets with imported keys
+// also verify each decrypted spending key against its own stored view key.
+static spark::SpendKey SparkSpendKeyForExport(auto& wallet, const spark::Address* address)
+{
+    const auto* params = spark::Params::get_default();
+    if constexpr (requires { wallet.sparkWallet->keyIndexForAddress(*address); }) {
+        if (address) {
+            const size_t index = wallet.sparkWallet->keyIndexForAddress(*address);
+            if (index != 0)
+                return wallet.sparkWallet->generateSpendKey(params, index);
+        }
+    }
+
+    const auto key = wallet.sparkWallet->generateSpendKey(params);
+    // A different -sparkncount can derive a key unrelated to the stored addresses.
+    const spark::FullViewKey derived(key);
+    const auto stored = wallet.GetSparkViewKey();
+    if (derived.get_s1() != stored.get_s1() || derived.get_s2() != stored.get_s2() ||
+        derived.get_D() != stored.get_D() || derived.get_P2() != stored.get_P2()) {
+        throw JSONRPCError(RPC_WALLET_ERROR, "Derived Spark spend key does not match this wallet's view key");
+    }
+    return key;
+}
+
 UniValue dumpsparkspendkey(const JSONRPCRequest& request)
 {
     CWallet* const pwallet = GetWalletForJSONRPCRequest(request);
@@ -603,48 +628,72 @@ UniValue dumpsparkspendkey(const JSONRPCRequest& request)
         return NullUniValue;
     }
 
-    if (request.fHelp || request.params.size() > 1) {
+    if (request.fHelp || request.params.size() > 2) {
         throw std::runtime_error(
-            "dumpsparkspendkey ( \"one-time-auth-code\" )\n"
-            "\nExport the spending key for ALL Spark addresses in this wallet."
+            "dumpsparkspendkey ( \"address\" ) ( \"one-time-auth-code\" )\n"
+            "\nExport the Spark spending key for a wallet address, or the default key if no address is given."
             + HelpRequiringPassphrase(pwallet) + "\n"
-            "Anyone with this key can spend all your Spark funds. Never share it.\n"
+            "Anyone with this key can spend funds from every Spark address derived from it. Never share it.\n"
             "\nArguments:\n"
-            "1. \"one-time-auth-code\"  (string, optional) Call without arguments first to get a warning and a one-time code.\n"
+            "1. \"address\"             (string, optional) A Spark address owned by this wallet on the current network.\n"
+            "2. \"one-time-auth-code\"  (string, optional) Omit to get a code. Repeat the same request with the code appended.\n"
+            "   For the default key, pass the code as the only argument.\n"
             "\nResult:\n"
             "\"key\"  (string) The 32-byte Spark spend key scalar r as 64 big-endian hex digits.\n"
             "Firo Core cannot import this key with importprivkey. Keep your wallet backup.\n"
             "\nExamples:\n"
             + HelpExampleCli("dumpsparkspendkey", "")
             + HelpExampleCli("dumpsparkspendkey", "\"12aB\"")
-            + HelpExampleRpc("dumpsparkspendkey", "\"12aB\"")
+            + HelpExampleCli("dumpsparkspendkey", "\"sparkaddress\"")
+            + HelpExampleCli("dumpsparkspendkey", "\"sparkaddress\" \"12aB\"")
+            + HelpExampleRpc("dumpsparkspendkey", "\"sparkaddress\", \"12aB\"")
         );
     }
 
-    RPCTypeCheck(request.params, {UniValue::VSTR});
+    // Named arguments leave a null address when only the code is supplied.
+    RPCTypeCheck(request.params, {UniValue::VSTR, UniValue::VSTR}, true);
     auto& auth = AuthorizationHelper::inst();
     LOCK2(cs_main, pwallet->cs_wallet);
     EnsureSparkWalletIsAvailable();
     EnsureWalletIsUnlocked(pwallet);
 
-    if (request.params.empty() || !auth.authorize(__func__, request.params[0].get_str())) {
+    std::string code = request.params[1].isNull() ? "" : request.params[1].get_str();
+    std::string selector;
+    spark::Address address(spark::Params::get_default());
+    if (!request.params[0].isNull()) {
+        const auto& first = request.params[0].get_str();
+        // Preserve the original code-only confirmation for the default key.
+        std::vector<unsigned char> decoded;
+        if (request.params.size() == 1 && first.size() == 4 && DecodeBase58(first, decoded)) {
+            code = first;
+        } else {
+            unsigned char network;
+            try {
+                network = address.decode(first);
+            } catch (const std::exception&) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Spark address");
+            }
+            if (network != spark::GetNetworkType())
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Spark address is for a different network");
+            selector = address.encode(network);
+            if (!boost::iequals(first, selector))
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Spark address");
+            if (!pwallet->sparkWallet->isAddressMine(address))
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Spark address does not belong to this wallet");
+        }
+    }
+
+    const std::string scope = std::string(__func__) + ":" + pwallet->strWalletFile + ":" + selector;
+    if (code.empty() || !auth.authorize(scope, code)) {
         throw std::runtime_error(
-            "WARNING! Your one time authorization code is: " + auth.generateAuthorizationCode(__func__) + "\n"
-            "Anyone with this key can spend funds from ALL Spark addresses in this wallet.\n"
+            "WARNING! Your one time authorization code is: " + auth.generateAuthorizationCode(scope) + "\n"
+            "Anyone with this key can spend funds from ALL Spark addresses derived from it.\n"
             "Never share the key. Firo team members will never ask for it.\n"
-            "To export the key, call dumpsparkspendkey again with the code above.");
+            "To export the key, repeat the same dumpsparkspendkey request with the code appended.");
     }
 
     try {
-        const auto spendKey = pwallet->sparkWallet->generateSpendKey(spark::Params::get_default());
-        // A different -sparkncount can derive a key unrelated to the stored Spark addresses.
-        const spark::FullViewKey derived(spendKey);
-        const auto stored = pwallet->GetSparkViewKey();
-        if (derived.get_s1() != stored.get_s1() || derived.get_s2() != stored.get_s2() ||
-            derived.get_D() != stored.get_D() || derived.get_P2() != stored.get_P2()) {
-            throw JSONRPCError(RPC_WALLET_ERROR, "Derived Spark spend key does not match this wallet's view key");
-        }
-
+        const auto spendKey = SparkSpendKeyForExport(*pwallet, selector.empty() ? nullptr : &address);
         // SpendKey(params, r) reconstructs the complete deterministic spending key.
         const auto& r = spendKey.get_r();
         SecureVector bytes(r.memoryRequired());

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The Firo developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Test wallet-wide Spark spend key export and authorization."""
+"""Test default and address-specific Spark spending key export."""
 
 import re
 
@@ -18,9 +18,9 @@ from test_framework.util import (
 WARNING = "WARNING! Your one time authorization code is:"
 
 
-def get_code(node):
+def get_code(node, *args, **kwargs):
     try:
-        node.dumpsparkspendkey()
+        node.dumpsparkspendkey(*args, **kwargs)
     except JSONRPCException as exc:
         assert_equal(exc.error["code"], -1)
         message = exc.error["message"]
@@ -39,10 +39,20 @@ class SparkSpendKeyTest(BitcoinTestFramework):
 
     def run_test(self):
         node, other, legacy = self.nodes
+        primary = node.getsparkdefaultaddress()[0]
+        child = node.getnewsparkaddress()[0]
+        foreign = other.getnewsparkaddress()[0]
         assert_raises_jsonrpc(-4, "Spark wallet", legacy.dumpsparkspendkey)
-        assert_raises_jsonrpc(-1, "dumpsparkspendkey", node.dumpsparkspendkey, "a", "b")
+        assert_raises_jsonrpc(-1, "dumpsparkspendkey", node.dumpsparkspendkey, "a", "b", "c")
         assert_raises_jsonrpc(-3, None, node.dumpsparkspendkey, 123)
-        assert_raises_jsonrpc(-1, WARNING, node.dumpsparkspendkey, "invalid")
+        assert_raises_jsonrpc(-3, None, node.dumpsparkspendkey, child, 123)
+        assert_raises_jsonrpc(-1, WARNING, node.dumpsparkspendkey, "12aB")
+        for invalid in ("", "invalid", node.getnewaddress(), child[:-1]):
+            assert_raises_jsonrpc(-5, "Invalid Spark address", node.dumpsparkspendkey, invalid)
+        testnet = ("st172la2wfu5npkcunze9ufx0n7d4p65xmv7ktqy0ethw4ynl838yr3esd3rmg933prnlga8"
+                   "uhn0p4gn8r9hm4wjj2yd0xzerrvp6zlmn5e9w2jdgns2nlmyd9vzue7p85c0kpxsxsnmerqk")
+        assert_raises_jsonrpc(-5, "different network", node.dumpsparkspendkey, testnet)
+        assert_raises_jsonrpc(-5, "does not belong", node.dumpsparkspendkey, foreign)
 
         code = get_code(node)
         key = node.dumpsparkspendkey(code)
@@ -55,28 +65,50 @@ class SparkSpendKeyTest(BitcoinTestFramework):
         view_key = node.dumpsparkviewkey()
         assert s1.hex() == view_key[:64]
 
-        node.getnewsparkaddress()
-        node.getnewsparkaddress()
-        same_key = node.dumpsparkspendkey(get_code(node))
+        # A code must confirm the exact selector, even for two addresses sharing a key.
+        assert_raises_jsonrpc(-1, WARNING, node.dumpsparkspendkey, primary, get_code(node))
+        assert_raises_jsonrpc(-1, WARNING, node.dumpsparkspendkey, get_code(node, child))
+        assert_raises_jsonrpc(-1, WARNING, node.dumpsparkspendkey, child, get_code(node, primary))
+        assert_raises_jsonrpc(-5, None, node.dumpsparkspendkey, foreign, get_code(node, child))
+        for address in (primary, child):
+            code = get_code(node, address)
+            assert node.dumpsparkspendkey(address, code) == key
+            assert_raises_jsonrpc(-1, WARNING, node.dumpsparkspendkey, address, code)
+        assert node.dumpsparkspendkey(**{"one-time-auth-code": get_code(node)}) == key
+        code = get_code(node, address=child)
+        assert node.dumpsparkspendkey(**{"address": child, "one-time-auth-code": code}) == key
         other_key = other.dumpsparkspendkey(get_code(other))
-        assert same_key == key
         assert other_key != key
 
         # A different derivation index must not export a key for the wrong wallet.
         self.stop_node(1)
         other = self.nodes[1] = start_node(1, self.options.tmpdir, ["-sparkncount=2"])
         assert_raises_jsonrpc(-4, "does not match", other.dumpsparkspendkey, get_code(other))
+        assert_raises_jsonrpc(-4, "does not match", other.dumpsparkspendkey, foreign, get_code(other, foreign))
 
         node.encryptwallet("spark test")
         wait_node(0)
         node = self.nodes[0] = start_node(0, self.options.tmpdir)
         assert_raises_jsonrpc(-13, "walletpassphrase", node.dumpsparkspendkey)
+        assert_raises_jsonrpc(-13, "walletpassphrase", node.dumpsparkspendkey, child)
         node.walletpassphrase("spark test", 60)
         unlocked_key = node.dumpsparkspendkey(get_code(node))
         assert unlocked_key == key
-        code = get_code(node)
+        code = get_code(node, child)
         node.walletlock()
-        assert_raises_jsonrpc(-13, "walletpassphrase", node.dumpsparkspendkey, code)
+        assert_raises_jsonrpc(-13, "walletpassphrase", node.dumpsparkspendkey, child, code)
+
+        # Also exercise imported keys when the wallet supports standalone imports.
+        if "importsparkspendkey" in node.help():
+            node.walletpassphrase("spark test", 60)
+            imported = node.importsparkspendkey(other_key)["address"]
+            self.stop_node(0)
+            node = self.nodes[0] = start_node(0, self.options.tmpdir)
+            node.walletpassphrase("spark test", 60)
+            for address in (imported, foreign):
+                assert node.dumpsparkspendkey(address, get_code(node, address)) == other_key
+            assert node.dumpsparkspendkey(child, get_code(node, child)) == key
+            assert node.dumpsparkspendkey(get_code(node)) == key
 
 
 if __name__ == "__main__":
