@@ -20,6 +20,7 @@ CWallet *GetWalletForJSONRPCRequest(const JSONRPCRequest& request);
 
 std::string HelpRequiringPassphrase(CWallet *);
 void EnsureWalletIsUnlocked(CWallet *);
+void EnsureSparkWalletIsAvailable();
 bool EnsureWalletIsAvailable(CWallet *, bool avoidException);
 
 #endif //BITCOIN_WALLET_RPCWALLET_H
