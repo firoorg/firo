@@ -76,6 +76,10 @@ static const unsigned int MAX_INV_SZ = 50000;
 static const unsigned int MAX_ADDR_TO_SEND = 1000;
 /** Maximum length of incoming protocol messages (no message over 4 MB is currently acceptable). */
 static const unsigned int MAX_PROTOCOL_MESSAGE_LENGTH = 4 * 1000 * 1000;
+/** Maximum length of a message whose header arrives before the VERSION/VERACK handshake is finished. Peers send their first
+ *  GETHEADERS right behind their VERACK, so it often arrives before we have processed the VERACK. Its block locator has up
+ *  to 42 hashes, which makes 1381 bytes. */
+static const unsigned int MAX_HANDSHAKE_MESSAGE_LENGTH = 2048;
 /** Maximum length of strSubVer in `version` message */
 static const unsigned int MAX_SUBVERSION_LENGTH = 256;
 /** Maximum number of automatic outgoing nodes */

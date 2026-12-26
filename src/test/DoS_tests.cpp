@@ -593,6 +593,51 @@ BOOST_AUTO_TEST_CASE(getdata_block_queue_boundary)
     }
 }
 
+BOOST_AUTO_TEST_CASE(first_getheaders_length)
+{
+    // The first GETHEADERS may reach the peer before it has processed our VERACK. Versions up to 0.14.18.2 accept no more
+    // than 1024 bytes until then. This chain is long enough for a block locator which would exceed that.
+    std::vector<uint256> hashes(524300);
+    std::vector<CBlockIndex> blocks(hashes.size());
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        hashes[i] = ArithToUint256(i + 1);
+        blocks[i].phashBlock = &hashes[i];
+        blocks[i].pprev = i ? &blocks[i - 1] : nullptr;
+        blocks[i].nHeight = i;
+        blocks[i].BuildSkip();
+    }
+    blocks.back().nTime = GetTime();
+
+    CNode node(id++, NODE_NETWORK, 0, INVALID_SOCKET, CAddress(ip(0xa0b0c009), NODE_NONE), 0, 0, "", true);
+    node.SetSendVersion(PROTOCOL_VERSION);
+    GetNodeSignals().InitializeNode(&node, *connman);
+    node.nVersion = 1;
+    node.fSuccessfullyConnected = true;
+    {
+        LOCK(cs_main);
+        CBlockIndex* const pindexBestHeaderOld = pindexBestHeader;
+        pindexBestHeader = &blocks.back();
+        std::atomic<bool> interruptDummy(false);
+        SendMessages(&node, *connman, interruptDummy);
+        pindexBestHeader = pindexBestHeaderOld;
+    }
+
+    CNodeStats stats;
+    node.copyStats(stats);
+    BOOST_REQUIRE_GT(stats.mapSendBytesPerMsgCmd[NetMsgType::GETHEADERS], 0U);
+    BOOST_CHECK_LE(stats.mapSendBytesPerMsgCmd[NetMsgType::GETHEADERS], CMessageHeader::HEADER_SIZE + 1024U);
+
+    CDataStream payload(node.vSendMsg.back(), SER_NETWORK, PROTOCOL_VERSION);
+    CBlockLocator locator;
+    uint256 hashStop;
+    payload >> locator >> hashStop;
+    BOOST_CHECK(locator.vHave.front() == hashes[hashes.size() - 2]);
+    BOOST_CHECK(locator.vHave.back() == hashes.front());
+
+    bool fUpdateConnectionTime = false;
+    GetNodeSignals().FinalizeNode(node.GetId(), fUpdateConnectionTime);
+}
+
 BOOST_FIXTURE_TEST_CASE(blocktxn_repeated_response, BlockTxnTestingSetup)
 {
     std::atomic<bool> interruptDummy(false);

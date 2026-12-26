@@ -80,6 +80,9 @@ static std::vector<std::pair<uint256, CTransactionRef>> vExtraTxnForCompact GUAR
 
 static const uint64_t RANDOMIZER_ID_ADDRESS_RELAY = 0x3cac0035b5866b90ULL; // SHA256("main address relay")[0:8]
 
+/** Number of block hashes in the first GETHEADERS to a peer, so that it fits into 1024 bytes */
+static const size_t MAX_INITIAL_LOCATOR_HASHES = 30;
+
 // Internal stuff
 namespace {
     /** Number of nodes with fSyncStarted. */
@@ -3492,7 +3495,13 @@ bool SendMessages(CNode* pto, CConnman& connman, const std::atomic<bool>& interr
                 if (pindexStart->pprev)
                     pindexStart = pindexStart->pprev;
                 LogPrint("net", "initial getheaders (%d) to peer=%d (startheight:%d)\n", pindexStart->nHeight, pto->id, pto->nStartingHeight);
-                connman.PushMessage(pto, msgMaker.Make(NetMsgType::GETHEADERS, chainActive.GetLocator(pindexStart), uint256()));
+                CBlockLocator locator = chainActive.GetLocator(pindexStart);
+                /* This may reach the peer before it has processed our VERACK. Until then, versions up to 0.14.18.2 drop the
+                   connection when a message is longer than 1024 bytes, which is the case with more than 30 hashes. The
+                   hashes left out are more than 262000 blocks below the tip, and the genesis block stays. */
+                if (locator.vHave.size() > MAX_INITIAL_LOCATOR_HASHES)
+                    locator.vHave.erase(locator.vHave.begin() + MAX_INITIAL_LOCATOR_HASHES - 1, locator.vHave.end() - 1);
+                connman.PushMessage(pto, msgMaker.Make(NetMsgType::GETHEADERS, locator, uint256()));
             }
         }
 
