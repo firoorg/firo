@@ -182,9 +182,7 @@ extern CCriticalSection cs_main;
 extern CTxMemPool mempool;
 extern CTxPoolAggregate txpools;
 typedef boost::unordered_map<uint256, CBlockIndex*, BlockHasher> BlockMap;
-typedef std::unordered_multimap<uint256, CBlockIndex*, BlockHasher> PrevBlockMap;
 extern BlockMap mapBlockIndex;
-extern PrevBlockMap mapPrevBlockIndex;
 extern uint64_t nLastBlockTx;
 extern uint64_t nLastBlockSize;
 extern uint64_t nLastBlockWeight;
@@ -609,6 +607,9 @@ public:
 
 /** Find the last common block between the parameter chain and a locator. */
 CBlockIndex* FindForkInGlobalIndex(const CChain& chain, const CBlockLocator& locator);
+
+/** Return all known direct successors of a block, in the active chain as well as in other branches. */
+std::vector<CBlockIndex*> GetBlockChildren(const CBlockIndex* pindex);
 
 /** Mark a block as precious and reorganize. */
 bool PreciousBlock(CValidationState& state, const CChainParams& params, CBlockIndex *pindex);

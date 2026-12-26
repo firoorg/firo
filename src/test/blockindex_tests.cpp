@@ -5,11 +5,18 @@
 #include "chain.h"
 #include "chainparams.h"
 #include "clientversion.h"
+#include "consensus/validation.h"
+#include "evo/deterministicmns.h"
 #include "streams.h"
+#include "validation.h"
 
 #include "test/test_bitcoin.h"
 
 #include <boost/test/unit_test.hpp>
+
+#include <map>
+#include <set>
+#include <vector>
 
 BOOST_FIXTURE_TEST_SUITE(blockindex_tests, TestingSetup)
 
@@ -48,6 +55,30 @@ CBlockIndex CheckHeader(const CBlockHeader& header)
 
     index.pprev = nullptr;
     return index;
+}
+
+// Compares GetBlockChildren() with the parents of all known blocks
+void CheckBlockChildren()
+{
+    LOCK(cs_main);
+
+    std::map<const CBlockIndex*, std::multiset<const CBlockIndex*>> expected;
+    for (const auto& entry : mapBlockIndex) {
+        if (entry.second->pprev)
+            expected[entry.second->pprev].insert(entry.second);
+    }
+
+    for (const auto& entry : mapBlockIndex) {
+        const std::vector<CBlockIndex*> children = GetBlockChildren(entry.second);
+        const std::multiset<const CBlockIndex*> actual(children.begin(), children.end());
+        BOOST_CHECK(actual == expected[entry.second]);
+    }
+}
+
+std::size_t CountBlockChildren(const CBlockIndex* index)
+{
+    LOCK(cs_main);
+    return GetBlockChildren(index).size();
 }
 
 } // namespace
@@ -104,6 +135,54 @@ BOOST_AUTO_TEST_CASE(header_fields)
     BOOST_CHECK_EQUAL(progPowIndex.nNonce64, progPowHeader.nNonce64);
     BOOST_CHECK(progPowIndex.mix_hash == progPowHeader.mix_hash);
     BOOST_CHECK(!progPowIndex.hasPrivacyData());
+}
+
+BOOST_FIXTURE_TEST_CASE(block_children, TestChain100Setup)
+{
+    const CScript script = CScript() << OP_TRUE;
+    CValidationState state;
+
+    CheckBlockChildren();
+
+    // Disconnect three blocks
+    CBlockIndex* oldTip = chainActive.Tip();
+    CBlockIndex* fork = chainActive[chainActive.Height() - 3];
+    {
+        LOCK(cs_main);
+        BOOST_REQUIRE(InvalidateBlock(state, Params(), chainActive.Next(fork)));
+    }
+    BOOST_REQUIRE_EQUAL(chainActive.Tip(), fork);
+    CheckBlockChildren();
+
+    // Another branch, which has a different coinbase
+    CreateAndProcessBlock({}, script);
+    CreateAndProcessBlock({}, script);
+    CBlockIndex* newTip = chainActive.Tip();
+    BOOST_REQUIRE_EQUAL(newTip->nHeight, fork->nHeight + 2);
+    CheckBlockChildren();
+    BOOST_CHECK_EQUAL(CountBlockChildren(fork), 2U);
+
+    // The original one still has more work
+    {
+        LOCK(cs_main);
+        ResetBlockFailureFlags(oldTip);
+    }
+    BOOST_REQUIRE(ActivateBestChain(state, Params()));
+    BOOST_REQUIRE_EQUAL(chainActive.Tip(), oldTip);
+    CheckBlockChildren();
+    BOOST_CHECK_EQUAL(CountBlockChildren(fork), 2U);
+    BOOST_CHECK_EQUAL(CountBlockChildren(oldTip), 0U);
+
+    // All of it is the same after a restart
+    const uint256 oldTipHash = oldTip->GetBlockHash();
+    const uint256 forkHash = fork->GetBlockHash();
+    FlushStateToDisk();
+    UnloadBlockIndex();
+    BOOST_REQUIRE(LoadBlockIndex(Params()));
+    deterministicMNManager->UpdatedBlockTip(chainActive.Tip());
+    BOOST_REQUIRE(chainActive.Tip()->GetBlockHash() == oldTipHash);
+    CheckBlockChildren();
+    BOOST_CHECK_EQUAL(CountBlockChildren(mapBlockIndex.at(forkHash)), 2U);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
