@@ -10,6 +10,7 @@
 #include "streams.h"
 #include "net.h"
 #include "netbase.h"
+#include "primitives/block.h"
 #include "chainparams.h"
 #include "utilstrencodings.h"
 #include "version.h"
@@ -175,6 +176,33 @@ BOOST_AUTO_TEST_CASE(cnode_simple_test)
     std::unique_ptr<CNode> pnode2(new CNode(id++, NODE_NETWORK, height, hSocket, addr, 1, 1, pszDest, fInboundIn));
     BOOST_CHECK(pnode2->fInbound == true);
     BOOST_CHECK(pnode2->fFeeler == false);
+}
+
+BOOST_AUTO_TEST_CASE(getheaders_right_behind_verack)
+{
+    // Peers send their first GETHEADERS right behind their VERACK. Both may be received before the VERACK is processed.
+    in_addr ipv4Addr;
+    ipv4Addr.s_addr = 0xa0b0c001;
+    CAddress addr = CAddress(CService(ipv4Addr, 7777), NODE_NETWORK);
+
+    const auto receive = [&](size_t nHashes) {
+        CDataStream payload(SER_NETWORK, PROTOCOL_VERSION);
+        payload << CBlockLocator(std::vector<uint256>(nHashes)) << uint256();
+        CDataStream stream(SER_NETWORK, INIT_PROTO_VERSION);
+        stream << CMessageHeader(Params().MessageStart(), NetMsgType::VERACK, 0);
+        stream << CMessageHeader(Params().MessageStart(), NetMsgType::GETHEADERS, payload.size());
+        stream.write(payload.data(), payload.size());
+
+        CNode node(0, NODE_NETWORK, 0, INVALID_SOCKET, addr, 0, 0, "", true);
+        BOOST_CHECK(!node.fSuccessfullyConnected);
+        bool complete = false;
+        return node.ReceiveMsgBytes(stream.data(), stream.size(), complete) && complete;
+    };
+
+    BOOST_CHECK(receive(30));   // 997 bytes
+    BOOST_CHECK(receive(32));   // 1061 bytes, the usual size since height 1048587
+    BOOST_CHECK(receive(42));   // 1381 bytes, the longest block locator
+    BOOST_CHECK(!receive(100)); // 3237 bytes
 }
 
 BOOST_AUTO_TEST_CASE(cnetaddr_basic)
