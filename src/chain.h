@@ -23,6 +23,7 @@
 #include "streams.h"
 #include "sparkname.h"
 
+#include <array>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -190,12 +191,16 @@ struct CBlockIndexPrivacyData {
     std::map<std::string, CSparkNameBlockIndexData> addedSparkNames;
     std::map<std::string, CSparkNameBlockIndexData> removedSparkNames;
 
+    // Reserved fields of the MTP header, empty if both of them are zero
+    std::vector<uint256> mtpReserved;
+
     // Every member above must be checked here. An omitted member could be
     // discarded when SetActiveDisablingSporks releases an empty allocation.
     bool IsEmpty() const {
         return sparkMintedCoins.empty() && sparkSetHash.empty() &&
                sparkTxHashContext.empty() && spentLTags.empty() && ltagTxhash.empty() &&
-               activeDisablingSporks.empty() && addedSparkNames.empty() && removedSparkNames.empty();
+               activeDisablingSporks.empty() && addedSparkNames.empty() && removedSparkNames.empty() &&
+               mtpReserved.empty();
     }
 };
 
@@ -282,18 +287,19 @@ public:
     unsigned int nBits;
     unsigned int nNonce;
 
-    // Firo - ProgPow
-    uint64_t nNonce64;
-    uint256 mix_hash;
-
-    // Firo - MTP
-    int32_t nVersionMTP = 0x1000;
-    uint256 mtpHashValue;
-    // Reserved fields
-    uint256 reserved[2];
-
     //! (memory only) Sequential id assigned to distinguish order in which blocks are received.
     int32_t nSequenceId;
+
+    // A header has either the ProgPow or the MTP fields or none of them, so they share their memory: All blocks of the
+    // chain are kept in memory.
+    union {
+        uint64_t nNonce64;    // Firo - ProgPow
+        int32_t nVersionMTP;  // Firo - MTP
+    };
+    union {
+        uint256 mix_hash;     // Firo - ProgPow
+        uint256 mtpHashValue; // Firo - MTP
+    };
 
     //! (memory only) Maximum nTime in the chain upto and including this block.
     unsigned int nTimeMax;
@@ -313,6 +319,22 @@ public:
     }
 
     bool hasPrivacyData() const { return m_privacyData.get() != nullptr; }
+
+    //! Reserved fields of the MTP header. They have no meaning, but the hash of the header depends on them and nothing
+    //! enforces that they are zero. They only take memory if they are not.
+    std::array<uint256, 2> GetMTPReserved() const {
+        const std::vector<uint256>& mtpReserved = privacyData().mtpReserved;
+        if (mtpReserved.empty())
+            return {};
+        return {mtpReserved[0], mtpReserved[1]};
+    }
+
+    void SetMTPReserved(const uint256 (&mtpReserved)[2]) {
+        if (!mtpReserved[0].IsNull() || !mtpReserved[1].IsNull())
+            ensurePrivacyData().mtpReserved.assign(mtpReserved, mtpReserved + 2);
+        else if (hasPrivacyData())
+            ensurePrivacyData().mtpReserved.clear();
+    }
 
     //! Assign the active disabling spork map without forcing allocation of the
     //! privacy data structure for an empty map.  Almost every block in the evo
@@ -354,13 +376,9 @@ public:
         nBits          = 0;
         nNonce         = 0;
 
-        // Firo - ProgPow
+        // Firo - ProgPow or MTP
         nNonce64       = 0;
         mix_hash       = uint256();
-
-        // Firo - MTP
-        nVersionMTP = 0;
-        mtpHashValue = reserved[0] = reserved[1] = uint256();
 
         m_privacyData.reset();
     }
@@ -387,8 +405,7 @@ public:
         } else if (block.IsMTP()) {
                 nVersionMTP = block.nVersionMTP;
                 mtpHashValue = block.mtpHashValue;
-                reserved[0] = block.reserved[0];
-                reserved[1] = block.reserved[1];
+                SetMTPReserved(block.reserved);
         }
     }
 
@@ -433,8 +450,9 @@ public:
             if(block.IsMTP()){
                 block.nVersionMTP = nVersionMTP;
                 block.mtpHashValue = mtpHashValue;
-                block.reserved[0] = reserved[0];
-                block.reserved[1] = reserved[1];
+                const auto mtpReserved = GetMTPReserved();
+                block.reserved[0] = mtpReserved[0];
+                block.reserved[1] = mtpReserved[1];
             }
         }
 
@@ -527,6 +545,9 @@ public:
     uint256 hashPrev;
     int nDiskBlockVersion;
 
+    // Reserved fields of the MTP header
+    uint256 reserved[2];
+
     // Retired privacy-protocol fields are kept only in the disk format. They are
     // accepted when loading old indexes but are not copied into the live block
     // index. WriteBatchSync carries them forward when rewriting historical
@@ -555,6 +576,9 @@ public:
     explicit CDiskBlockIndex(const CBlockIndex* pindex) : CBlockIndex(*pindex) {
         hashPrev = (pprev ? pprev->GetBlockHash() : uint256());
         nDiskBlockVersion = 0;
+        const auto mtpReserved = pindex->GetMTPReserved();
+        reserved[0] = mtpReserved[0];
+        reserved[1] = mtpReserved[1];
     }
 
     void TakeDiskOnlyPrivacyData(CDiskBlockIndex&& other)

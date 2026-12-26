@@ -75,16 +75,16 @@ BOOST_AUTO_TEST_CASE(block_index_copy_deep_copies_privacy_data)
 {
     CBlockIndex original;
     original.nHeight = 42;
-    original.reserved[0] = uint256S("01");
+    original.SetMTPReserved({uint256S("01"), uint256()});
     original.ensurePrivacyData().sparkSetHash[1] = {1, 2, 3};
 
     CBlockIndex copy(original);
     original.nHeight = 43;
-    original.reserved[0] = uint256S("02");
+    original.SetMTPReserved({uint256S("02"), uint256()});
     original.ensurePrivacyData().sparkSetHash[1][0] = 9;
 
     BOOST_CHECK_EQUAL(copy.nHeight, 42);
-    BOOST_CHECK(copy.reserved[0] == uint256S("01"));
+    BOOST_CHECK(copy.GetMTPReserved()[0] == uint256S("01"));
     BOOST_REQUIRE_EQUAL(copy.privacyData().sparkSetHash.at(1).size(), 3U);
     BOOST_CHECK_EQUAL(copy.privacyData().sparkSetHash.at(1)[0], 1);
 }
