@@ -502,7 +502,9 @@ class SendToAddressTest(BitcoinTestFramework):
         transparent_address = self.nodes[2].getnewaddress()
         sources = [payer.getnewaddress(), payer.getnewaddress()]
         payer.sendmany("", {sources[0]: 1, sources[1]: Decimal('0.00005301')})
-        payer.generate(6)
+        # A block may take only one waiting payment, so mine until none are left.
+        while payer.getrawmempool():
+            payer.generate(1)
         self.sync_all()
         payer.settxfee(Decimal('0.0002'))
 
@@ -532,10 +534,10 @@ class SendToAddressTest(BitcoinTestFramework):
         finally:
             payer.lockunspent(True)
 
-        payer.generate(1)
         source = payer.getnewaddress()
         payer.sendtransparent(source, 1)
-        payer.generate(1)
+        while payer.getrawmempool():
+            payer.generate(1)
         self.sync_all()
         try:
             payer.lockunspent(False, [{"txid": coin["txid"], "vout": coin["vout"]}
