@@ -6,13 +6,13 @@ on:
     - '**/README.md'
     branches:
     - master
+    - spats-integration
   pull_request:
     paths-ignore:
     - 'doc/**'
     - '**/README.md'
     branches:
     - master
-    - spats-integration
 env:
   SOURCE_ARTIFACT: source
   SOURCE_ARTIFACT_DIR: source
