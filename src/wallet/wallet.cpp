@@ -3761,6 +3761,10 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletT
                     // add the dust to the fee.
                     if (newTxOut.IsDust(dustRelayFee))
                     {
+                        if (nFeeRet > maxTxFee || nChange > maxTxFee - nFeeRet) {
+                            strFailReason = _("Discarding dust change would exceed the maximum transaction fee");
+                            return false;
+                        }
                         nChangePosInOut = -1;
                         nFeeRet += nChange;
                         reservekey.ReturnKey();
@@ -3883,7 +3887,8 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletT
                     CAmount additionalFeeNeeded = nFeeNeeded - nFeeRet;
                     std::vector<CTxOut>::iterator change_position = txNew.vout.begin()+nChangePosInOut;
                     // Only reduce change if remaining amount is still a large enough output.
-                    if (change_position->nValue >= MIN_FINAL_CHANGE + additionalFeeNeeded) {
+                    const CAmount minimumChange = std::max(MIN_FINAL_CHANGE, change_position->GetDustThreshold(dustRelayFee));
+                    if (change_position->nValue - additionalFeeNeeded >= minimumChange) {
                         change_position->nValue -= additionalFeeNeeded;
                         nFeeRet += additionalFeeNeeded;
                         break; // Done, able to increase fee from change

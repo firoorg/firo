@@ -1399,9 +1399,26 @@ bool CSparkWallet::CreateSparkMintTransactions(
 
                         CTxOut newTxOut(nChange, scriptChange);
 
+                        // A fee-inclusive mint must not pay discarded change on top.
+                        // Raise the change using the first mint, as CreateTransaction does.
+                        if (subtractFeeFromAmount && newTxOut.IsDust(::dustRelayFee)) {
+                            const CAmount shortfall = newTxOut.GetDustThreshold(::dustRelayFee) - nChange;
+                            if (cmp::less_equal(singleTxOutputs.front().v, shortfall)) {
+                                strFailReason = _("Transaction amount too small");
+                                return false;
+                            }
+                            singleTxOutputs.front().v -= shortfall;
+                            tx.vout.front().nValue -= shortfall;
+                            newTxOut.nValue += shortfall;
+                        }
+
                         // Never create dust outputs; if we would, just
                         // add the dust to the fee.
                         if (newTxOut.IsDust(::dustRelayFee)) {
+                            if (nFeeRet > maxTxFee || nChange > maxTxFee - nFeeRet) {
+                                strFailReason = _("Discarding dust change would exceed the maximum transaction fee");
+                                return false;
+                            }
                             nChangePosInOut = -1;
                             nFeeRet += nChange;
                             reservekey.ReturnKey();

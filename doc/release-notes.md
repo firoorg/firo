@@ -82,8 +82,15 @@ private outputs are exempt, existing small outputs remain spendable, and block
 validity is unchanged.
 
 Wallets that have not been upgraded can still create change below the limit,
-which upgraded nodes do not relay. After upgrading, `abandontransaction`
-releases the inputs of such a transaction if it is still unconfirmed.
+which upgraded nodes do not relay. After upgrading, `abandontransaction` can
+release the inputs once the transaction is unconfirmed, absent from the local
+mempool and stempool, and not InstantSend locked. This does not cancel copies
+held by other nodes. Fee bumps reject retained dust outputs before recording a
+replacement.
+
+Mixed Spark and transparent sends can use multiple transactions. If a later
+step fails after a mint commits, the RPC error includes `committed_txids` and a
+retry warning. Check those transactions before retrying any unpaid recipients.
 
 
 Detailed release notes follow. This overview includes changes that affect
