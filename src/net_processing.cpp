@@ -315,7 +315,6 @@ void FinalizeNode(NodeId nodeid, bool& fUpdateConnectionTime) {
         mapBlocksInFlight.erase(entry.hash);
     }
     EraseOrphansFor(nodeid);
-    if (llmq::quorumDKGSessionManager) llmq::quorumDKGSessionManager->RemovePeer(nodeid);
     nPreferredDownload -= state->fPreferredDownload;
     nPeersWithValidatedDownloads -= (state->nBlocksInFlightValidHeaders != 0);
     assert(nPeersWithValidatedDownloads >= 0);
@@ -746,7 +745,6 @@ void Misbehaving(NodeId pnode, int howmuch)
         return;
 
     state->nMisbehavior += howmuch;
-    if (howmuch > 0 && llmq::quorumDKGSessionManager) llmq::quorumDKGSessionManager->RemovePeer(pnode);
     int banscore = GetArg("-banscore", DEFAULT_BANSCORE_THRESHOLD);
     if (state->nMisbehavior >= banscore && state->nMisbehavior - howmuch < banscore)
     {
@@ -1677,10 +1675,6 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
             connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::QSENDRECSIGS, true));
         }
 
-        if (fMasternodeMode && GetBoolArg("-watchquorums", llmq::DEFAULT_WATCH_QUORUMS)) {
-            connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::QWATCH));
-        }
-
         pfrom->fSuccessfullyConnected = true;
     }
 
@@ -1920,8 +1914,7 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
         if (pfrom->fWhitelisted && GetBoolArg("-whitelistrelay", DEFAULT_WHITELISTRELAY))
             fBlocksOnly = false;
 
-        const bool fetchDKG = (fMasternodeMode || GetBoolArg("-watchquorums", llmq::DEFAULT_WATCH_QUORUMS)) &&
-                              !pfrom->GetVerifiedProRegTxHash().IsNull();
+        const bool fetchDKG = fMasternodeMode && !pfrom->GetVerifiedProRegTxHash().IsNull();
         LOCK(cs_main);
 
         uint32_t nFetchFlags = GetFetchFlags(pfrom, chainActive.Tip(), chainparams.GetConsensus());

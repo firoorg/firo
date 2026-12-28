@@ -108,38 +108,37 @@ void CDKGSessionManager::ProcessMessage(CNode* pfrom, const std::string& strComm
     else if (strCommand == NetMsgType::QCOMPLAINT) type = MSG_QUORUM_COMPLAINT;
     else if (strCommand == NetMsgType::QJUSTIFICATION) type = MSG_QUORUM_JUSTIFICATION;
     else if (strCommand == NetMsgType::QPCOMMITMENT) type = MSG_QUORUM_PREMATURE_COMMITMENT;
-    else if (strCommand == NetMsgType::QWATCH) type = 0;
     else return;
 
-    if (!fMasternodeMode && !GetBoolArg("-watchquorums", DEFAULT_WATCH_QUORUMS)) return;
+    if (pfrom->fDisconnect) return;
     const auto identity = pfrom->GetVerifiedProRegTxHash();
-    if (identity.IsNull() || pfrom->fDisconnect) return;
-    if (strCommand == NetMsgType::QWATCH) {
-        pfrom->qwatch = true;
+    if (identity.IsNull()) {
+        // We never request DKG messages from unauthenticated peers.
+        LOCK(cs_main);
+        Misbehaving(pfrom->id, 10);
         return;
     }
+    if (!fMasternodeMode) return;
     if (IsInitialBlockDownload() || !deterministicMNManager->IsDIP3Enforced()) return;
 
     auto it = vRecv.empty() ? dkgSessionHandlers.end() :
               dkgSessionHandlers.find(static_cast<Consensus::LLMQType>(*vRecv.begin()));
     uint256 quorumHash;
-    if (it == dkgSessionHandlers.end() || !CheckDKGMessage(vRecv, type, it->second.params, quorumHash)) {
-        LOCK(cs_main);
-        Misbehaving(pfrom->id, 100);
-        return;
-    }
-
-    auto& handler = it->second;
     const CInv inv(type, ::Hash(vRecv.begin(), vRecv.end()));
+    const bool wellFormed = it != dkgSessionHandlers.end() && CheckDKGMessage(vRecv, type, it->second.params, quorumHash);
+
     LOCK(cs_main);
     if (IsBanned(pfrom->id) || pfrom->fDisconnect) return;
     if (!pfrom->requestedDKG.count(inv)) {
-        Misbehaving(pfrom->id, 10);
+        Misbehaving(pfrom->id, wellFormed ? 10 : 100);
         return;
     }
     pfrom->requestedDKG.erase(inv);
-    connman.RemoveAskFor(inv.hash);
+    pfrom->RemoveAskFor(inv.hash);
+    // Older nodes relay contributions with odd share sizes, so don't punish the relay for the author's message.
+    if (!wellFormed) return;
 
+    auto& handler = it->second;
     const auto [phase, currentHash] = handler.GetPhaseAndQuorumHash();
     if (currentHash != quorumHash) return;
     CDKGPendingMessages* queue = nullptr;
@@ -151,17 +150,8 @@ void CDKGSessionManager::ProcessMessage(CNode* pfrom, const std::string& strComm
         queue = &handler.pendingJustifications;
     if (type == MSG_QUORUM_PREMATURE_COMMITMENT && phase >= QuorumPhase_Justify && phase <= QuorumPhase_Commit)
         queue = &handler.pendingPrematureCommitments;
-    if (queue) queue->PushPendingMessage(pfrom->id, identity, inv.hash, vRecv);
-}
-
-void CDKGSessionManager::RemovePeer(NodeId id)
-{
-    for (auto& [type, handler] : dkgSessionHandlers) {
-        handler.pendingContributions.RemovePeer(id);
-        handler.pendingComplaints.RemovePeer(id);
-        handler.pendingJustifications.RemovePeer(id);
-        handler.pendingPrematureCommitments.RemovePeer(id);
-    }
+    // If it was dropped, another peer may still deliver it.
+    if (queue && queue->PushPendingMessage(pfrom->id, identity, inv.hash, vRecv)) connman.RemoveAskFor(inv.hash);
 }
 
 bool CDKGSessionManager::AlreadyHave(const CInv& inv) const

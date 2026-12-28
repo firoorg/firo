@@ -22,32 +22,21 @@ CDKGPendingMessages::CDKGPendingMessages(size_t maxMessages) :
 {
 }
 
-void CDKGPendingMessages::PushPendingMessage(NodeId from, const uint256& identity, const uint256& hash, CDataStream& vRecv)
+bool CDKGPendingMessages::PushPendingMessage(NodeId from, const uint256& identity, const uint256& hash, CDataStream& vRecv)
 {
     LOCK(cs);
-    if (identity.IsNull() || seenMessages.count(hash)) return;
+    if (identity.IsNull() || seenMessages.count(hash)) return false;
 
-    // Reserve room for our own message even when remote senders fill the round.
+    // No limit is shared between senders, otherwise a few of them could block everyone else.
     if (from != -1) {
-        if (seenMessages.size() >= 4 * maxMessagesPerIdentity) return;
         auto& count = messagesPerIdentity[identity];
-        if (count >= maxMessagesPerIdentity) return;
+        if (count >= maxMessagesPerIdentity) return false;
         ++count;
     }
 
     seenMessages.emplace(hash);
     pendingMessages.emplace_back(from, std::make_shared<CDataStream>(std::move(vRecv)));
-}
-
-void CDKGPendingMessages::RemovePeer(NodeId id)
-{
-    LOCK(cs);
-    // Allow another peer to relay unprocessed messages, but never refund the sender's quota.
-    pendingMessages.remove_if([&](const BinaryMessage& msg) {
-        if (msg.first != id) return false;
-        seenMessages.erase(::Hash(msg.second->begin(), msg.second->end()));
-        return true;
-    });
+    return true;
 }
 
 std::list<CDKGPendingMessages::BinaryMessage> CDKGPendingMessages::PopPendingMessages(size_t maxCount)
@@ -452,16 +441,8 @@ void CDKGSessionHandler::HandleDKGRound()
         return changed;
     });
 
-    if (curSession->AreWeMember() || GetBoolArg("-watchquorums", DEFAULT_WATCH_QUORUMS)) {
-        std::set<uint256> connections;
-        if (curSession->AreWeMember()) {
-            connections = CLLMQUtils::GetQuorumConnections(params.type, pindexQuorum, curSession->myProTxHash);
-        } else {
-            auto cindexes = CLLMQUtils::CalcDeterministicWatchConnections(params.type, pindexQuorum, curSession->members.size(), 1);
-            for (auto idx : cindexes) {
-                connections.emplace(curSession->members[idx]->dmn->proTxHash);
-            }
-        }
+    if (curSession->AreWeMember()) {
+        const auto connections = CLLMQUtils::GetQuorumConnections(params.type, pindexQuorum, curSession->myProTxHash);
         if (!connections.empty()) {
             if (LogAcceptCategory("llmq-dkg")) {
                 std::string debugMsg = strprintf("CDKGSessionManager::%s -- adding znodes quorum connections for quorum %s:\n", __func__, curSession->pindexQuorum->GetBlockHash().ToString());

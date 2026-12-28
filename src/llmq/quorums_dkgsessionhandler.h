@@ -62,8 +62,8 @@ private:
 public:
     explicit CDKGPendingMessages(size_t maxMessages);
 
-    void PushPendingMessage(NodeId from, const uint256& identity, const uint256& hash, CDataStream& vRecv);
-    void RemovePeer(NodeId id);
+    // Returns whether the message was queued.
+    bool PushPendingMessage(NodeId from, const uint256& identity, const uint256& hash, CDataStream& vRecv);
     std::list<BinaryMessage> PopPendingMessages(size_t maxCount);
     bool HasSeen(const uint256& hash) const;
     void Clear();
