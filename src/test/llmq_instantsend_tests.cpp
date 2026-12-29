@@ -124,6 +124,7 @@ BOOST_AUTO_TEST_CASE(legacy_duplicate_lock_cleanup)
     raw.Write(std::make_tuple(std::string("is_i"), uint256S("3")), lock);
 
     llmq::CInstantSendDb db(raw);
+    db.CleanupLegacyLocks(chainActive.Height());
     BOOST_CHECK_EQUAL(db.GetInstantSendLockCount(), 1U);
     BOOST_REQUIRE(db.GetInstantSendLockByHash(hash));
     BOOST_CHECK(db.GetInstantSendLockByInput(lock.inputs.front()) == db.GetInstantSendLockByHash(hash));

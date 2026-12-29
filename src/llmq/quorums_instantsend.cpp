@@ -33,7 +33,8 @@ static const std::string ISLOCK_REQUESTID_PREFIX = "islock";
 static constexpr size_t MAX_ISLOCK_INPUTS = MAX_BLOCK_BASE_SIZE / 32;
 static constexpr size_t MAX_PENDING_LOCKS = 1024;
 static constexpr size_t MAX_PENDING_INPUTS = 4 * MAX_ISLOCK_INPUTS;
-static constexpr size_t LOCKS_PER_BATCH = 32;
+static constexpr size_t MAX_PENDING_LOCKS_PER_PEER = MAX_PENDING_LOCKS / 4;
+static constexpr size_t MAX_PENDING_INPUTS_PER_PEER = MAX_PENDING_INPUTS / 4;
 
 CInstantSendManager* quorumInstantSendManager;
 
@@ -54,26 +55,100 @@ CTransaction AdaptPrivateTx(CTransaction const & tx);
 
 ////////////////
 
-// Older versions could overwrite the txid index without removing the previous lock.
-// Prune those records at startup rather than scanning the lock table on every confirmation.
-CInstantSendDb::CInstantSendDb(CDBWrapper& _db) : db(_db)
+// Older versions overwrote the txid index without removing the previous lock.
+void CInstantSendDb::CleanupLegacyLocks(int tipHeight)
 {
+    std::unordered_map<uint256, std::vector<uint256>, StaticSaltedHasher> duplicates;
     std::unique_ptr<CDBIterator> it(db.NewIterator());
     auto key = std::make_tuple(std::string("is_i"), uint256());
     for (it->Seek(key); it->Valid() && it->GetKey(key) && std::get<0>(key) == "is_i"; it->Next()) {
         CInstantSendLock lock;
         const auto& hash = std::get<1>(key);
-        if (!it->GetValue(lock) || GetInstantSendLockHashByTxid(lock.txid) == hash) continue;
+        if (!it->GetValue(lock)) continue;
+        uint256 indexed;
+        db.Read(std::make_tuple(std::string("is_tx"), lock.txid), indexed);
+        if (indexed != hash) duplicates[lock.txid].push_back(hash);
+    }
+    if (duplicates.empty()) return;
 
+    // Keep the mined height when the authentic lock replaces the indexed copy.
+    std::unordered_multimap<uint256, uint32_t> mined;
+    auto minedKey = std::make_tuple(std::string("is_m"), uint32_t{0}, uint256());
+    for (it->Seek(minedKey); it->Valid() && it->GetKey(minedKey) && std::get<0>(minedKey) == "is_m"; it->Next()) {
+        mined.emplace(std::get<2>(minedKey), std::get<1>(minedKey));
+    }
+
+    CRecoveredSigsDb recoveredSigs(db);
+    const auto type = Params().GetConsensus().llmqForInstantSend;
+    const auto verified = [&](const CInstantSendLock& lock) {
+        const auto id = lock.GetRequestId();
+        CRecoveredSig recovered;
+        if (recoveredSigs.GetRecoveredSigById(type, id, recovered)) {
+            return recovered.llmqType == type && recovered.id == id && recovered.msgHash == lock.txid &&
+                   recovered.sig == lock.sig && recovered.sig.Get().IsValid();
+        }
+        // Recovered signatures expire. Use the same quorum heights as live verification.
+        const auto& sig = lock.sig.Get();
+        return sig.IsValid() && (quorumSigningManager->VerifyRecoveredSig(type, tipHeight, id, lock.txid, sig) ||
+                                 quorumSigningManager->VerifyRecoveredSig(type, tipHeight - 1, id, lock.txid, sig));
+    };
+    for (auto& [txid, hashes] : duplicates) {
+        const auto txKey = std::make_tuple(std::string("is_tx"), txid);
+        uint256 indexed;
+        const bool active = db.Read(txKey, indexed) && !indexed.IsNull();
+
+        // Check the indexed copy last. Only identical data under a stale key
+        // can be pruned without distinguishing competing signatures.
+        uint256 keep;
+        CInstantSendLock winner;
+        bool disputed = false;
+        if (active) hashes.push_back(indexed);
+        for (const auto& hash : hashes) {
+            if (!active) break; // Already removed; do not resurrect orphaned records.
+            CInstantSendLock lock;
+            if (!db.Read(std::make_tuple(std::string("is_i"), hash), lock) || lock.txid != txid) continue;
+            const auto actual = ::SerializeHash(lock);
+            if (actual != indexed) disputed = true;
+            if (actual != hash) continue;
+            if (!disputed || verified(lock)) {
+                keep = hash;
+                winner = lock;
+                break;
+            }
+        }
+
+        // If no copy verifies, allow a fresh lock to be requested.
         CDBBatch batch(db);
-        batch.Erase(key);
-        for (const auto& input : lock.inputs) {
-            const auto inputKey = std::make_tuple(std::string("is_in"), input);
-            uint256 indexed;
-            if (db.Read(inputKey, indexed) && indexed == hash) batch.Erase(inputKey);
+        for (const auto& hash : hashes) {
+            if (hash == keep) continue;
+            const auto lockKey = std::make_tuple(std::string("is_i"), hash);
+            CInstantSendLock lock;
+            if (!db.Read(lockKey, lock) || lock.txid != txid) continue;
+            batch.Erase(lockKey);
+            for (const auto& input : lock.inputs) {
+                const auto inputKey = std::make_tuple(std::string("is_in"), input);
+                uint256 owner;
+                if (db.Read(inputKey, owner) && owner == hash) batch.Erase(inputKey);
+            }
+            auto [first, last] = mined.equal_range(hash);
+            for (; first != last; ++first) {
+                batch.Erase(std::make_tuple(std::string("is_m"), first->second, hash));
+                if (!keep.IsNull()) batch.Write(std::make_tuple(std::string("is_m"), first->second, keep), true);
+            }
+        }
+        if (keep.IsNull()) {
+            batch.Erase(txKey);
+        } else {
+            batch.Write(txKey, keep);
+            for (const auto& input : winner.inputs) {
+                batch.Write(std::make_tuple(std::string("is_in"), input), keep);
+            }
         }
         db.WriteBatch(batch);
     }
+    islockCache.clear();
+    txidCache.clear();
+    outpointCache.clear();
 }
 
 void CInstantSendDb::WriteNewInstantSendLock(const uint256& hash, const CInstantSendLock& islock)
@@ -384,7 +459,9 @@ void CInstantSendManager::Start()
     }
 
     {
-        LOCK(cs_main);
+        LOCK2(cs_main, cs);
+        // Quorum selection is unavailable until the block index is loaded.
+        db.CleanupLegacyLocks(chainActive.Height());
         if (chainActive.Tip())
             isNewInstantSendEnabled = CSporkManager::GetSporkManager()->IsFeatureEnabled(CSporkAction::featureInstantSend, chainActive.Tip());
     }
@@ -748,6 +825,13 @@ void CInstantSendManager::ProcessMessage(CNode* pfrom, const std::string& strCom
 
 void CInstantSendManager::ProcessMessageInstantSendLock(CNode* pfrom, const llmq::CInstantSendLock& islock, CConnman& connman)
 {
+    const auto hash = ::SerializeHash(islock);
+    {
+        // This peer replied. Keep other peers' requests until verification succeeds.
+        LOCK(cs_main);
+        pfrom->RemoveAskFor(hash);
+    }
+
     bool ban = false;
     if (!PreVerifyInstantSendLock(pfrom->id, islock, ban)) {
         if (ban) {
@@ -757,12 +841,18 @@ void CInstantSendManager::ProcessMessageInstantSendLock(CNode* pfrom, const llmq
         return;
     }
 
-    auto hash = ::SerializeHash(islock);
-
     LOCK(cs);
     if (pendingInstantSendLocks.size() >= MAX_PENDING_LOCKS ||
-        islock.inputs.size() > MAX_PENDING_INPUTS - pendingInputCount ||
-        pendingInstantSendLocks.count(hash) || !db.GetInstantSendLockHashByTxid(islock.txid).IsNull()) {
+        pendingInputCount + islock.inputs.size() > MAX_PENDING_INPUTS) {
+        return;
+    }
+    // Older nodes relay invalid copies unknowingly, so ignore them instead of punishing the relay.
+    if (!db.GetInstantSendLockHashByTxid(islock.txid).IsNull() || pendingInstantSendLocks.count(hash)) {
+        return;
+    }
+    auto& usage = pendingByPeer[pfrom->id];
+    if (usage.locks >= MAX_PENDING_LOCKS_PER_PEER ||
+        usage.inputs + islock.inputs.size() > MAX_PENDING_INPUTS_PER_PEER) {
         return;
     }
 
@@ -770,6 +860,8 @@ void CInstantSendManager::ProcessMessageInstantSendLock(CNode* pfrom, const llmq
             islock.txid.ToString(), hash.ToString(), pfrom->id);
 
     pendingInstantSendLocks.emplace(hash, std::make_pair(pfrom->id, islock));
+    ++usage.locks;
+    usage.inputs += islock.inputs.size();
     pendingInputCount += islock.inputs.size();
 }
 
@@ -799,11 +891,9 @@ bool CInstantSendManager::ProcessPendingInstantSendLocks()
 
     {
         LOCK(cs);
-        while (!pendingInstantSendLocks.empty() && pend.size() < LOCKS_PER_BATCH) {
-            auto entry = pendingInstantSendLocks.extract(pendingInstantSendLocks.begin());
-            pendingInputCount -= entry.mapped().second.inputs.size();
-            pend.insert(std::move(entry));
-        }
+        pend.swap(pendingInstantSendLocks);
+        pendingByPeer.clear();
+        pendingInputCount = 0;
     }
 
     if (pend.empty()) {
