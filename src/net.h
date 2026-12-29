@@ -421,8 +421,6 @@ public:
     /** Get a unique deterministic randomizer. */
     CSipHasher GetDeterministicRandomizer(uint64_t id) const;
 
-    unsigned int GetReceiveFloodSize() const;
-
     void WakeMessageHandler();
 private:
     struct ListenSocket {
@@ -755,7 +753,7 @@ public:
 
     CCriticalSection cs_vProcessMsg;
     std::list<CNetMessage> vProcessMsg;
-    size_t nProcessQueueSize;
+    std::atomic<size_t> nProcessQueueSize;
 
     CCriticalSection cs_sendProcessing;
 
@@ -809,7 +807,6 @@ public:
     bool fZnode;
 
     const uint64_t nKeyedNetGroup;
-    std::atomic_bool fPauseRecv;
     std::atomic_bool fPauseSend;
 protected:
 
@@ -957,6 +954,8 @@ public:
         return rc;
     }
 
+    /** Bytes the socket handler may read, including space for a partial message. */
+    size_t GetReceiveCapacity(size_t limit) const;
     bool ReceiveMsgBytes(const char *pch, unsigned int nBytes, bool& complete);
 
     void SetRecvVersion(int nVersionIn)
