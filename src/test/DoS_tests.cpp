@@ -441,6 +441,83 @@ BOOST_AUTO_TEST_CASE(DoS_mapOrphans)
     BOOST_CHECK(mapOrphanTransactions.empty());
 }
 
+BOOST_AUTO_TEST_CASE(orphan_revalidation_per_peer)
+{
+    std::atomic<bool> interrupt(false);
+    PeerLogicValidation peerLogic(connman);
+    CNode parentPeer(id++, NODE_NETWORK, 0, INVALID_SOCKET, CAddress(ip(0xa0b0c003), NODE_NONE), 0, 0, "", true);
+    CNode orphanPeer(id++, NODE_NETWORK, 0, INVALID_SOCKET, CAddress(ip(0xa0b0c004), NODE_NONE), 1, 1, "", true);
+    for (auto* peer : {&parentPeer, &orphanPeer}) {
+        peer->SetSendVersion(PROTOCOL_VERSION);
+        peer->SetRecvVersion(PROTOCOL_VERSION);
+        peer->nVersion = PROTOCOL_VERSION;
+        peer->fSuccessfullyConnected = true;
+        GetNodeSignals().InitializeNode(peer, *connman);
+    }
+
+    CKey key;
+    key.MakeNewKey(true);
+    CBasicKeyStore keystore;
+    keystore.AddKey(key);
+    const CScript script = GetScriptForDestination(key.GetPubKey().GetID());
+    const COutPoint funding(GetRandHash(), 0);
+    {
+        LOCK(cs_main);
+        pcoinsTip->AddCoin(funding, Coin(CTxOut(4 * COIN, script), 0, false), false);
+    }
+    CMutableTransaction parent;
+    parent.vin.emplace_back(funding);
+    parent.vout.resize(3, CTxOut(COIN, script));
+    BOOST_REQUIRE(SignSignature(keystore, script, parent, 0, 4 * COIN, SIGHASH_ALL));
+    CMutableTransaction child;
+    child.vin.emplace_back(parent.GetHash(), 0);
+    child.vout.emplace_back(90 * CENT, script);
+    BOOST_REQUIRE(SignSignature(keystore, parent, child, 0, SIGHASH_ALL));
+    CMutableTransaction grandchild;
+    grandchild.vin.emplace_back(child.GetHash(), 0);
+    grandchild.vout.emplace_back(80 * CENT, script);
+    BOOST_REQUIRE(SignSignature(keystore, child, grandchild, 0, SIGHASH_ALL));
+
+    // Two outputs of the same parent should trigger only one reconsideration.
+    CMutableTransaction missing;
+    missing.vin.emplace_back(parent.GetHash(), 1);
+    missing.vin.emplace_back(parent.GetHash(), 2);
+    missing.vin.emplace_back(GetRandHash(), 0);
+    missing.vout.emplace_back(COIN, script);
+    for (const auto* orphan : {&missing, &grandchild, &child}) {
+        QueueNetMessage(orphanPeer, NetMsgType::TX, *orphan);
+        BOOST_CHECK(!ProcessMessages(&orphanPeer, *connman, interrupt));
+    }
+    {
+        LOCK(cs_main);
+        BOOST_CHECK_EQUAL(mapOrphanTransactions.size(), 3U);
+    }
+    QueueNetMessage(parentPeer, NetMsgType::TX, parent);
+    BOOST_CHECK(!ProcessMessages(&parentPeer, *connman, interrupt));
+    BOOST_CHECK(mempool.exists(parent.GetHash()));
+    BOOST_CHECK(!mempool.exists(child.GetHash()));
+    BOOST_CHECK_EQUAL(orphanPeer.nLastTXTime.load(), 0);
+
+    bool updateConnectionTime = false;
+    GetNodeSignals().FinalizeNode(parentPeer.GetId(), updateConnectionTime);
+    BOOST_CHECK(ProcessMessages(&orphanPeer, *connman, interrupt));
+    BOOST_CHECK(ProcessMessages(&orphanPeer, *connman, interrupt));
+    BOOST_CHECK(!ProcessMessages(&orphanPeer, *connman, interrupt));
+    BOOST_CHECK_GT(orphanPeer.nLastTXTime.load(), 0);
+    for (const auto* tx : {&child, &grandchild}) {
+        BOOST_CHECK(mempool.exists(tx->GetHash()));
+        BOOST_CHECK(txpools.getStemTxPool().exists(tx->GetHash()));
+    }
+    {
+        LOCK(cs_main);
+        BOOST_CHECK_EQUAL(mapOrphanTransactions.size(), 1U);
+        BOOST_CHECK(mapOrphanTransactions.count(missing.GetHash()));
+    }
+    GetNodeSignals().FinalizeNode(orphanPeer.GetId(), updateConnectionTime);
+    LOCK(cs_main);
+    BOOST_CHECK(mapOrphanTransactions.empty());
+}
+
 BOOST_AUTO_TEST_CASE(inv_getheaders_coalesced)
 {
     std::atomic<bool> interruptDummy(false);

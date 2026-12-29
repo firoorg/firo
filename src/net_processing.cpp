@@ -174,6 +174,8 @@ struct CNodeState {
     const std::string name;
     //! List of asynchronously-determined block rejections to notify this peer about.
     std::vector<CBlockReject> rejects;
+    //! Orphans from this peer to reconsider after a parent was accepted.
+    std::set<uint256> orphan_work_set;
     //! The best known block we know this peer has announced.
     const CBlockIndex *pindexBestKnownBlock;
     //! The hash of the last unknown block this peer has announced.
@@ -677,6 +679,9 @@ int static EraseOrphanTx(uint256 hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
         itPrev->second.erase(it);
         if (itPrev->second.empty())
             mapOrphanTransactionsByPrev.erase(itPrev);
+    }
+    if (auto* peer = State(it->second.fromPeer)) {
+        peer->orphan_work_set.erase(hash);
     }
     mapOrphanTransactions.erase(it);
     return 1;
@@ -1358,6 +1363,61 @@ inline void static SendBlockTransactions(const CBlock& block, const BlockTransac
     const CNetMsgMaker msgMaker(pfrom->GetSendVersion());
     int nSendFlags = State(pfrom->GetId())->fWantsCmpctWitness ? 0 : SERIALIZE_TRANSACTION_NO_WITNESS;
     connman.PushMessage(pfrom, msgMaker.Make(nSendFlags, NetMsgType::BLOCKTXN, resp));
+}
+
+static void QueueOrphansFor(const CTransaction& parent, CConnman& connman) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+{
+    bool queued = false;
+    for (unsigned int i = 0; i < parent.vout.size(); ++i) {
+        const auto it = mapOrphanTransactionsByPrev.find(COutPoint(parent.GetHash(), i));
+        if (it == mapOrphanTransactionsByPrev.end()) continue;
+        for (const auto& orphan : it->second) {
+            // The parent may have arrived from a different, short-lived peer.
+            auto* peer = State(orphan->second.fromPeer);
+            if (peer && peer->orphan_work_set.insert(orphan->first).second) queued = true;
+        }
+    }
+    if (queued) connman.WakeMessageHandler();
+}
+
+static void ProcessOrphanTx(CNode& peer, CConnman& connman, std::set<uint256>& work) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+{
+    AssertLockHeld(cs_main);
+    const uint256 hash = *work.begin();
+    work.erase(work.begin());
+    const auto it = mapOrphanTransactions.find(hash);
+    if (it == mapOrphanTransactions.end()) return;
+
+    // Keep validation and any penalties separate from the peer that sent the parent.
+    const CTransactionRef tx = it->second.tx;
+    CValidationState state;
+    bool missingInputs = false;
+    std::list<CTransactionRef> removed;
+    if (AcceptToMemoryPool(mempool, state, tx, true, &missingInputs, &removed, false, 0, true)) {
+        LogPrint("mempool", "   accepted orphan tx %s\n", hash.ToString());
+        CValidationState stemState;
+        AcceptToMemoryPool(txpools.getStemTxPool(), stemState, tx, true, &missingInputs, nullptr,
+                           false, 0, true, false /* markFiroSpendTransactionSerial */);
+        peer.nLastTXTime = GetTime();
+        connman.RelayTransaction(*tx);
+        QueueOrphansFor(*tx, connman);
+        EraseOrphanTx(hash);
+    } else if (!missingInputs) {
+        int nDoS = 0;
+        if (state.IsInvalid(nDoS) && nDoS > 0) {
+            Misbehaving(peer.GetId(), nDoS);
+            LogPrint("mempool", "   invalid orphan tx %s\n", hash.ToString());
+        }
+        LogPrint("mempool", "   removed orphan tx %s\n", hash.ToString());
+        // Witness and witness-stripped transactions can have been malleated.
+        if (!tx->HasWitness() && !state.CorruptionPossible()) {
+            assert(recentRejects);
+            recentRejects->insert(hash);
+        }
+        EraseOrphanTx(hash);
+    }
+    mempool.check(pcoinsTip);
+    for (const auto& removedTx : removed) AddToCompactExtraTransactions(removedTx);
 }
 
 bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStream& vRecv, int64_t nTimeReceived, const CChainParams& chainparams, CConnman& connman, const std::atomic<bool>& interruptMsgProc)
@@ -2197,9 +2257,6 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
             return true;
         }
 
-        std::deque<COutPoint> vWorkQueue;
-        std::vector<uint256> vEraseQueue;
-
         FIRO_UNUSED int nInvType = MSG_TX;
         CTransactionRef ptx;
 
@@ -2246,9 +2303,7 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
 
             mempool.check(pcoinsTip);
             connman.RelayTransaction(tx);
-            for (unsigned int i = 0; i < tx.vout.size(); i++) {
-                vWorkQueue.emplace_back(inv.hash, i);
-            }
+            QueueOrphansFor(tx, connman);
 
             pfrom->nLastTXTime = GetTime();
 
@@ -2256,83 +2311,6 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
                 pfrom->id,
                 tx.GetHash().ToString(),
                 mempool.size(), mempool.DynamicMemoryUsage() / 1000);
-
-            // Recursively process any orphan transactions that depended on this one
-            std::set<NodeId> setMisbehaving;
-            while (!vWorkQueue.empty()) {
-                auto itByPrev = mapOrphanTransactionsByPrev.find(vWorkQueue.front());
-                vWorkQueue.pop_front();
-                if (itByPrev == mapOrphanTransactionsByPrev.end())
-                    continue;
-                for (auto mi = itByPrev->second.begin();
-                     mi != itByPrev->second.end();
-                     ++mi)
-                {
-                    const CTransactionRef& porphanTx = (*mi)->second.tx;
-                    const CTransaction& orphanTx = *porphanTx;
-                    const uint256& orphanHash = orphanTx.GetHash();
-                    NodeId fromPeer = (*mi)->second.fromPeer;
-                    bool fMissingInputs2 = false;
-                    // Use a dummy CValidationState so someone can't setup nodes to counter-DoS based on orphan
-                    // resolution (that is, feeding people an invalid transaction based on LegitTxX in order to get
-                    // anyone relaying LegitTxX banned)
-                    CValidationState stateDummy;
-                    CValidationState stateDummyDandelion;
-
-
-                    if (setMisbehaving.count(fromPeer))
-                        continue;
-                    if (AcceptToMemoryPool(mempool, stateDummy, porphanTx, true, &fMissingInputs2, &lRemovedTxn, false, 0, true)) {
-                        LogPrint("mempool", "   accepted orphan tx %s\n", orphanHash.ToString());
-
-                        // Changes to mempool should also be made to Dandelion stempool
-                        AcceptToMemoryPool(
-                            txpools.getStemTxPool(),
-                            stateDummyDandelion,
-                            porphanTx,
-                            true, /* fLimitFree */
-                            &fMissingInputs2,  /* pfMissingInputs */
-                            nullptr,
-                            false, /* fOverrideMempoolLimit */
-                            0, /* nAbsurdFee */
-                            true, /* isCheckWalletTransaction */
-                            false /* markFiroSpendTransactionSerial */
-                        );
-
-                        connman.RelayTransaction(orphanTx);
-                        for (unsigned int i = 0; i < orphanTx.vout.size(); i++) {
-                            vWorkQueue.emplace_back(orphanHash, i);
-                        }
-                        vEraseQueue.push_back(orphanHash);
-                    }
-                    else if (!fMissingInputs2)
-                    {
-                        int nDos = 0;
-                        if (stateDummy.IsInvalid(nDos) && nDos > 0)
-                        {
-                            // Punish peer that gave us an invalid orphan tx
-                            Misbehaving(fromPeer, nDos);
-                            setMisbehaving.insert(fromPeer);
-                            LogPrint("mempool", "   invalid orphan tx %s\n", orphanHash.ToString());
-                        }
-                        // Has inputs but not accepted to mempool
-                        // Probably non-standard or insufficient fee/priority
-                        LogPrint("mempool", "   removed orphan tx %s\n", orphanHash.ToString());
-                        vEraseQueue.push_back(orphanHash);
-                        if (!orphanTx.HasWitness() && !stateDummy.CorruptionPossible()) {
-                            // Do not use rejection cache for witness transactions or
-                            // witness-stripped transactions, as they can have been malleated.
-                            // See https://github.com/bitcoin/bitcoin/issues/8279 for details.
-                            assert(recentRejects);
-                            recentRejects->insert(orphanHash);
-                        }
-                    }
-                    mempool.check(pcoinsTip);
-                }
-            }
-
-            BOOST_FOREACH(uint256 hash, vEraseQueue)
-                EraseOrphanTx(hash);
         }
         else if (fMissingInputs)
         {
@@ -3245,8 +3223,25 @@ bool ProcessMessages(CNode* pfrom, CConnman& connman, const std::atomic<bool>& i
     if (!pfrom->vRecvGetData.empty())
         ProcessGetData(pfrom, chainparams.GetConsensus(), connman, interruptMsgProc);
 
-    if (pfrom->fDisconnect)
+    if (pfrom->fDisconnect || interruptMsgProc)
         return false;
+
+    // Even a missing-input check can verify privacy proofs. Yield after one attempt.
+    {
+        TRY_LOCK(cs_main, lockMain);
+        if (lockMain) {
+            auto* state = State(pfrom->GetId());
+            if (state && !state->orphan_work_set.empty()) {
+                try {
+                    ProcessOrphanTx(*pfrom, connman, state->orphan_work_set);
+                } catch (...) {
+                    PrintExceptionContinue(std::current_exception(), "ProcessOrphanTx()");
+                }
+                if (SendRejectsAndCheckIfBanned(pfrom, connman)) return false;
+                if (!state->orphan_work_set.empty()) return true;
+            }
+        }
+    }
 
     // this maintains the order of responses
     if (!pfrom->vRecvGetData.empty()) return true;
