@@ -110,12 +110,17 @@ void CInstantSendDb::CleanupLegacyLocks(int tipHeight)
             const auto actual = ::SerializeHash(lock);
             if (actual != indexed) disputed = true;
             if (actual != hash) continue;
+            winner = lock;
             if (!disputed || verified(lock)) {
                 keep = hash;
-                winner = lock;
                 break;
             }
         }
+
+        // Without a recovered signature we can't tell the copies apart once the signing quorum has rotated out.
+        // They all lock the same TX, so leave them alone instead of dropping its lock.
+        if (keep.IsNull() && !winner.txid.IsNull() &&
+            !recoveredSigs.HasRecoveredSigForId(type, winner.GetRequestId())) continue;
 
         // If no copy verifies, allow a fresh lock to be requested.
         CDBBatch batch(db);
@@ -952,6 +957,14 @@ std::unordered_set<uint256> CInstantSendManager::ProcessPendingInstantSendLocks(
     for (const auto& [hash, entry] : pend) {
         const auto& [nodeId, islock] = entry;
         const auto id = islock.GetRequestId();
+        // The quorum that signed a delayed lock may have rotated out. The exact signature we already verified is enough.
+        CRecoveredSig recovered;
+        if (quorumSigningManager->GetRecoveredSigForId(llmqType, id, recovered) &&
+            recovered.msgHash == islock.txid && recovered.sig == islock.sig) {
+            ProcessInstantSendLock(nodeId, hash, islock);
+            continue;
+        }
+
         auto quorum = quorumSigningManager->SelectQuorumForSigning(llmqType, signHeight, id);
         if (!quorum) {
             // Retry on rotation, but don't punish a peer for missing local quorum data.
