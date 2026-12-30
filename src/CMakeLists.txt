@@ -215,6 +215,7 @@ add_library(bitcoin_common STATIC EXCLUDE_FROM_ALL
   ${CMAKE_CURRENT_SOURCE_DIR}/keystore.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/libspark/bech32.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/merkleblock.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/mldsa/mldsa65.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/netaddress.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/netbase.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/policy/policy.cpp
@@ -242,6 +243,7 @@ target_link_libraries(bitcoin_common
     $<$<BOOL:${WIN32}>:windows_system>
   PRIVATE
     warn_interface
+    ${MLDSA_LIBRARY}
 )
 
 apply_wrapped_exception_flags(bitcoin_common)

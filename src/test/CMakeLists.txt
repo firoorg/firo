@@ -11,6 +11,7 @@ target_link_libraries(progpow_test_miner PRIVATE core_interface bitcoin_util eth
 generate_header_from_json(data/base58_encode_decode.json)
 generate_header_from_json(data/base58_keys_invalid.json)
 generate_header_from_json(data/base58_keys_valid.json)
+generate_header_from_json(data/mldsa65_acvp.json)
 generate_header_from_json(data/script_tests.json)
 generate_header_from_json(data/sighash.json)
 generate_header_from_json(data/tx_invalid.json)
@@ -22,6 +23,7 @@ add_executable(test_firo
   ${CMAKE_CURRENT_BINARY_DIR}/data/base58_encode_decode.json.h
   ${CMAKE_CURRENT_BINARY_DIR}/data/base58_keys_invalid.json.h
   ${CMAKE_CURRENT_BINARY_DIR}/data/base58_keys_valid.json.h
+  ${CMAKE_CURRENT_BINARY_DIR}/data/mldsa65_acvp.json.h
   ${CMAKE_CURRENT_BINARY_DIR}/data/script_tests.json.h
   ${CMAKE_CURRENT_BINARY_DIR}/data/sighash.json.h
   ${CMAKE_CURRENT_BINARY_DIR}/data/tx_invalid.json.h
@@ -62,6 +64,7 @@ add_executable(test_firo
   ${CMAKE_CURRENT_SOURCE_DIR}/mbstring_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/mempool_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/merkle_tests.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/mldsa_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/mtp_halving_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/mtp_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/mtp_trans_tests.cpp

@@ -32,3 +32,4 @@ add_spark_fuzz_target(
   fuzz_spark_spend_v2_parser
   ../../fuzz/libspark/spend_transaction_v2_payload_fuzz.cpp
 )
+add_spark_fuzz_target(fuzz_mldsa65 mldsa.cpp)
