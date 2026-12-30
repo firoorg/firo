@@ -76,6 +76,8 @@ target_link_libraries(bitcoin_util
     warn_interface
     bitcoin_clientversion
     bitcoin_crypto
+    Boost::filesystem
+    Boost::program_options
     Boost::thread
     Boost::chrono
     univalue
