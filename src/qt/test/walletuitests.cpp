@@ -471,6 +471,42 @@ void WalletUiTests::localizedRequestTypesKeepFilters()
     QCOMPARE(proxy.rowCount(), 2);
 }
 
+void WalletUiTests::startupDialogHidesSplash()
+{
+    const std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
+    const std::unique_ptr<const NetworkStyle> networkStyle(NetworkStyle::instantiate("regtest"));
+    BitcoinGUI gui(platformStyle.get(), networkStyle.get());
+    auto* splash = new SplashScreen(networkStyle.get());
+    const auto cleanup = qScopeGuard([splash] {
+        splash->slotFinish(nullptr);
+        QCoreApplication::sendPostedEvents(splash, QEvent::DeferredDelete);
+    });
+    splash->setAttribute(Qt::WA_DontShowOnScreen);
+    splash->show();
+
+    bool visibleDuringDialog = true;
+    QTimer::singleShot(0, &gui, [&] {
+        visibleDuringDialog = splash->isVisible();
+        QApplication::activeModalWidget()->close();
+    });
+    gui.message("", "message", CClientUIInterface::MSG_ERROR);
+    QVERIFY(!visibleDuringDialog);
+    QVERIFY(splash->isVisible());
+
+    // Startup can finish while the dialog is open
+    QPointer<SplashScreen> finished(new SplashScreen(networkStyle.get()));
+    splash->hide();
+    finished->setAttribute(Qt::WA_DontShowOnScreen);
+    finished->show();
+    QTimer::singleShot(0, &gui, [&] {
+        finished->slotFinish(nullptr);
+        QCoreApplication::sendPostedEvents(finished, QEvent::DeferredDelete);
+        QApplication::activeModalWidget()->close();
+    });
+    gui.message("", "message", CClientUIInterface::MSG_ERROR);
+    QVERIFY(finished.isNull());
+}
+
 void WalletUiTests::splashMessageDoesNotProcessEvents()
 {
     class TestSplashScreen : public SplashScreen
