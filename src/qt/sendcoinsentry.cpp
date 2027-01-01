@@ -294,7 +294,8 @@ void SendCoinsEntry::on_payTo_textChanged(const QString &address)
     ui->messageTextLabel->setVisible(isSparkAddress);
 
     updateSparkNameResolution();
-    Q_EMIT payToChanged();
+    if (!applyingRecipient) // setValue() refreshes when it is done
+        Q_EMIT payToChanged();
 }
 
 void SendCoinsEntry::updateSparkNameResolution()

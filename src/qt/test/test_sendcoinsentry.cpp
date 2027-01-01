@@ -118,6 +118,22 @@ void TestSendCoinsEntry::testPrivateModeUpdatesExistingEntries()
     QVERIFY(secondSubtractFee->isEnabled());
 }
 
+void TestSendCoinsEntry::testSetValueKeepsRecipient()
+{
+    const std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
+    SendCoinsEntry entry(platformStyle.get());
+    // The send page reads the entry again whenever the address changes
+    connect(&entry, &SendCoinsEntry::payToChanged, &entry, [&entry] { entry.getValue(); });
+
+    SendCoinsRecipient recipient;
+    recipient.address = "address";
+    recipient.label = "label";
+    recipient.amount = 125 * CENT;
+    entry.setValue(recipient);
+    QCOMPARE(entry.getValue().amount, recipient.amount);
+    QCOMPARE(entry.getValue().label, recipient.label);
+}
+
 void TestSendCoinsEntry::testSparkCoinControlSizeEstimate()
 {
     QCOMPARE(CoinControlDialog::estimateSparkTxBytes(1, 1, 0), 3'371U);
