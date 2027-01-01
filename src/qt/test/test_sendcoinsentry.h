@@ -14,7 +14,9 @@ private Q_SLOTS:
     void testTransactionCreationErrorDetails();
     void testMemoByteLimit();
     void testPrivateModeUpdatesExistingEntries();
+    void testSetValueKeepsRecipient();
     void testSparkCoinControlSizeEstimate();
+    void testSparkMintSizeEstimate();
     void testBlockHeightCacheIgnoresHeaders();
 };
 

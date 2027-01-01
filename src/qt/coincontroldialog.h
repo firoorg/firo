@@ -71,6 +71,12 @@ public:
         size_t transparentOutputs,
         bool versionedSpend = false);
 
+    /** Serialized size of a Spark mint output, without the value proof in a transaction's first mint */
+    static constexpr size_t SPARK_MINT_OUTPUT_BYTES = 254;
+    static constexpr size_t SPARK_MINT_PROOF_BYTES = 68;
+    /** Bytes that minting to Spark adds to the estimate for a transaction with regular outputs */
+    static unsigned int extraSparkMintBytes(size_t privateOutputs, size_t transactions);
+
     static QList<PayAmount> payAmounts;
     static CCoinControl *coinControl;
     static bool fSubtractFeeFromAmount;

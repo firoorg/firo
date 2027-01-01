@@ -118,6 +118,22 @@ void TestSendCoinsEntry::testPrivateModeUpdatesExistingEntries()
     QVERIFY(secondSubtractFee->isEnabled());
 }
 
+void TestSendCoinsEntry::testSetValueKeepsRecipient()
+{
+    const std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
+    SendCoinsEntry entry(platformStyle.get());
+    // The send page reads the entry again whenever the address changes
+    connect(&entry, &SendCoinsEntry::payToChanged, &entry, [&entry] { entry.getValue(); });
+
+    SendCoinsRecipient recipient;
+    recipient.address = "address";
+    recipient.label = "label";
+    recipient.amount = 125 * CENT;
+    entry.setValue(recipient);
+    QCOMPARE(entry.getValue().amount, recipient.amount);
+    QCOMPARE(entry.getValue().label, recipient.label);
+}
+
 void TestSendCoinsEntry::testSparkCoinControlSizeEstimate()
 {
     QCOMPARE(CoinControlDialog::estimateSparkTxBytes(1, 1, 0), 3'371U);
@@ -132,6 +148,35 @@ void TestSendCoinsEntry::testSparkCoinControlSizeEstimate()
             std::numeric_limits<size_t>::max(),
             true),
         std::numeric_limits<unsigned int>::max());
+}
+
+void TestSendCoinsEntry::testSparkMintSizeEstimate()
+{
+    const spark::Params* params = spark::Params::get_default();
+    const spark::SpendKey spendKey(params);
+    const spark::FullViewKey fullViewKey(spendKey);
+    const spark::IncomingViewKey incomingViewKey(fullViewKey);
+
+    for (size_t mints = 1; mints <= 3; ++mints) {
+        spark::MintedCoinData data;
+        data.address = spark::Address(incomingViewKey, 1);
+        data.v = COIN;
+        data.memo = "memo";
+
+        size_t bytes = 0;
+        for (const CRecipient& recipient : CSparkWallet::CreateSparkMintRecipients(
+                 std::vector<spark::MintedCoinData>(mints, data), {}, false)) {
+            bytes += GetSerializeSize(
+                CTxOut(recipient.nAmount, recipient.scriptPubKey), SER_NETWORK, PROTOCOL_VERSION);
+        }
+        QCOMPARE(CoinControlDialog::extraSparkMintBytes(mints, 1) + mints * 34, bytes);
+    }
+
+    // Two transactions: one more mint, a second proof and a second empty transaction
+    QCOMPARE(
+        CoinControlDialog::extraSparkMintBytes(1, 2) - CoinControlDialog::extraSparkMintBytes(1, 1),
+        CoinControlDialog::SPARK_MINT_OUTPUT_BYTES + CoinControlDialog::SPARK_MINT_PROOF_BYTES + 10);
+    QCOMPARE(CoinControlDialog::extraSparkMintBytes(0, 2), 0U);
 }
 
 void TestSendCoinsEntry::testBlockHeightCacheIgnoresHeaders()

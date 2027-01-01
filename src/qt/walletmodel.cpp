@@ -1381,14 +1381,15 @@ WalletModel::SendCoinsReturn WalletModel::prepareMintSparkTransaction(std::vecto
             tx.reassignAmounts(changePos);
         }
         
+        // Check this first: when the fee doesn't fit, only a part of the amount was minted
+        if (!fSubtractFeeFromAmount && (total + nFeeRequired) > nBalance) {
+            return SendCoinsReturn(AmountWithFeeExceedsBalance);
+        }
+
         if (!fCreated) {
             return SendCoinsReturn(TransactionCreationFailed, QString::fromStdString(strFailReason));
         }
 
-        if (!fSubtractFeeFromAmount && (total + nFeeRequired) > nBalance) {
-            return SendCoinsReturn(AmountWithFeeExceedsBalance);
-        }
-        
         if (nFeeRequired > maxTxFee) {
             return AbsurdFee;
         }
