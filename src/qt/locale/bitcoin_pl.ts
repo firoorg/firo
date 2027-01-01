@@ -2034,7 +2034,7 @@ Outpoint zabezpieczenia: %13</translation>
     </message>
     <message>
         <source>&amp;Reindex Spark wallet data</source>
-        <translation>&amp;Ponownie zindeksuj dane portfela Spark</translation>
+        <translation>Po&amp;nownie zindeksuj dane portfela Spark</translation>
     </message>
     <message>
         <source>Spark</source>
@@ -2062,7 +2062,7 @@ Outpoint zabezpieczenia: %13</translation>
     </message>
     <message>
         <source>Show Spark &amp;privacy controls</source>
-        <translation>Pokaż ustawienia &amp;prywatności Spark</translation>
+        <translation>Pokaż &amp;ustawienia prywatności Spark</translation>
     </message>
     <message>
         <source>&amp;Network</source>
@@ -6935,6 +6935,70 @@ Surowe dane: %1</translation>
     <message>
         <source>Zerocoin-&gt;Sigma remint</source>
         <translation>Remint Zerocoin-&gt;Sigma</translation>
+    </message>
+    <message>
+        <source>Batch verifying Spark Proofs...</source>
+        <translation>Wsadowa weryfikacja dowodów Spark...</translation>
+    </message>
+    <message>
+        <source>Threshold for disconnecting and discouraging misbehaving peers (default: %u)</source>
+        <translation>Próg rozłączania i zniechęcania niewłaściwie zachowujących się węzłów (domyślnie: %u)</translation>
+    </message>
+    <message>
+        <source>Default duration (in seconds) of manually configured bans (default: %u)</source>
+        <translation>Domyślny czas trwania (w sekundach) ręcznie ustawionych blokad (domyślnie: %u)</translation>
+    </message>
+    <message>
+        <source>Transaction is too large (size limit: 250Kb). Select fewer inputs. If many inputs belong to one transparent address, use File &gt; Consolidate outputs in the GUI or the consolidateaddress RPC, then retry after confirmation.</source>
+        <translation>Transakcja jest zbyt duża (limit rozmiaru: 250Kb). Wybierz mniej wejść. Jeśli wiele wejść należy do jednego adresu transparentnego, użyj polecenia Plik &gt; Scal wyjścia w interfejsie graficznym lub wywołania RPC consolidateaddress i po potwierdzeniu spróbuj ponownie.</translation>
+    </message>
+    <message>
+        <source>There are fewer than two eligible outputs at this address.</source>
+        <translation>Na tym adresie są mniej niż dwa kwalifikujące się wyjścia.</translation>
+    </message>
+    <message>
+        <source>Too few outputs fit within the transaction limits.</source>
+        <translation>W limitach transakcji mieści się zbyt mało wyjść.</translation>
+    </message>
+    <message>
+        <source>Unable to create a same-address consolidation transaction.</source>
+        <translation>Nie można utworzyć transakcji scalającej na ten sam adres.</translation>
+    </message>
+    <message>
+        <source>Invalid amount for -%s=&lt;amount&gt;: &apos;%s&apos;</source>
+        <translation>Nieprawidłowa kwota dla -%s=&lt;amount&gt;: &apos;%s&apos;</translation>
+    </message>
+    <message>
+        <source>%s is set very high!</source>
+        <translation>Ustawiono bardzo wysoką wartość %s!</translation>
+    </message>
+    <message>
+        <source>-maxtxfee is set very high! Fees this large could be paid on a single transaction.</source>
+        <translation>Ustawiono bardzo wysoką wartość -maxtxfee! Tak wysoka opłata może zostać pobrana za jedną transakcję.</translation>
+    </message>
+    <message>
+        <source>Spark mint amount out of range</source>
+        <translation>Kwota mintu Spark jest poza zakresem</translation>
+    </message>
+    <message>
+        <source>Spark mint fee out of range</source>
+        <translation>Opłata za mint Spark jest poza zakresem</translation>
+    </message>
+    <message>
+        <source>Warning: incorrect parameter -walletbackupsdir, path must exist! Using default path.</source>
+        <translation>Ostrzeżenie: nieprawidłowy parametr -walletbackupsdir, ścieżka musi istnieć! Używana jest ścieżka domyślna.</translation>
+    </message>
+    <message>
+        <source>This is the transaction fee you may pay when fee estimates are not available.</source>
+        <translation>To opłata transakcyjna, którą możesz zapłacić, gdy oszacowanie opłaty nie jest dostępne.</translation>
+    </message>
+    <message>
+        <source>This is the transaction fee you will pay if you send a transaction.</source>
+        <translation>To opłata transakcyjna, którą zapłacisz, jeśli wyślesz transakcję.</translation>
+    </message>
+    <message>
+        <source>Failed to create backup %s!</source>
+        <translation>Nie udało się utworzyć kopii zapasowej %s!</translation>
     </message>
 </context>
 </TS>
