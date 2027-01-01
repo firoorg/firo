@@ -4,11 +4,14 @@
 
 #include "base58.h"
 #include "authhelper.h"
+#include "sync.h"
 #include "wallet.h"
 #include "validation.h"
 
 struct AuthorizationHelper::Impl
 {
+    // Key export RPCs share the code store and random generator across RPC threads.
+    CCriticalSection cs;
     using rnd_type = size_t;
     using code_type = std::string;
     Impl()
@@ -92,12 +95,14 @@ AuthorizationHelper::~AuthorizationHelper()
 
 bool AuthorizationHelper::authorize(std::string const & function_name, std::string const & auth_code)
 {
+    LOCK(pImpl.cs);
     return pImpl.authorize(function_name, auth_code);
 }
 
 
 std::string AuthorizationHelper::generateAuthorizationCode(std::string const & function_name)
 {
+    LOCK(pImpl.cs);
     return pImpl.generateAuthorizationCode(function_name);
 }
 
