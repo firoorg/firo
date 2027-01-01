@@ -11,7 +11,7 @@ BUILD_DIR="${CLAUDE_BUILD_DIR:-${PROJECT_DIR}/build}"
 BLS_PREFIX="${CLAUDE_PREFIX_DIR:-/usr/local}"
 HOOK_STATE_DIR="${CLAUDE_HOOK_STATE_DIR:-${BLS_PREFIX}/share/firo-cloud-session-start}"
 BUILD_STAMP_FILE="${BUILD_DIR}/.build_stamp"
-BLS_STAMP_FILE="${HOOK_STATE_DIR}/bls-dash.stamp"
+BLS_STAMP_FILE="${HOOK_STATE_DIR}/blst.stamp"
 LIBBACKTRACE_STAMP_FILE="${HOOK_STATE_DIR}/libbacktrace.stamp"
 LIBTOR_STAMP_FILE="${HOOK_STATE_DIR}/libtor.stamp"
 PATH_EXPORT_LINE="export PATH=\"${BUILD_DIR}/bin:\$PATH\""
@@ -23,10 +23,9 @@ REQUIRED_BUILD_BINS=(
   test_firo
 )
 
-BLS_VERSION="1.1.0"
-BLS_SHA256="276c8573104e5f18bb5b9fd3ffd49585dda5ba5f6de2de74759dda8ca5a9deac"
-RELIC_COMMIT="3a23142be0a5510a3aa93cd6c76fc59d3fc732a5"
-RELIC_SHA256="ddad83b1406985a1e4703bd03bdbab89453aa700c0c99567cf8de51c205e5dde"
+# Pin to the same commit and hash used by depends/packages/blst.mk
+BLST_COMMIT="a5fd18802be81996c80726573a88fff303d9940d"
+BLST_SHA256="c85405a21a87d2648c26634bd6e6291b627fdf9a6f377dd885b1516db5a5f285"
 
 # Pin to the same commit and hash used by depends/packages/backtrace.mk
 LIBBACKTRACE_COMMIT="b9e40069c0b47a722286b94eb5231f7f05c08713"
@@ -113,10 +112,8 @@ bls_stamp_content()
 {
   cat <<EOF
 schema=1
-bls_version=${BLS_VERSION}
-bls_sha256=${BLS_SHA256}
-relic_commit=${RELIC_COMMIT}
-relic_sha256=${RELIC_SHA256}
+blst_commit=${BLST_COMMIT}
+blst_sha256=${BLST_SHA256}
 EOF
 }
 
@@ -158,7 +155,7 @@ LIBTOR_STAMP_CONTENT="$(libtor_stamp_content)"
 BUILD_STAMP_CONTENT="$(build_stamp_content)"
 
 # Skip only when dependencies and build outputs match the current workspace state.
-if [ -f "${BLS_PREFIX}/lib/libbls-dash.a" ] \
+if [ -f "${BLS_PREFIX}/lib/libblst.a" ] \
   && stamp_matches "${BLS_STAMP_FILE}" "${BLS_STAMP_CONTENT}" \
   && [ -f "${BLS_PREFIX}/lib/libbacktrace.a" ] \
   && stamp_matches "${LIBBACKTRACE_STAMP_FILE}" "${LIBBACKTRACE_STAMP_CONTENT}" \
@@ -229,56 +226,29 @@ if [ ${#MISSING[@]} -gt 0 ]; then
 fi
 
 ########################################
-# 3. Build bls-dash from source
-#    (github.com is accessible via proxy)
+# 3. Build blst from source
+#    (github.com is accessible via proxy),
+#    as depends/packages/blst.mk does
 ########################################
-if [ ! -f "${BLS_PREFIX}/lib/libbls-dash.a" ] \
+if [ ! -f "${BLS_PREFIX}/lib/libblst.a" ] \
   || ! stamp_matches "${BLS_STAMP_FILE}" "${BLS_STAMP_CONTENT}"; then
   WORK_DIR=$(mktemp -d)
 
-  curl -sL "https://github.com/dashpay/bls-signatures/archive/${BLS_VERSION}.tar.gz" \
-    -o "${WORK_DIR}/bls.tar.gz"
-  curl -sL "https://github.com/relic-toolkit/relic/archive/${RELIC_COMMIT}.tar.gz" \
-    -o "${WORK_DIR}/relic.tar.gz"
+  curl -sL "https://github.com/dashpay/blst/archive/${BLST_COMMIT}.tar.gz" \
+    -o "${WORK_DIR}/blst.tar.gz"
+  echo "${BLST_SHA256}  ${WORK_DIR}/blst.tar.gz" | sha256sum -c - || \
+    { echo "ERROR: blst tarball SHA256 mismatch"; rm -rf "${WORK_DIR}"; exit 1; }
+  mkdir -p "${WORK_DIR}/blst"
+  tar -xzf "${WORK_DIR}/blst.tar.gz" -C "${WORK_DIR}/blst" --strip-components=1
 
-  # Verify downloaded tarballs against known hashes
-  echo "${BLS_SHA256}  ${WORK_DIR}/bls.tar.gz" | sha256sum -c - || \
-    { echo "ERROR: bls-signatures tarball SHA256 mismatch"; rm -rf "${WORK_DIR}"; exit 1; }
-  echo "${RELIC_SHA256}  ${WORK_DIR}/relic.tar.gz" | sha256sum -c - || \
-    { echo "ERROR: relic tarball SHA256 mismatch"; rm -rf "${WORK_DIR}"; exit 1; }
-
-  mkdir -p "${WORK_DIR}/bls-signatures"
-  tar -xzf "${WORK_DIR}/bls.tar.gz" -C "${WORK_DIR}/bls-signatures" --strip-components=1
-
-  # Apply Firo's patches first (before URL substitution)
-  cd "${WORK_DIR}/bls-signatures"
-  if [ -f "${PROJECT_DIR}/depends/patches/bls-dash/bls-signatures.patch" ]; then
-    patch -p1 < "${PROJECT_DIR}/depends/patches/bls-dash/bls-signatures.patch"
-  fi
-
-  # Point CMake at local relic tarball instead of git
-  sed -i "s|GIT_REPOSITORY https://github.com/relic-toolkit/relic.git|URL \"${WORK_DIR}/relic.tar.gz\"|" \
-    src/CMakeLists.txt
-  sed -i "s|GIT_TAG.*RELIC_GIT_TAG.*|URL_HASH SHA256=${RELIC_SHA256}|" \
-    src/CMakeLists.txt
-
-  # Build with Unix Makefiles (Ninja has globbing issues with the combined archive step)
-  cmake -G "Unix Makefiles" \
-    -DCMAKE_INSTALL_PREFIX="${BLS_PREFIX}" \
-    -DCMAKE_PREFIX_PATH="${BLS_PREFIX}" \
-    -DSTLIB=ON -DSHLIB=OFF -DSTBIN=ON \
-    -DBUILD_BLS_PYTHON_BINDINGS=0 \
-    -DBUILD_BLS_TESTS=0 \
-    -DBUILD_BLS_BENCHMARKS=0 \
-    -DOPSYS=LINUX -DCMAKE_SYSTEM_NAME=Linux \
-    -DWSIZE=64 \
-    "-DCMAKE_C_FLAGS=-UBLSALLOC_SODIUM" \
-    "-DCMAKE_CXX_FLAGS=-UBLSALLOC_SODIUM" \
-    -S"${WORK_DIR}/bls-signatures" -B"${WORK_DIR}/bls-build"
-
-  make -C "${WORK_DIR}/bls-build" -j"$(nproc)"
-  sudo cmake --install "${WORK_DIR}/bls-build"
-  sudo ldconfig
+  cd "${WORK_DIR}/blst"
+  BLST_FLAGS=(-O2 -fPIC -fno-builtin -D__BLST_PORTABLE__)
+  gcc "${BLST_FLAGS[@]}" -c src/server.c -o server.o
+  gcc "${BLST_FLAGS[@]}" -c build/assembly.S -o assembly.o
+  ar rcs libblst.a server.o assembly.o
+  sudo install -d "${BLS_PREFIX}/lib" "${BLS_PREFIX}/include"
+  sudo install -m 644 libblst.a "${BLS_PREFIX}/lib/libblst.a"
+  sudo install -m 644 bindings/blst.h bindings/blst_aux.h "${BLS_PREFIX}/include/"
   write_stamp "${BLS_STAMP_FILE}" "${BLS_STAMP_CONTENT}"
 
   rm -rf "${WORK_DIR}"

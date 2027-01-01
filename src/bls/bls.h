@@ -7,27 +7,11 @@
 
 #include <hash.h>
 #include <serialize.h>
+#include <support/allocators/secure.h>
 #include <uint256.h>
 #include <utilstrencodings.h>
 
-// bls-signatures uses relic, which may define DEBUG and ERROR, which leads to many warnings in some build setups
-#undef ERROR
-#undef DEBUG
-#ifdef __APPLE__
-// macOS <mach/error.h> defines err_get_code as a macro which conflicts with relic's function declaration
-#undef err_get_code
-#endif
-#include <bls-dash/bls.hpp>
-#include <bls-dash/privatekey.hpp>
-#include <bls-dash/elements.hpp>
-#include <bls-dash/schemes.hpp>
-#include <bls-dash/threshold.hpp>
-#undef DOUBLE
-// relic's generic configuration macros collide with BCLog category names.
-// They are only needed while parsing relic headers and must not leak into
-// Firo translation units.
-#undef BENCH
-#undef RAND
+#include <blst.h>
 
 #include <array>
 #include <mutex>
@@ -40,6 +24,23 @@ static const bool fLegacyDefault{true};
 #define BLS_CURVE_SECKEY_SIZE 32
 #define BLS_CURVE_PUBKEY_SIZE 48
 #define BLS_CURVE_SIG_SIZE 96
+
+//! The number a secret key is, in locked memory that is wiped when it is released. Empty if the key was never set.
+using CBLSSecretScalar = std::vector<blst_scalar, secure_allocator<blst_scalar>>;
+
+inline bool operator==(const blst_scalar& a, const blst_scalar& b) { return memcmp(a.b, b.b, sizeof(a.b)) == 0; }
+inline bool operator==(const blst_p1& a, const blst_p1& b) { return blst_p1_is_equal(&a, &b); }
+inline bool operator==(const blst_p2& a, const blst_p2& b) { return blst_p2_is_equal(&a, &b); }
+
+//! What the CBLS* objects hold, from and to bytes of the size of the object. False if the bytes are no encoding.
+bool BLSDecode(uint256& out, const uint8_t* bytes, bool fLegacy);
+bool BLSDecode(CBLSSecretScalar& out, const uint8_t* bytes, bool fLegacy);
+bool BLSDecode(blst_p1& out, const uint8_t* bytes, bool fLegacy);
+bool BLSDecode(blst_p2& out, const uint8_t* bytes, bool fLegacy);
+void BLSEncode(uint8_t* bytes, const uint256& in, bool fLegacy);
+void BLSEncode(uint8_t* bytes, const CBLSSecretScalar& in, bool fLegacy);
+void BLSEncode(uint8_t* bytes, const blst_p1& in, bool fLegacy);
+void BLSEncode(uint8_t* bytes, const blst_p2& in, bool fLegacy);
 
 class CBLSSignature;
 class CBLSPublicKey;
@@ -54,7 +55,7 @@ class CBLSWrapper
     bool fLegacy{fLegacyDefault};
 
 protected:
-    ImplType impl;
+    ImplType impl{};
     bool fValid{false};
     mutable uint256 cachedHash;
 
@@ -117,23 +118,21 @@ public:
 
         if (std::all_of(vecBytes.begin(), vecBytes.end(), [](uint8_t c) { return c == 0; })) {
             Reset();
+        } else if (BLSDecode(impl, vecBytes.data(), fLegacy)) {
+            fValid = true;
         } else {
-            try {
-                impl = ImplType::FromBytes(bls::Bytes(vecBytes), fLegacy);
-                fValid = true;
-            } catch (...) {
-                Reset();
-            }
+            Reset();
         }
         cachedHash.SetNull();
     }
 
     std::vector<uint8_t> ToByteVector() const
     {
-        if (!fValid) {
-            return std::vector<uint8_t>(SerSize, 0);
+        std::vector<uint8_t> vecBytes(SerSize, 0);
+        if (fValid) {
+            BLSEncode(vecBytes.data(), impl, fLegacy);
         }
-        return impl.Serialize(fLegacy);
+        return vecBytes;
     }
 
     const uint256& GetHash() const
@@ -202,26 +201,7 @@ public:
     virtual ~CBLSWrapper() = default;
 };
 
-struct CBLSIdImplicit : public uint256
-{
-    CBLSIdImplicit() {}
-    CBLSIdImplicit(const uint256& id)
-    {
-        memcpy(begin(), id.begin(), sizeof(uint256));
-    }
-    static CBLSIdImplicit FromBytes(const uint8_t* buffer, const bool fLegacy = false)
-    {
-        CBLSIdImplicit instance;
-        memcpy(instance.begin(), buffer, sizeof(CBLSIdImplicit));
-        return instance;
-    }
-    std::vector<uint8_t> Serialize(const bool fLegacy = false) const
-    {
-        return {begin(), end()};
-    }
-};
-
-class CBLSId : public CBLSWrapper<CBLSIdImplicit, BLS_CURVE_ID_SIZE, CBLSId>
+class CBLSId : public CBLSWrapper<uint256, BLS_CURVE_ID_SIZE, CBLSId>
 {
 public:
     using CBLSWrapper::operator=;
@@ -233,7 +213,7 @@ public:
     CBLSId(const uint256& nHash);
 };
 
-class CBLSSecretKey : public CBLSWrapper<bls::PrivateKey, BLS_CURVE_SECKEY_SIZE, CBLSSecretKey>
+class CBLSSecretKey : public CBLSWrapper<CBLSSecretScalar, BLS_CURVE_SECKEY_SIZE, CBLSSecretKey>
 {
 public:
     using CBLSWrapper::operator==;
@@ -254,7 +234,7 @@ public:
     CBLSSignature Sign(const uint256& hash) const;
 };
 
-class CBLSPublicKey : public CBLSWrapper<bls::G1Element, BLS_CURVE_PUBKEY_SIZE, CBLSPublicKey>
+class CBLSPublicKey : public CBLSWrapper<blst_p1, BLS_CURVE_PUBKEY_SIZE, CBLSPublicKey>
 {
     friend class CBLSSecretKey;
     friend class CBLSSignature;
@@ -275,7 +255,7 @@ public:
 
 };
 
-class CBLSSignature : public CBLSWrapper<bls::G2Element, BLS_CURVE_SIG_SIZE, CBLSSignature>
+class CBLSSignature : public CBLSWrapper<blst_p2, BLS_CURVE_SIG_SIZE, CBLSSignature>
 {
     friend class CBLSSecretKey;
 
@@ -455,7 +435,5 @@ typedef std::shared_ptr<BLSVerificationVector> BLSVerificationVectorPtr;
 typedef std::shared_ptr<BLSPublicKeyVector> BLSPublicKeyVectorPtr;
 typedef std::shared_ptr<BLSSecretKeyVector> BLSSecretKeyVectorPtr;
 typedef std::shared_ptr<BLSSignatureVector> BLSSignatureVectorPtr;
-
-bool BLSInit();
 
 #endif // DASH_CRYPTO_BLS_H

@@ -147,6 +147,8 @@ add_library(bitcoin_consensus STATIC EXCLUDE_FROM_ALL
   ${CMAKE_CURRENT_SOURCE_DIR}/arith_uint256.h
   ${CMAKE_CURRENT_SOURCE_DIR}/bls/bls.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/bls/bls.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/bls/legacy.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/bls/legacy.h
   ${CMAKE_CURRENT_SOURCE_DIR}/consensus/merkle.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/consensus/merkle.h
   ${CMAKE_CURRENT_SOURCE_DIR}/consensus/params.h
@@ -185,7 +187,7 @@ target_link_libraries(bitcoin_consensus
     secp256k1
     leveldb
     univalue
-    ${BLS_DASH_LIBRARY}
+    ${BLST_LIBRARY}
   PUBLIC
     univalue
     OpenSSL::Crypto
