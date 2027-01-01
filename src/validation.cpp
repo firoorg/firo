@@ -96,7 +96,8 @@ bool AbortNode(CValidationState &state, const std::string& strMessage, const std
 CCriticalSection cs_main;
 
 BlockMap mapBlockIndex;
-PrevBlockMap mapPrevBlockIndex;
+/** Blocks which are not in the active chain, by the hash of their parent. GetBlockChildren() adds the one which is. */
+static std::unordered_multimap<uint256, CBlockIndex*, BlockHasher> mapInactiveBlocksByPrev;
 CChain chainActive;
 CBlockIndex *pindexBestHeader = NULL;
 CWaitableCriticalSection csBestBlock;
@@ -3375,6 +3376,40 @@ void PruneAndFlush() {
     FlushStateToDisk(state, FLUSH_STATE_NONE);
 }
 
+/** Start tracking a block which is not in the active chain, so that GetBlockChildren() finds it. */
+static void AddInactiveBlock(CBlockIndex* pindex)
+{
+    if (pindex->pprev)
+        mapInactiveBlocksByPrev.emplace(pindex->pprev->GetBlockHash(), pindex);
+}
+
+/** Stop tracking a block which became part of the active chain. */
+static void RemoveInactiveBlock(CBlockIndex* pindex)
+{
+    if (!pindex->pprev)
+        return;
+    auto range = mapInactiveBlocksByPrev.equal_range(pindex->pprev->GetBlockHash());
+    for (auto it = range.first; it != range.second; ++it) {
+        if (it->second == pindex) {
+            mapInactiveBlocksByPrev.erase(it);
+            return;
+        }
+    }
+}
+
+std::vector<CBlockIndex*> GetBlockChildren(const CBlockIndex* pindex)
+{
+    AssertLockHeld(cs_main);
+
+    std::vector<CBlockIndex*> children;
+    if (CBlockIndex* pindexNext = chainActive.Next(pindex))
+        children.push_back(pindexNext);
+    auto range = mapInactiveBlocksByPrev.equal_range(pindex->GetBlockHash());
+    for (auto it = range.first; it != range.second; ++it)
+        children.push_back(it->second);
+    return children;
+}
+
 /** Update chainActive and related internal data structures. */
 void static UpdateTip(CBlockIndex *pindexNew, const CChainParams &chainParams) {
     LogPrint("validation", "UpdateTip() pindexNew.nHeight=%d\n", pindexNew->nHeight);
@@ -3538,6 +3573,7 @@ bool static DisconnectTip(CValidationState& state, const CChainParams& chainpara
     }
     // Update chainActive and related variables.
     UpdateTip(pindexDelete->pprev, chainparams);
+    AddInactiveBlock(pindexDelete);
 
 #ifdef ENABLE_WALLET
     // Update mint/spend wallet. The rollback data is taken from the transactions of the
@@ -3658,6 +3694,7 @@ bool static ConnectTip(CValidationState& state, const CChainParams& chainparams,
 
     // Update chainActive & related variables.
     UpdateTip(pindexNew, chainparams);
+    RemoveInactiveBlock(pindexNew);
 
 #ifdef ENABLE_WALLET
     // Sync with Spark wallet
@@ -4206,10 +4243,8 @@ CBlockIndex* AddToBlockIndex(const CBlockHeader& block)
 
     setDirtyBlockIndex.insert(pindexNew);
 
-    // track prevBlockHash -> pindex (multimap)
-    if (pindexNew->pprev) {
-        mapPrevBlockIndex.emplace(pindexNew->pprev->GetBlockHash(), pindexNew);
-    }
+    // a new block is never in the active chain yet
+    AddInactiveBlock(pindexNew);
 
     return pindexNew;
 }
@@ -5205,11 +5240,6 @@ bool static LoadBlockIndexDB(const CChainParams& chainparams)
     {
         CBlockIndex* pindex = item.second;
         vSortedByHeight.push_back(std::make_pair(pindex->nHeight, pindex));
-
-        // build mapPrevBlockIndex
-        if (pindex->pprev) {
-            mapPrevBlockIndex.emplace(pindex->pprev->GetBlockHash(), pindex);
-        }
     }
     sort(vSortedByHeight.begin(), vSortedByHeight.end());
     BOOST_FOREACH(const PAIRTYPE(int, CBlockIndex*)& item, vSortedByHeight)
@@ -5305,9 +5335,17 @@ bool static LoadBlockIndexDB(const CChainParams& chainparams)
 
     // Load pointer to end of best chain
     BlockMap::iterator it = mapBlockIndex.find(pcoinsTip->GetBestBlock());
+    if (it != mapBlockIndex.end())
+        chainActive.SetTip(it->second);
+
+    // Build mapInactiveBlocksByPrev
+    for (const BlockMap::value_type& entry : mapBlockIndex) {
+        if (!chainActive.Contains(entry.second))
+            AddInactiveBlock(entry.second);
+    }
+
     if (it == mapBlockIndex.end())
         return true;
-    chainActive.SetTip(it->second);
 
     PruneBlockIndexCandidates();
 
@@ -5564,6 +5602,7 @@ void UnloadBlockIndex()
         delete entry.second;
     }
     mapBlockIndex.clear();
+    mapInactiveBlocksByPrev.clear();
     fHavePruned = false;
 }
 

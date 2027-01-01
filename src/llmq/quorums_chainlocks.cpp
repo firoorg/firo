@@ -512,14 +512,13 @@ void CChainLocksHandler::EnforceBestChainLock()
         // and invalidate each of them.
         while (pindex && !chainActive.Contains(pindex)) {
             // Invalidate all blocks that have the same prevBlockHash but are not equal to blockHash
-            auto itp = mapPrevBlockIndex.equal_range(pindex->pprev->GetBlockHash());
-            for (auto jt = itp.first; jt != itp.second; ++jt) {
-                if (jt->second == pindex) {
+            for (const CBlockIndex* pindexChild : GetBlockChildren(pindex->pprev)) {
+                if (pindexChild == pindex) {
                     continue;
                 }
                 LogPrintf("CChainLocksHandler::%s -- CLSIG (%s) invalidates block %s\n",
-                          __func__, clsig.ToString(), jt->second->GetBlockHash().ToString());
-                DoInvalidateBlock(jt->second, false);
+                          __func__, clsig.ToString(), pindexChild->GetBlockHash().ToString());
+                DoInvalidateBlock(pindexChild, false);
             }
 
             pindex = pindex->pprev;

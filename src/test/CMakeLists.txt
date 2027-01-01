@@ -38,6 +38,7 @@ add_executable(test_firo
   ${CMAKE_CURRENT_SOURCE_DIR}/bip47_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/bip47_serialization_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/blockencodings_tests.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/blockindex_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/bloom_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/bswap_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/checkqueue_tests.cpp
