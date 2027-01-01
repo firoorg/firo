@@ -113,7 +113,7 @@ testScripts = [
     # longest test should go first, to favor running tests in parallel
     # vv Tests less than 5m vv
     # 'p2p-fullblocktest.py',
-    # 'p2p-dandelion.py',
+    'p2p-dandelion.py',
     # 'bip68-112-113-p2p.py',
     # 'fundrawtransaction.py',
     # 'p2p-compactblocks.py',
