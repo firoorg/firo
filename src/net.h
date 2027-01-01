@@ -838,7 +838,8 @@ public:
 
     // inventory based relay
     CRollingBloomFilter filterInventoryKnown;
-    // Bounded bloom filter for Dandelion inventory known (same semantics as filterInventoryKnown)
+    // Bounded bloom filter for Dandelion inventory known (same semantics as filterInventoryKnown). It can be a lot smaller,
+    // as only stem transactions and the hash for the service discovery get into it.
     CRollingBloomFilter filterDandelionInventoryKnown;
     // Set of transaction ids we still have to announce.
     // They are sorted by the mempool before relay, so the order is not important.
