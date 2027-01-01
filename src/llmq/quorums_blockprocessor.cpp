@@ -131,10 +131,15 @@ bool CQuorumBlockProcessor::ProcessBlock(const CBlock& block, const CBlockIndex*
         return false;
     }
 
+    const bool fTrusted = Params().GetConsensus().IsTrustedHeight(pindex->nHeight);
+
     // The following checks make sure that there is always a (possibly null) commitment while in the mining phase
     // until the first non-null commitment has been mined. After the non-null commitment, no other commitments are
     // allowed, including null commitments.
     for (const auto& p : Params().GetConsensus().llmqs) {
+        if (fTrusted)
+            break;
+
         auto type = p.first;
 
         // does the currently processed block contain a (possibly null) commitment for the current session?
@@ -205,9 +210,9 @@ bool CQuorumBlockProcessor::ProcessCommitment(int nHeight, const uint256& blockH
     }
 
     auto quorumIndex = mapBlockIndex.at(qc.quorumHash);
-    auto members = CLLMQUtils::GetAllQuorumMembers(params.type, quorumIndex);
 
-    if (!qc.Verify(members, true)) {
+    if (!Params().GetConsensus().IsTrustedHeight(nHeight) &&
+            !qc.Verify(CLLMQUtils::GetAllQuorumMembers(params.type, quorumIndex), true)) {
         return state.DoS(100, false, REJECT_INVALID, "bad-qc-invalid");
     }
 

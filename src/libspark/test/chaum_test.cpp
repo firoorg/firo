@@ -100,124 +100,6 @@ BOOST_AUTO_TEST_CASE(serialization)
     }
 }
 
-BOOST_AUTO_TEST_CASE(completeness)
-{
-    GroupElement F, G, H, U;
-    F.randomize();
-    G.randomize();
-    H.randomize();
-    U.randomize();
-
-    const std::size_t n = 3;
-
-    Scalar mu;
-    mu.randomize();
-    std::vector<Scalar> x, y, z;
-    x.resize(n);
-    y.resize(n);
-    z.resize(n);
-    std::vector<GroupElement> S, T;
-    S.resize(n);
-    T.resize(n);
-    for (std::size_t i = 0; i < n; i++) {
-        x[i].randomize();
-        y[i].randomize();
-        z[i].randomize();
-
-        S[i] = F*x[i] + G*y[i] + H*z[i];
-        T[i] = (U + G*y[i].negate())*x[i].inverse();
-    }
-
-    ChaumProofV1 proof;
-
-    Chaum chaum(F, G, H, U);
-    chaum.prove_v1(mu, x, y, z, S, T, proof);
-
-    BOOST_CHECK(chaum.verify_v1(mu, S, T, proof));
-}
-
-BOOST_AUTO_TEST_CASE(bad_proofs)
-{
-    GroupElement F, G, H, U;
-    F.randomize();
-    G.randomize();
-    H.randomize();
-    U.randomize();
-
-    const std::size_t n = 3;
-
-    Scalar mu;
-    mu.randomize();
-    std::vector<Scalar> x, y, z;
-    x.resize(n);
-    y.resize(n);
-    z.resize(n);
-    std::vector<GroupElement> S, T;
-    S.resize(n);
-    T.resize(n);
-    for (std::size_t i = 0; i < n; i++) {
-        x[i].randomize();
-        y[i].randomize();
-        z[i].randomize();
-
-        S[i] = F*x[i] + G*y[i] + H*z[i];
-        T[i] = (U + G*y[i].negate())*x[i].inverse();
-    }
-
-    ChaumProofV1 proof;
-
-    Chaum chaum(F, G, H, U);
-    chaum.prove_v1(mu, x, y, z, S, T, proof);
-
-    // Bad mu
-    Scalar evil_mu;
-    evil_mu.randomize();
-    BOOST_CHECK(!(chaum.verify_v1(evil_mu, S, T, proof)));
-
-    // Bad S
-    for (std::size_t i = 0; i < n; i++) {
-        std::vector<GroupElement> evil_S(S);
-        evil_S[i].randomize();
-        BOOST_CHECK(!(chaum.verify_v1(mu, evil_S, T, proof)));
-    }
-
-    // Bad T
-    for (std::size_t i = 0; i < n; i++) {
-        std::vector<GroupElement> evil_T(T);
-        evil_T[i].randomize();
-        BOOST_CHECK(!(chaum.verify_v1(mu, S, evil_T, proof)));
-    }
-
-    // Bad A1
-    ChaumProofV1 evil_proof = proof;
-    evil_proof.A1.randomize();
-    BOOST_CHECK(!(chaum.verify_v1(mu, S, T, evil_proof)));
-
-    // Bad A2
-    for (std::size_t i = 0; i < n; i++) {
-        evil_proof = proof;
-        evil_proof.A2[i].randomize();
-        BOOST_CHECK(!(chaum.verify_v1(mu, S, T, evil_proof)));
-    }
-
-    // Bad t1
-    for (std::size_t i = 0; i < n; i++) {
-        evil_proof = proof;
-        evil_proof.t1[i].randomize();
-        BOOST_CHECK(!(chaum.verify_v1(mu, S, T, evil_proof)));
-    }
-
-    // Bad t2
-    evil_proof = proof;
-    evil_proof.t2.randomize();
-    BOOST_CHECK(!(chaum.verify_v1(mu, S, T, evil_proof)));
-
-    // Bad t3
-    evil_proof = proof;
-    evil_proof.t3.randomize();
-    BOOST_CHECK(!(chaum.verify_v1(mu, S, T, evil_proof)));
-}
-
 BOOST_AUTO_TEST_CASE(empty_input_vectors_rejected)
 {
     GroupElement F, G, H, U;
@@ -231,7 +113,7 @@ BOOST_AUTO_TEST_CASE(empty_input_vectors_rejected)
     std::vector<GroupElement> T;
     ChaumProofV1 proof;
     Chaum chaum(F, G, H, U);
-    BOOST_CHECK_THROW(chaum.verify_v1(mu, S, T, proof), std::invalid_argument);
+    BOOST_CHECK(!chaum.verify_single_input(mu, S, T, proof));
  }
 
 BOOST_AUTO_TEST_CASE(single_input_verifier_accepts_valid_and_rejects_modified_proofs)
@@ -512,11 +394,22 @@ BOOST_AUTO_TEST_CASE(v2_rejects_non_diagonal_aggregate_witness)
     BOOST_REQUIRE(forged.t1[0] != r[0] + cp[0]*s);
     BOOST_REQUIRE(forged.t1[1] != r[1] + cp[1]*s);
 
-    // The vulnerability is real: the deployed verifier accepts the forgery.
+    // The vulnerability is real: the forgery satisfies both equations of the
+    // removed aggregate V1 verifier.
     // BOOST_REQUIRE, not BOOST_CHECK -- if this ever stops holding, the V2
     // assertions below would pass vacuously against a proof that forges
     // nothing, and the test would silently lose all of its value.
-    BOOST_REQUIRE(chaum.verify_v1(mu, S, T, forged));
+    GroupElement left1 = forged.A1, left2 = U*cp_sum, right2 = G*forged.t2;
+    for (std::size_t i = 0; i < n; ++i) {
+        left1 += S[i]*cp[i];
+        left2 += forged.A2[i];
+        right2 += T[i]*forged.t1[i];
+    }
+    BOOST_REQUIRE(left1 == F*(forged.t1[0] + forged.t1[1]) + G*forged.t2 + H*forged.t3);
+    BOOST_REQUIRE(left2 == right2);
+
+    // The remaining V1 verifier doesn't accept more than one input.
+    BOOST_CHECK(!chaum.verify_single_input(mu, S, T, forged));
 
     // V2 must reject the same statement. Because each index carries its own
     // equation pair, a valid V2 proof would require k_i = 1 for every i, which

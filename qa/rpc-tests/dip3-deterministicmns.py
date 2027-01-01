@@ -7,7 +7,7 @@
 # Test deterministic masternodes
 #
 
-from test_framework.blocktools import create_block, create_coinbase, get_masternode_payment, get_founders_rewards
+from test_framework.blocktools import create_block, create_coinbase, get_masternode_payment, get_fund_rewards
 from test_framework.mininode import CTransaction, ToHex, FromHex, CTxOut, COIN, CCbTx
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import *
@@ -164,18 +164,6 @@ class DIP3Test(BitcoinTestFramework):
             self.sync_all()
 
         self.log.info("test that MNs disappear from the list when the ProTx collateral is spent")
-        # ChainLocks can restore an invalidated spend block. Disable them only
-        # before spending collateral, after the earlier deterministic-MN checks.
-        spork_fee_address = self.nodes[0].getnewaddress()
-        self.nodes[0].sendtoaddress(spork_fee_address, 1)
-        self.nodes[0].generate(1)
-        self.nodes[0].spork('cW2YM2xaeCaebfpKguBahUAgEzLXgSserWRuD29kSyKHq1TTgwRQ',
-                            spork_fee_address, {'disable': {'chainlocks': 0}})
-        self.nodes[0].generate(1)
-        self.sync_all()
-        assert any(spork['feature'] == 'chainlocks' for spork in self.nodes[0].spork('list')['blockchain'])
-        self.assert_mnlists(mns)
-
         spend_mns_count = 3
         mns_tmp = [] + mns
         dummy_txins = []
@@ -189,6 +177,10 @@ class DIP3Test(BitcoinTestFramework):
             self.assert_mnlists(mns_tmp)
 
         self.log.info("test that reverting the blockchain on a single node results in the mnlist to be reverted as well")
+        # ChainLocks can restore an invalidated spend block. They aren't saved
+        # to disk, so restart the node and leave it without connections.
+        self.stop_controller_node()
+        self.nodes[0] = start_node(0, self.options.tmpdir)
         for i in range(spend_mns_count):
             block_hash = spend_blocks[-1 - i]
             previous_hash = self.nodes[0].getblock(block_hash)['previousblockhash']
@@ -258,9 +250,6 @@ class DIP3Test(BitcoinTestFramework):
             tm += 0.1
 
     def test_instantsend(self, tx_count, repeat, timeout=20):
-        self.nodes[0].spork('SPORK_2_INSTANTSEND_ENABLED', 0)
-        self.wait_for_sporks()
-
         # give all nodes some coins first
         for i in range(tx_count):
             outputs = {}
@@ -329,22 +318,6 @@ class DIP3Test(BitcoinTestFramework):
         self.log.error('mnlist: ' + str(node.evoznode('list', 'status')))
         self.log.error('expected: ' + str(expected))
         raise AssertionError("mnlists does not match provided mns")
-
-    def wait_for_sporks(self, timeout=30):
-        st = time.time()
-        while time.time() < st + timeout:
-            if self.compare_sporks():
-                return
-            time.sleep(0.5)
-        raise AssertionError("wait_for_sporks timed out")
-
-    def compare_sporks(self):
-        sporks = self.nodes[0].spork('show')
-        for node in self.nodes[1:]:
-            sporks2 = node.spork('show')
-            if sporks != sporks2:
-                return False
-        return True
 
     def compare_mnlist(self, node, mns):
         mnlist = node.evoznode('list', 'status')
@@ -429,7 +402,7 @@ class DIP3Test(BitcoinTestFramework):
         outputs = {miner_address: str(Decimal(coinbasevalue) / COIN)}
         if mn_amount > 0:
             outputs[mn_payee] = str(Decimal(mn_amount) / COIN)
-        outputs.update(get_founders_rewards(height))
+        outputs.update(get_fund_rewards())
 
         coinbase = FromHex(CTransaction(), node.createrawtransaction([], outputs))
         coinbase.vin = create_coinbase(height).vin

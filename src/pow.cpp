@@ -15,7 +15,6 @@
 #include "chainparams.h"
 #include "bitcoin_bignum/bignum.h"
 #include "utilstrencodings.h"
-#include "crypto/MerkleTreeProof/mtp.h"
 #include "mtpstate.h"
 #include "fixed.h"
 
@@ -198,24 +197,6 @@ unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nF
 }
 
 // Firo - MTP
-bool CheckMerkleTreeProof(const CBlockHeader &block, const Consensus::Params &params) {
-    if (!block.IsMTP() || block.IsProgPow())
-	    return true;
-
-    if (!block.mtpHashData || block.mtpHashData->IsMTPDataStripped())
-        // MTP data was stripped from the block, can't verify. Return true
-        return true;
-
-    uint256 calculatedMtpHashValue;
-    bool isVerified = mtp::verify(block.nNonce, block, Params().GetConsensus().powLimit, &calculatedMtpHashValue) &&
-        block.mtpHashValue == calculatedMtpHashValue;
-
-    if(!isVerified)
-        return false;
-
-    return true;
-}
-
 bool CheckProofOfWork(uint256 hash, unsigned int nBits, const Consensus::Params& params)
 {
     bool fNegative;

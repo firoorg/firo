@@ -510,6 +510,11 @@ void FindNextBlocksToDownload(NodeId nodeid, unsigned int count, std::vector<con
         return;
     }
 
+    if (!IsOnTrustedChain(state->pindexBestKnownBlock, consensusParams)) {
+        // Blocks below the trusted one are not validated, so wait until it's known that they are its ancestors.
+        return;
+    }
+
     if (state->pindexLastCommonBlock == NULL) {
         // Bootstrap quickly by guessing a parent of our best tip is the forking point.
         // Guessing wrong in either direction is not a problem.

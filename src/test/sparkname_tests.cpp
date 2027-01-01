@@ -55,7 +55,7 @@ public:
         return sparkNameManager->GetSparkNameAdditionalData(name);
     }
 
-    void Initialize(int numberOfBlocks = 2000) {
+    void Initialize(int numberOfBlocks = 510) {
         BOOST_REQUIRE_GE(numberOfBlocks, 2);
         GenerateBlocks(numberOfBlocks - 2);
         // Each name registration must be funded by one Spark coin large enough to
@@ -66,10 +66,7 @@ public:
         // 4-character name costs 10 FIRO per year,
         // which the 10 FIRO coins below cannot cover once the fee is added.
         //
-        // Split mints across two blocks so the cover set has a last-block hash
-        // before H2. A one-block group reports an empty hash until H2 includes
-        // the first mint block, and wallet/mempool construction then fails in
-        // the H2-10 policy window.
+        // Split mints across two blocks.
         std::vector<CMutableTransaction> firstMintTxs;
         GenerateMints({50 * COIN, 60 * COIN}, firstMintTxs);
         GenerateBlock(firstMintTxs);
@@ -223,10 +220,6 @@ BOOST_AUTO_TEST_CASE(chaum_v2_name_extension_is_canonical_and_bound)
 {
     Initialize();
     const int v2Height = chainActive.Height() + 1;
-    mutableConsensus.nSparkSingleInputStartBlock = v2Height;
-    mutableConsensus.nSparkChaumV2StartBlock = v2Height;
-    mutableConsensus.nSparkNamesStartBlock = 1;
-    mutableConsensus.nSparkNamesV2StartBlock = 1;
 
     CSparkNameTxData data;
     data.nVersion = CSparkNameTxData::CURRENT_VERSION;
@@ -329,12 +322,8 @@ BOOST_AUTO_TEST_CASE(chaum_v2_name_extension_is_canonical_and_bound)
 
 BOOST_AUTO_TEST_CASE(chaum_v2_name_fee_covers_final_payload)
 {
-    Initialize(510);
+    Initialize();
     const int nextHeight = chainActive.Height() + 1;
-    mutableConsensus.nSparkSingleInputStartBlock = nextHeight;
-    mutableConsensus.nSparkChaumV2StartBlock = nextHeight;
-    mutableConsensus.nSparkNamesStartBlock = 1;
-    mutableConsensus.nSparkNamesV2StartBlock = 1;
 
     CSparkNameTxData nameData;
     nameData.name = "v2-final-fee";
@@ -368,7 +357,6 @@ BOOST_AUTO_TEST_CASE(chaum_v2_name_fee_covers_final_payload)
 BOOST_AUTO_TEST_CASE(spark_name_construction_rejects_stale_next_block_height)
 {
     Initialize();
-    mutableConsensus.nSparkNamesStartBlock = 1;
 
     CSparkNameTxData nameData;
     nameData.name = "height-race";
@@ -376,9 +364,7 @@ BOOST_AUTO_TEST_CASE(spark_name_construction_rejects_stale_next_block_height)
     nameData.sparkNameValidityBlocks = 365 * 24 * 24;
 
     const int nextHeight = chainActive.Height() + 1;
-    nameData.nVersion = nextHeight >= mutableConsensus.nSparkNamesV2StartBlock
-        ? CSparkNameTxData::CURRENT_VERSION
-        : 1;
+    nameData.nVersion = CSparkNameTxData::CURRENT_VERSION;
 
     const CAmount nameFee =
         mutableConsensus.nSparkNamesFee[nameData.name.length()] * COIN;
@@ -393,73 +379,10 @@ BOOST_AUTO_TEST_CASE(spark_name_construction_rejects_stale_next_block_height)
         std::runtime_error);
 }
 
-BOOST_AUTO_TEST_CASE(chaum_v1_name_fee_requires_canonical_metadata_after_v2_activation)
-{
-    Initialize();
-    const int singleInputHeight = chainActive.Height() + 1;
-    const int v2Height = singleInputHeight + 1;
-    mutableConsensus.nSparkSingleInputStartBlock = singleInputHeight;
-    mutableConsensus.nSparkChaumV2StartBlock = v2Height;
-    mutableConsensus.nSparkNamesStartBlock = 1;
-    mutableConsensus.nSparkNamesV2StartBlock = 1;
-
-    CSparkNameTxData data;
-    data.nVersion = CSparkNameTxData::CURRENT_VERSION;
-    data.name = "v1-canonical-name";
-    data.sparkAddress = GenerateSparkAddress();
-    data.sparkNameValidityBlocks = 365 * 24 * 24;
-
-    CMutableTransaction nameTx = CreateSparkNameTx(data, false);
-    BOOST_REQUIRE(CTransaction(nameTx).IsSparkSpendV1());
-
-    CValidationState validState;
-    BOOST_REQUIRE(CheckTransaction(
-        CTransaction(nameTx), validState, false, nameTx.GetHash(), false,
-        singleInputHeight, false, true, nullptr));
-
-    spark::SpendTransaction spend(spark::Params::get_default());
-    CSparkNameTxData parsed;
-    std::size_t extensionPosition = 0;
-    BOOST_REQUIRE(sparkNameManager->ParseSparkNameTxData(
-        nameTx, spend, parsed, extensionPosition, true));
-
-    CMutableTransaction stripped(nameTx);
-    stripped.vExtraPayload.resize(extensionPosition);
-    CValidationState historicalStrippedState;
-    BOOST_REQUIRE(CheckTransaction(
-        CTransaction(stripped), historicalStrippedState, false,
-        stripped.GetHash(), false, singleInputHeight, false, true, nullptr));
-
-    CMutableTransaction tailed(nameTx);
-    tailed.vExtraPayload.push_back(0);
-    CValidationState historicalTailedState;
-    BOOST_REQUIRE(CheckTransaction(
-        CTransaction(tailed), historicalTailedState, false,
-        tailed.GetHash(), false, singleInputHeight, false, true, nullptr));
-    CValidationState tailedState;
-    BOOST_CHECK(!CheckTransaction(
-        CTransaction(tailed), tailedState, false, tailed.GetHash(), false,
-        v2Height, false, true, nullptr));
-
-    CMutableTransaction tailedProof(nameTx);
-    ModifySparkNameTx(tailedProof, [](CSparkNameTxData& changedData) {
-        changedData.addressOwnershipProof.push_back(0);
-    }, false);
-    CValidationState tailedProofState;
-    BOOST_CHECK(!CheckTransaction(
-        CTransaction(tailedProof), tailedProofState, false,
-        tailedProof.GetHash(), false, v2Height, false, true, nullptr));
-}
-
 BOOST_AUTO_TEST_CASE(chaum_v2_transfer_binds_canonical_extension)
 {
     constexpr uint32_t blocksPerYear = 365 * 24 * 24;
     Initialize();
-    const int v2Height = chainActive.Height() + 1;
-    mutableConsensus.nSparkSingleInputStartBlock = v2Height;
-    mutableConsensus.nSparkChaumV2StartBlock = v2Height;
-    mutableConsensus.nSparkNamesStartBlock = 1;
-    mutableConsensus.nSparkNamesV2StartBlock = 1;
 
     const std::string addressA = GenerateSparkAddress();
     CSparkNameTxData registration;
@@ -558,12 +481,7 @@ BOOST_AUTO_TEST_CASE(chaum_v2_transfer_binds_canonical_extension)
 
 BOOST_AUTO_TEST_CASE(unconfirmed_details_report_pending_validity)
 {
-    Initialize(510);
-    const int activationHeight = chainActive.Height() + 1;
-    mutableConsensus.nSparkSingleInputStartBlock = activationHeight;
-    mutableConsensus.nSparkChaumV2StartBlock = activationHeight;
-    mutableConsensus.nSparkNamesStartBlock = 1;
-    mutableConsensus.nSparkNamesV2StartBlock = 1;
+    Initialize();
 
     CSparkNameTxData registration;
     registration.nVersion = CSparkNameTxData::CURRENT_VERSION;
@@ -663,7 +581,9 @@ BOOST_AUTO_TEST_CASE(general)
     GenerateBlock({tx3});
     BOOST_CHECK_EQUAL(chainActive.Height(), oldHeight);
 
-    // one more block and testname should be gone
+    // the extension keeps the remaining block of validity, so testname should be gone after two more blocks
+    GenerateBlock({});
+    BOOST_CHECK(IsSparkNamePresent("testname"));
     GenerateBlock({});
     BOOST_CHECK(!IsSparkNamePresent("testname"));
 
@@ -710,7 +630,7 @@ BOOST_AUTO_TEST_CASE(general)
     // try increasing version to check that verification fails
     CMutableTransaction tx8 = CreateSparkNameTx("testname8", GenerateSparkAddress(), 3, "x", false);
     ModifySparkNameTx(tx8, [](CSparkNameTxData &sparkNameData) {
-        sparkNameData.nVersion++;
+        sparkNameData.nVersion = CSparkNameTxData::CURRENT_VERSION + 1;
     }, true);
 
     oldHeight = chainActive.Height();
@@ -718,107 +638,11 @@ BOOST_AUTO_TEST_CASE(general)
     BOOST_CHECK_EQUAL(chainActive.Height(), oldHeight);
 }
 
-BOOST_AUTO_TEST_CASE(hfblocknumber)
-{
-    Initialize(1000);   // stay below HF block number for a time being
-
-    // This lifecycle test creates several large name payments. Exercise it
-    // with V2 enabled so the single-input rule does not make its legacy
-    // multi-input wallet setup fail before the Spark Names assertions run.
-    mutableConsensus.nSparkSingleInputStartBlock = 1;
-    mutableConsensus.nSparkChaumV2StartBlock = 1;
-
-    // Push V2.1 activation past the end of the graceful period so fee-tag
-    // requirements don't interfere with the address-transition test below.
-    mutableConsensus.nSparkNamesV21StartBlock = INT_MAX;
-
-    int oldHeight =  chainActive.Height();
-
-    std::string txaddress = GenerateSparkAddress();
-    CMutableTransaction tx = CreateSparkNameTx("testname", txaddress, 2, "x", true);
-    // should get into the mempool as a normal spend
-    BOOST_CHECK(mempool.size() == 1);
-    GenerateBlock({tx});
-
-    // block should be successfully generated
-    BOOST_CHECK_EQUAL(oldHeight+1, chainActive.Height());
-    // but the spark name shouldn't be registered
-    BOOST_CHECK(!IsSparkNamePresent("testname"));
-
-    GenerateBlocks(1000);
-
-    std::string tx2address = GenerateSparkAddress();
-    CMutableTransaction tx2 = CreateSparkNameTx("testname2", txaddress, 2, "x", true);
-    // should be in the mempool
-    BOOST_CHECK(mempool.size() == 1);
-    oldHeight = chainActive.Height();
-    GenerateBlock({tx2});
-    // block should be successfully generated
-    BOOST_CHECK_EQUAL(oldHeight+1, chainActive.Height());
-    // and the spark name should be registered
-    BOOST_CHECK(IsSparkNamePresent("testname2"));
-
-    // now test transition to new address
-    CMutableTransaction txesOldAddress[3] = {
-        CreateSparkNameTx("old1", GenerateSparkAddress(), 10000, "x", true),
-        CreateSparkNameTx("old2", GenerateSparkAddress(), 10000, "x", true),
-        CreateSparkNameTx("old3", GenerateSparkAddress(), 10000, "x", true)
-    };
-    mempool.clear();
-
-    GenerateBlocks(consensus.stage41StartBlockDevFundAddressChange - chainActive.Height());
-
-    CMutableTransaction txesNewAddress[2] = {
-        CreateSparkNameTx("new1", GenerateSparkAddress(), 10000, "x", true),
-        CreateSparkNameTx("new2", GenerateSparkAddress(), 10000, "x", true)
-    };
-    mempool.clear();
-
-    // roll back two blocks
-    DisconnectAndInvalidate();
-    DisconnectAndInvalidate();
-
-    oldHeight = chainActive.Height();
-    GenerateBlock({txesNewAddress[0]});
-    // this should fail because of new address used prematurely
-    BOOST_CHECK_EQUAL(chainActive.Height(), oldHeight);
-
-    // but the old address should be accepted
-    oldHeight = chainActive.Height();
-    GenerateBlock({txesOldAddress[0]});
-    BOOST_CHECK_EQUAL(chainActive.Height(), oldHeight+1);
-
-    // and retry the new address
-    oldHeight = chainActive.Height();
-    GenerateBlock({txesNewAddress[0]});
-    // now this operation should succeed
-    BOOST_CHECK_EQUAL(chainActive.Height(), oldHeight+1);
-
-    // now try to use the old address again
-    oldHeight = chainActive.Height();
-    GenerateBlock({txesOldAddress[1]});
-    // this still should succeed because of graceful period
-    BOOST_CHECK_EQUAL(chainActive.Height(), oldHeight+1);
-
-    // skip to past the graceful period
-    GenerateBlocks(consensus.stage41StartBlockDevFundAddressChange + consensus.stage41SparkNamesGracefulPeriod - chainActive.Height());
-    oldHeight = chainActive.Height();
-    GenerateBlock({txesOldAddress[2]});
-    // should fail now
-    BOOST_CHECK_EQUAL(chainActive.Height(), oldHeight);
-
-    // but the new address should work
-    oldHeight = chainActive.Height();
-    GenerateBlock({txesNewAddress[1]});
-    BOOST_CHECK_EQUAL(chainActive.Height(), oldHeight+1);
-}
-
 BOOST_AUTO_TEST_CASE(transfer)
 {
     constexpr int nBlockPerYear = 365*24*24;
 
-    // regtest: nSparkNamesV2StartBlock = 2500, need to be past it for transfers
-    Initialize(2500);
+    Initialize();
 
     // --- Register "xfername" with address A ---
     std::string addrA = GenerateSparkAddress();
@@ -844,6 +668,11 @@ BOOST_AUTO_TEST_CASE(transfer)
     transferData.sparkNameValidityBlocks = nBlockPerYear;
     transferData.operationType = (uint8_t)CSparkNameTxData::opTransfer;
     transferData.additionalInfo = "transferred";
+    {
+        CHashWriter inputsHash(SER_GETHASH, PROTOCOL_VERSION);
+        inputsHash << sparkNameManager->GetSparkNameBlockHeight("xfername");
+        transferData.inputsHash = inputsHash.GetHash();
+    }
 
     // Compute transfer request hash (mirrors requestsparknametransfer RPC)
     {
@@ -943,6 +772,11 @@ BOOST_AUTO_TEST_CASE(transfer)
     wrongOldAddrData.sparkNameValidityBlocks = nBlockPerYear;
     wrongOldAddrData.operationType = (uint8_t)CSparkNameTxData::opTransfer;
     wrongOldAddrData.additionalInfo = "wrong old addr";
+    {
+        CHashWriter inputsHash(SER_GETHASH, PROTOCOL_VERSION);
+        inputsHash << sparkNameManager->GetSparkNameBlockHeight("xfername");
+        wrongOldAddrData.inputsHash = inputsHash.GetHash();
+    }
 
     // Create a valid-looking proof for addrA (but addrA doesn't own the name anymore)
     {
@@ -984,11 +818,11 @@ BOOST_AUTO_TEST_CASE(transfer)
 
 BOOST_AUTO_TEST_CASE(extension_v21)
 {
-    // regtest: spark names start at 2000, V2.1 starts at 2700
+    // The expiration of names extended before V2.1 is needed to rebuild state from the trusted blocks
     constexpr int nBlockPerYear = 365*24*24;
 
     Initialize();
-    // we're now at block ~2001
+    mutableConsensus.nSparkNamesV21StartBlock = chainActive.Height() + 150;
 
     std::string addr1 = GenerateSparkAddress();
 
@@ -1062,8 +896,7 @@ BOOST_AUTO_TEST_CASE(extension_max_validity)
 {
     constexpr int nBlockPerYear = 365*24*24;
 
-    // Initialize past V2.1 (regtest V2.1 starts at block 2700)
-    Initialize(2700);
+    Initialize();
 
     // --- Test 1: Register for exactly 15 years - should succeed ---
     std::string addr1 = GenerateSparkAddress();
@@ -1125,7 +958,7 @@ BOOST_AUTO_TEST_CASE(tagged_fee_output_must_pay_fee)
 {
     constexpr int nBlockPerYear = 365*24*24;
 
-    Initialize(2700);
+    Initialize();
 
     std::string addr = GenerateSparkAddress();
     CMutableTransaction tx = CreateSparkNameTx("tagfee", addr, nBlockPerYear, "", false);
@@ -1154,7 +987,7 @@ BOOST_AUTO_TEST_CASE(extension_mempool_uses_next_block_height)
 {
     constexpr int nBlockPerYear = 365*24*24;
 
-    Initialize(2700);
+    Initialize();
 
     std::string addr = GenerateSparkAddress();
     CMutableTransaction txReg = CreateSparkNameTx("nextheight", addr, nBlockPerYear * 15, "", false);
@@ -1172,52 +1005,11 @@ BOOST_AUTO_TEST_CASE(extension_mempool_uses_next_block_height)
     BOOST_CHECK_EQUAL(sparkNameManager->GetSparkNameBlockHeight("nextheight"), originalExpiration + 1);
 }
 
-BOOST_AUTO_TEST_CASE(premature_v2_name_failure_does_not_score_peer)
-{
-    Initialize(510);
-    mutableConsensus.nSparkNamesStartBlock = 1;
-    mutableConsensus.nSparkNamesV2StartBlock = 1;
-    mutableConsensus.nSparkSingleInputStartBlock =
-        chainActive.Height() + 1;
-    mutableConsensus.nSparkChaumV2StartBlock =
-        chainActive.Height() + 1;
-
-    CSparkNameTxData nameData;
-    nameData.name = "premature-v2";
-    nameData.sparkAddress = GenerateSparkAddress();
-    nameData.sparkNameValidityBlocks = 365 * 24 * 24;
-    CMutableTransaction tx = CreateSparkNameTx(nameData, false);
-    BOOST_REQUIRE(CTransaction(tx).IsSparkSpendV2());
-
-    ModifySparkNameTx(tx, [](CSparkNameTxData& changedData) {
-        changedData.nVersion = CSparkNameTxData::CURRENT_VERSION + 1;
-    }, false);
-    mutableConsensus.nSparkChaumV2StartBlock =
-        chainActive.Height() + 2;
-
-    bool missingInputs = false;
-    CValidationState mempoolState;
-    {
-        LOCK(cs_main);
-        BOOST_CHECK(!AcceptToMemoryPool(
-            mempool,
-            mempoolState,
-            MakeTransactionRef(tx),
-            false,
-            &missingInputs));
-    }
-    int mempoolDoS = -1;
-    BOOST_REQUIRE(mempoolState.IsInvalid(mempoolDoS));
-    BOOST_CHECK_EQUAL(mempoolDoS, 0);
-}
-
 BOOST_AUTO_TEST_CASE(v2_mempool_nested_name_proof_failure_does_not_score_peer)
 {
     constexpr int nBlockPerYear = 365 * 24 * 24;
 
-    Initialize(510);
-    mutableConsensus.nSparkNamesStartBlock = 1;
-    mutableConsensus.nSparkNamesV2StartBlock = 1;
+    Initialize();
 
     CSparkNameTxData nameData;
     nameData.name = "v2proofboundary";
@@ -1225,38 +1017,16 @@ BOOST_AUTO_TEST_CASE(v2_mempool_nested_name_proof_failure_does_not_score_peer)
     nameData.sparkAddress = GenerateSparkAddress();
     nameData.sparkNameValidityBlocks = nBlockPerYear;
 
-    // A V1 ownership-proof vector may contain an ignored suffix. Keep that
-    // historically valid encoding non-punitive when next-block policy first
-    // requires the canonical V2 representation.
+    // An ownership-proof vector with a suffix isn't canonical.
     CMutableTransaction tx = CreateSparkNameTx(nameData, false);
-    BOOST_REQUIRE(CTransaction(tx).IsSparkSpendV1());
+    BOOST_REQUIRE(CTransaction(tx).IsSparkSpendV2());
     ModifySparkNameTx(tx, [](CSparkNameTxData& changedData) {
         changedData.addressOwnershipProof.push_back(0);
     }, false);
 
-    mutableConsensus.nSparkSingleInputStartBlock =
-        chainActive.Height() + 1;
-    const int activationHeight = chainActive.Height() + 2;
-    mutableConsensus.nSparkChaumV2StartBlock = activationHeight;
+    const int activationHeight = chainActive.Height() + 1;
 
     bool missingInputs = false;
-    CValidationState preActivationState;
-    {
-        LOCK(cs_main);
-        BOOST_REQUIRE(AcceptToMemoryPool(
-            mempool,
-            preActivationState,
-            MakeTransactionRef(tx),
-            false,
-            &missingInputs));
-    }
-    BOOST_CHECK(!missingInputs);
-
-    mempool.clear();
-    BOOST_REQUIRE(GenerateBlock({}));
-    BOOST_REQUIRE_EQUAL(chainActive.Height() + 1, activationHeight);
-
-    missingInputs = false;
     CValidationState mempoolState;
     {
         LOCK(cs_main);
@@ -1294,13 +1064,7 @@ BOOST_AUTO_TEST_CASE(v2_mempool_transfer_proof_failure_does_not_score_peer)
 {
     constexpr int nBlockPerYear = 365 * 24 * 24;
 
-    Initialize(510);
-    mutableConsensus.nSparkNamesStartBlock = 1;
-    mutableConsensus.nSparkNamesV2StartBlock = 1;
-    const int singleInputHeight = chainActive.Height() + 1;
-    const int activationHeight = chainActive.Height() + 3;
-    mutableConsensus.nSparkSingleInputStartBlock = singleInputHeight;
-    mutableConsensus.nSparkChaumV2StartBlock = activationHeight;
+    Initialize();
 
     const std::string addressA = GenerateSparkAddress();
     CSparkNameTxData registration;
@@ -1310,7 +1074,7 @@ BOOST_AUTO_TEST_CASE(v2_mempool_transfer_proof_failure_does_not_score_peer)
     registration.sparkNameValidityBlocks = nBlockPerYear;
     CMutableTransaction registrationTx =
         CreateSparkNameTx(registration, false);
-    BOOST_REQUIRE(CTransaction(registrationTx).IsSparkSpendV1());
+    BOOST_REQUIRE(CTransaction(registrationTx).IsSparkSpendV2());
     BOOST_REQUIRE(GenerateBlock({registrationTx}));
 
     CSparkNameTxData transfer;
@@ -1353,29 +1117,13 @@ BOOST_AUTO_TEST_CASE(v2_mempool_transfer_proof_failure_does_not_score_peer)
         transferProofStream.begin(), transferProofStream.end());
 
     CMutableTransaction tx = CreateSparkNameTx(transfer, false);
-    BOOST_REQUIRE(CTransaction(tx).IsSparkSpendV1());
+    BOOST_REQUIRE(CTransaction(tx).IsSparkSpendV2());
     ModifySparkNameTx(tx, [](CSparkNameTxData& changedData) {
         changedData.transferOwnershipProof.push_back(0);
     });
 
     bool missingInputs = false;
-    CValidationState preActivationState;
-    {
-        LOCK(cs_main);
-        BOOST_REQUIRE(AcceptToMemoryPool(
-            mempool,
-            preActivationState,
-            MakeTransactionRef(tx),
-            false,
-            &missingInputs));
-    }
-    BOOST_CHECK(!missingInputs);
-
-    mempool.clear();
-    BOOST_REQUIRE(GenerateBlock({}));
-    BOOST_REQUIRE_EQUAL(chainActive.Height() + 1, activationHeight);
-
-    missingInputs = false;
+    const int activationHeight = chainActive.Height() + 1;
     CValidationState mempoolState;
     {
         LOCK(cs_main);
@@ -1411,12 +1159,8 @@ BOOST_AUTO_TEST_CASE(v2_mempool_transfer_proof_failure_does_not_score_peer)
 
 BOOST_AUTO_TEST_CASE(mempool_name_state_conflict_does_not_score_peer)
 {
-    Initialize(510);
+    Initialize();
     const int activationHeight = chainActive.Height() + 1;
-    mutableConsensus.nSparkSingleInputStartBlock = activationHeight;
-    mutableConsensus.nSparkChaumV2StartBlock = activationHeight;
-    mutableConsensus.nSparkNamesStartBlock = 1;
-    mutableConsensus.nSparkNamesV2StartBlock = 1;
 
     CSparkNameTxData nameData;
     nameData.nVersion = CSparkNameTxData::CURRENT_VERSION;
@@ -1484,7 +1228,7 @@ BOOST_AUTO_TEST_CASE(validity_overflow_protection)
     constexpr int nBlockPerYear = 365*24*24;
 
     // Initialize past V2.1 (regtest V2.1 starts at 2700)
-    Initialize(2700);
+    Initialize();
 
     std::string addr1 = GenerateSparkAddress();
 
@@ -1544,7 +1288,7 @@ BOOST_AUTO_TEST_CASE(transfer_replay_protection_v21)
     // inputsHash committing to the name's current expiration height. The expiration
     // height is unique per registration cycle, so a transfer proof captured in one
     // cycle becomes unusable once the name's expiration height changes.
-    Initialize(2700);
+    Initialize();
     BOOST_CHECK(chainActive.Height() >= consensus.nSparkNamesV21StartBlock);
 
     auto inputsHashFor = [](uint64_t expirationHeight) {

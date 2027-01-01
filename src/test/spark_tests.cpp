@@ -223,25 +223,21 @@ public:
 
 };
 
-// Restore Spark activation heights by assignment. Calling
-// UpdateRegtestSparkSingleInputHeight(INT_MAX) throws when Chaum V2 is still
-// the regtest default (700), and a throw from a test destructor terminates.
-struct RestoreSparkActivationHeights {
+// Set the height since which the cumulative set hash includes the first block
+// of the group and restore it afterwards. The trusted blocks are below it.
+struct RestoreSetHashHeight {
     Consensus::Params& consensus;
-    int singleInput;
-    int v2;
+    int height;
 
-    RestoreSparkActivationHeights()
+    RestoreSetHashHeight()
         : consensus(const_cast<Consensus::Params&>(::Params().GetConsensus()))
-        , singleInput(consensus.nSparkSingleInputStartBlock)
-        , v2(consensus.nSparkChaumV2StartBlock)
+        , height(consensus.nSparkChaumV2StartBlock)
     {
     }
 
-    ~RestoreSparkActivationHeights()
+    ~RestoreSetHashHeight()
     {
-        consensus.nSparkSingleInputStartBlock = singleInput;
-        consensus.nSparkChaumV2StartBlock = v2;
+        consensus.nSparkChaumV2StartBlock = height;
     }
 };
 
@@ -780,10 +776,8 @@ BOOST_AUTO_TEST_CASE(checktransaction)
     sparkState->Reset();
 }
 
-BOOST_AUTO_TEST_CASE(spark_coin_type_policy_and_consensus_activation)
+BOOST_AUTO_TEST_CASE(spark_coin_type_policy_and_consensus)
 {
-    RestoreSparkActivationHeights restoreActivationHeights;
-
     const auto makeTransaction = [](opcodetype opcode, char coinType) {
         const auto* params = Params::get_default();
         const SpendKey spendKey(params);
@@ -859,12 +853,9 @@ BOOST_AUTO_TEST_CASE(spark_coin_type_policy_and_consensus_activation)
     BOOST_CHECK(!smintMissingInputs);
 
     const int activationHeight = chainActive.Height() + 1;
-    UpdateRegtestSparkActivationHeights(&activationHeight, &activationHeight);
 
     // INT_MAX is reserved for non-consensus callers. Keep that contract
-    // distinct from the height-gated block rule even when the tip is active.
-    const int tipHeight = chainActive.Height();
-    UpdateRegtestSparkActivationHeights(&tipHeight, &tipHeight);
+    // distinct from the block rule.
     CValidationState sentinelHeightState;
     BOOST_CHECK(CheckTransaction(
         CTransaction(mismatchedSMint),
@@ -873,7 +864,6 @@ BOOST_AUTO_TEST_CASE(spark_coin_type_policy_and_consensus_activation)
         mismatchedSMint.GetHash(),
         false,
         INT_MAX));
-    UpdateRegtestSparkActivationHeights(&activationHeight, &activationHeight);
 
     struct BlockCheckResult : public CValidationInterface {
         BlockCheckResult()
@@ -986,9 +976,8 @@ BOOST_AUTO_TEST_CASE(spark_coin_type_policy_and_consensus_activation)
             activeMismatchIndex->second->nStatus & BLOCK_FAILED_VALID);
     }
 
-    // A context-valid historical fork with no more work is ignored before
-    // its preactivation body is checked. This preserves historical consensus
-    // behavior without exposing the legacy parser to unsolicited stale data.
+    // A context-valid fork with no more work is ignored before its body is
+    // checked.
     CBlock staleBlock = CreateBlock({truncatedMint}, script);
     {
         LOCK(cs_main);
@@ -1016,18 +1005,6 @@ BOOST_AUTO_TEST_CASE(spark_coin_type_policy_and_consensus_activation)
             staleIndex->second->nStatus & BLOCK_FAILED_MASK, 0U);
     }
 
-    // A mismatched SMint output in an otherwise ordinary transaction is safe
-    // to use for the preactivation boundary because legacy validation does not
-    // deserialize it as a Spark transaction.
-    CValidationState historicalState;
-    BOOST_REQUIRE(CheckTransaction(
-        CTransaction(mismatchedSMint),
-        historicalState,
-        true,
-        mismatchedSMint.GetHash(),
-        false,
-        activationHeight - 1));
-
     CValidationState activeState;
     BOOST_CHECK(!CheckTransaction(
         CTransaction(mismatchedSMint),
@@ -1042,18 +1019,6 @@ BOOST_AUTO_TEST_CASE(spark_coin_type_policy_and_consensus_activation)
     BOOST_CHECK_EQUAL(activeState.GetRejectCode(), REJECT_INVALID);
     BOOST_CHECK_EQUAL(activeState.GetRejectReason(), "bad-spark-coin-type");
 
-    CValidationState postActivationState;
-    BOOST_CHECK(!CheckTransaction(
-        CTransaction(mismatchedSMint),
-        postActivationState,
-        true,
-        mismatchedSMint.GetHash(),
-        false,
-        activationHeight + 1));
-    BOOST_CHECK_EQUAL(postActivationState.GetRejectReason(), "bad-spark-coin-type");
-
-    // The mint mismatch is tested only after activation. Running it through
-    // legacy validation would deliberately execute the bug this change gates.
     CValidationState mintActiveState;
     BOOST_CHECK(!CheckTransaction(
         CTransaction(mismatchedMint),
@@ -1131,16 +1096,6 @@ BOOST_AUTO_TEST_CASE(spark_coin_type_policy_and_consensus_activation)
         false));
 
     const CBlock boundaryBlock = CreateBlock({mismatchedSMint}, script);
-    CValidationState historicalBlockState;
-    BOOST_REQUIRE(CheckBlock(
-        boundaryBlock,
-        historicalBlockState,
-        consensus,
-        false,
-        true,
-        activationHeight - 1,
-        false));
-
     CValidationState activeBlockState;
     BOOST_CHECK(!CheckBlock(
         boundaryBlock,
@@ -1159,10 +1114,8 @@ BOOST_AUTO_TEST_CASE(spark_coin_type_policy_and_consensus_activation)
     sparkState->Reset();
 }
 
-BOOST_AUTO_TEST_CASE(spark_duplicate_mint_policy_and_block_activation)
+BOOST_AUTO_TEST_CASE(spark_duplicate_mint_policy_and_block)
 {
-    RestoreSparkActivationHeights restoreActivationHeights;
-
     GenerateBlocks(500);
 
     std::vector<CMutableTransaction> mintTransactions;
@@ -1295,22 +1248,8 @@ BOOST_AUTO_TEST_CASE(spark_duplicate_mint_policy_and_block_activation)
 
     txpools.clear();
 
-    // Exercise the full block path with valid transactions on both sides of
-    // the activation boundary.
-    const int candidateHeight = chainActive.Height() + 1;
+    // Exercise the full block path.
     const CBlock duplicateBlock = CreateBlock(mintTransactions, script);
-    UpdateRegtestSparkChaumV2Height(candidateHeight + 1);
-    {
-        LOCK(cs_main);
-        CValidationState preActivationState;
-        BOOST_REQUIRE(TestBlockValidity(
-            preActivationState,
-            ::Params(),
-            duplicateBlock,
-            chainActive.Tip()));
-    }
-
-    UpdateRegtestSparkChaumV2Height(candidateHeight);
     {
         LOCK(cs_main);
         CValidationState activationState;
@@ -1333,7 +1272,7 @@ BOOST_AUTO_TEST_CASE(spark_duplicate_mint_policy_and_block_activation)
 
 BOOST_AUTO_TEST_CASE(spark_single_input_mempool_policy)
 {
-    GenerateBlocks(200);
+    GenerateBlocks(500);
 
     std::vector<CMutableTransaction> mintTransactions;
     const auto createdMints =
@@ -1356,11 +1295,9 @@ BOOST_AUTO_TEST_CASE(spark_single_input_mempool_policy)
     BOOST_REQUIRE_EQUAL(parsed.getUsedLTags().size(), 2U);
     mempool.clear();
 
-    // Until consensus activation, historical/block validation retains the
-    // deployed verifier so existing blocks remain reindexable.
     CValidationState blockState;
     CSparkTxInfo blockInfo;
-    BOOST_REQUIRE(CheckSparkTransaction(
+    BOOST_CHECK(!CheckSparkTransaction(
         multiInputSpend,
         blockState,
         multiInputSpend.GetHash(),
@@ -1369,11 +1306,11 @@ BOOST_AUTO_TEST_CASE(spark_single_input_mempool_policy)
         false,
         true,
         &blockInfo));
+    int blockDoS = -1;
+    BOOST_REQUIRE(blockState.IsInvalid(blockDoS));
+    BOOST_CHECK_EQUAL(blockDoS, 100);
 
-    GenerateBlocks(185);
-
-    // Upgraded nodes stop relaying multi-input spends immediately,
-    // without assigning peer misbehavior points.
+    // Multi-input V1 spends are not relayed either, but without assigning peer misbehavior points.
     CValidationState mempoolState;
     BOOST_CHECK(!CheckSparkTransaction(
         multiInputSpend,
@@ -1392,10 +1329,8 @@ BOOST_AUTO_TEST_CASE(spark_single_input_mempool_policy)
     sparkState->Reset();
 }
 
-BOOST_AUTO_TEST_CASE(spark_single_input_consensus_activation)
+BOOST_AUTO_TEST_CASE(spark_v1_single_input_consensus)
 {
-    RestoreSparkActivationHeights resetActivationHeights;
-
     GenerateBlocks(500);
 
     std::vector<CMutableTransaction> mintTransactions;
@@ -1420,25 +1355,12 @@ BOOST_AUTO_TEST_CASE(spark_single_input_consensus_activation)
     mempool.clear();
 
     const int activationHeight = chainActive.Height() + 1;
-    UpdateRegtestSparkSingleInputHeight(activationHeight);
 
     const CTransaction singleInputSpend(
-        GenerateSparkSpend({4 * COIN}, {}, nullptr));
+        GenerateCustomSparkSpend({selectedMints.front()}, 4 * COIN));
     BOOST_REQUIRE_EQUAL(
         ParseSparkSpend(singleInputSpend).getUsedLTags().size(), 1U);
     mempool.clear();
-
-    CValidationState historicalState;
-    CSparkTxInfo historicalInfo;
-    BOOST_REQUIRE(CheckSparkTransaction(
-        multiInputSpend,
-        historicalState,
-        multiInputSpend.GetHash(),
-        false,
-        activationHeight - 1,
-        false,
-        true,
-        &historicalInfo));
 
     CValidationState activeState;
     CSparkTxInfo activeInfo;
@@ -1454,41 +1376,6 @@ BOOST_AUTO_TEST_CASE(spark_single_input_consensus_activation)
     int activeDoS = 0;
     BOOST_REQUIRE(activeState.IsInvalid(activeDoS));
     BOOST_CHECK_EQUAL(activeDoS, 100);
-
-    // Consensus keeps the single-input rule effective if an in-memory test
-    // configuration bypasses the startup ordering check.
-    Consensus::Params& mutableConsensus =
-        const_cast<Consensus::Params&>(::Params().GetConsensus());
-    const int originalV2Height = mutableConsensus.nSparkChaumV2StartBlock;
-    mutableConsensus.nSparkSingleInputStartBlock = activationHeight + 1;
-    mutableConsensus.nSparkChaumV2StartBlock = activationHeight;
-    CValidationState defensiveState;
-    CSparkTxInfo defensiveInfo;
-    BOOST_CHECK(!CheckSparkTransaction(
-        multiInputSpend,
-        defensiveState,
-        multiInputSpend.GetHash(),
-        false,
-        activationHeight,
-        false,
-        true,
-        &defensiveInfo));
-    BOOST_REQUIRE(defensiveState.IsInvalid(activeDoS));
-    BOOST_CHECK_EQUAL(activeDoS, 100);
-    mutableConsensus.nSparkSingleInputStartBlock = activationHeight;
-    mutableConsensus.nSparkChaumV2StartBlock = originalV2Height;
-
-    CValidationState historicalSingleState;
-    CSparkTxInfo historicalSingleInfo;
-    BOOST_REQUIRE(CheckSparkTransaction(
-        singleInputSpend,
-        historicalSingleState,
-        singleInputSpend.GetHash(),
-        false,
-        activationHeight - 1,
-        false,
-        true,
-        &historicalSingleInfo));
 
     CValidationState activeSingleState;
     CSparkTxInfo activeSingleInfo;
@@ -1506,59 +1393,14 @@ BOOST_AUTO_TEST_CASE(spark_single_input_consensus_activation)
     sparkState->Reset();
 }
 
-BOOST_AUTO_TEST_CASE(spark_single_input_wallet_requires_one_coin_immediately)
+BOOST_AUTO_TEST_CASE(spark_v2_formats_and_wallet_selection)
 {
-    GenerateBlocks(500);
-
-    std::vector<CMutableTransaction> mintTransactions;
-    GenerateMints({5 * COIN, 5 * COIN}, mintTransactions);
-    mempool.clear();
-    GenerateBlock(mintTransactions);
-    GenerateBlocks(10);
-
-    const auto hasSingleCoinMessage = [](const InsufficientFunds& error) {
-        return std::string(error.what()).find(
-            "No single available Spark coin can fund this transaction") !=
-            std::string::npos;
-    };
-    try {
-        GenerateSparkSpend({9 * COIN}, {}, nullptr);
-        BOOST_FAIL("Expected InsufficientFunds for multi-coin V1 spend");
-    } catch (const InsufficientFunds& error) {
-        BOOST_CHECK(hasSingleCoinMessage(error));
-    }
-
-    const CTransaction singleInputSpend(
-        GenerateSparkSpend({4 * COIN}, {}, nullptr));
-    BOOST_CHECK_EQUAL(
-        ParseSparkSpend(singleInputSpend).getUsedLTags().size(), 1U);
-
-    mempool.clear();
-    sparkState->Reset();
-}
-
-BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
-{
-    Consensus::Params& mutableConsensus =
-        const_cast<Consensus::Params&>(::Params().GetConsensus());
-    const int originalSparkNamesStartBlock =
-        mutableConsensus.nSparkNamesStartBlock;
-    struct ResetActivationHeights {
-        Consensus::Params& consensus;
-        int sparkNamesStartBlock;
-        RestoreSparkActivationHeights sparkHeights;
-        ResetActivationHeights(Consensus::Params& consensusIn, int sparkNamesStartBlockIn)
-            : consensus(consensusIn)
-            , sparkNamesStartBlock(sparkNamesStartBlockIn)
-        {
-        }
-        ~ResetActivationHeights()
+    struct ResetBatch {
+        ~ResetBatch()
         {
             BatchProofContainer::get_instance()->init();
-            consensus.nSparkNamesStartBlock = sparkNamesStartBlock;
         }
-    } resetActivationHeights{
-        mutableConsensus, originalSparkNamesStartBlock};
+    } resetBatch;
 
     GenerateBlocks(500);
     std::vector<CMutableTransaction> mintTransactions;
@@ -1577,8 +1419,6 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
     }
     BOOST_REQUIRE_EQUAL(fiveCoinMints.size(), 2U);
 
-    // Construct both formats before changing activation so their acceptance
-    // can be tested at the exact boundary.
     const CTransaction v1Single(GenerateCustomSparkSpend(
         {fiveCoinMints[0]}, 4 * COIN, 0, SpendTransactionVersion::V1));
     const CTransaction v2Multi(GenerateCustomSparkSpend(
@@ -1628,13 +1468,7 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
     BOOST_CHECK_THROW(GetSparkSpendFee(oversizedFee), std::invalid_argument);
     mempool.clear();
 
-    const int preActivationHeight = chainActive.Height();
-    const int activationHeight = preActivationHeight + 2;
-    UpdateRegtestSparkActivationHeights(
-        &activationHeight, &activationHeight);
-    // Live networks activated Spark Names before the V2 spend format. Exercise
-    // that ordering instead of regtest's otherwise later names height.
-    mutableConsensus.nSparkNamesStartBlock = 1;
+    const int nextHeight = chainActive.Height() + 1;
 
     CValidationState retaggedV2State;
     CSparkTxInfo retaggedV2Info;
@@ -1643,92 +1477,23 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
         retaggedV2State,
         retaggedV2.GetHash(),
         false,
-        activationHeight,
+        nextHeight,
         false,
         true,
         &retaggedV2Info));
 
-    CValidationState prematureContextualState;
-    BOOST_CHECK(!IsSparkSpendFormatAllowed(
-        v2Multi, activationHeight - 1));
-    BOOST_CHECK(!ContextualCheckTransaction(
-        v2Multi,
-        prematureContextualState,
-        ::Params().GetConsensus(),
-        chainActive.Tip()));
-
-    CValidationState prematureState;
-    CSparkTxInfo prematureInfo;
-    BOOST_CHECK(!CheckSparkTransaction(
-        v2Multi,
-        prematureState,
-        v2Multi.GetHash(),
-        false,
-        activationHeight - 1,
-        false,
-        true,
-        &prematureInfo));
-
-    CValidationState prematureMempoolState;
-    BOOST_CHECK(!CheckSparkTransaction(
-        v2Multi,
-        prematureMempoolState,
-        v2Multi.GetHash(),
-        false,
-        INT_MAX,
-        false,
-        true,
-        nullptr));
-    int prematureMempoolDoS = -1;
-    BOOST_REQUIRE(prematureMempoolState.IsInvalid(
-        prematureMempoolDoS));
-    BOOST_CHECK_EQUAL(prematureMempoolDoS, 0);
-
-    CMutableTransaction malformedPrematureV2(v2Multi);
-    malformedPrematureV2.vExtraPayload.clear();
-    CValidationState malformedPrematureMempoolState;
-    BOOST_CHECK(!CheckSparkTransaction(
-        malformedPrematureV2,
-        malformedPrematureMempoolState,
-        malformedPrematureV2.GetHash(),
-        false,
-        INT_MAX,
-        false,
-        true,
-        nullptr));
-    int malformedPrematureMempoolDoS = -1;
-    BOOST_REQUIRE(malformedPrematureMempoolState.IsInvalid(
-        malformedPrematureMempoolDoS));
-    BOOST_CHECK_EQUAL(malformedPrematureMempoolDoS, 0);
-
-    BOOST_CHECK(!GenerateBlock({CMutableTransaction(v2Multi)}));
-    BOOST_CHECK_EQUAL(chainActive.Height(), preActivationHeight);
-
-    BOOST_REQUIRE(GenerateBlock({}));
-    BOOST_REQUIRE_EQUAL(chainActive.Height(), activationHeight - 1);
-
-    const CTransaction v2MultiAtFork(GenerateCustomSparkSpend(
-        fiveCoinMints, 9 * COIN, 0, SpendTransactionVersion::V2));
-    const CTransaction v1SingleAtFork(GenerateCustomSparkSpend(
-        {fiveCoinMints[0]}, 4 * COIN, 0, SpendTransactionVersion::V1));
-
     CValidationState activeContextualState;
-    BOOST_CHECK(IsSparkSpendFormatAllowed(
-        v2Multi, activationHeight));
-    BOOST_CHECK(ContextualCheckTransaction(
-        v2Multi,
-        activeContextualState,
-        ::Params().GetConsensus(),
-        chainActive.Tip()));
+    BOOST_CHECK(IsSparkSpendFormatAllowed(v2Multi));
+    BOOST_CHECK(ContextualCheckTransaction(v2Multi, activeContextualState));
 
     CValidationState activeV2State;
     CSparkTxInfo activeV2Info;
     BOOST_REQUIRE(CheckSparkTransaction(
-        v2MultiAtFork,
+        v2Multi,
         activeV2State,
-        v2MultiAtFork.GetHash(),
+        v2Multi.GetHash(),
         false,
-        activationHeight,
+        nextHeight,
         false,
         true,
         &activeV2Info));
@@ -1738,11 +1503,11 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
     CValidationState batchedV2State;
     CSparkTxInfo batchedV2Info;
     BOOST_REQUIRE(CheckSparkTransaction(
-        v2MultiAtFork,
+        v2Multi,
         batchedV2State,
-        v2MultiAtFork.GetHash(),
+        v2Multi.GetHash(),
         false,
-        activationHeight,
+        nextHeight,
         false,
         true,
         &batchedV2Info));
@@ -1752,17 +1517,16 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
     CValidationState activeV1State;
     CSparkTxInfo activeV1Info;
     BOOST_CHECK(CheckSparkTransaction(
-        v1SingleAtFork,
+        v1Single,
         activeV1State,
-        v1SingleAtFork.GetHash(),
+        v1Single.GetHash(),
         false,
-        activationHeight,
+        nextHeight,
         false,
         true,
         &activeV1Info));
 
-    // After activation the wallet may select multiple coins again and must
-    // emit only the explicitly versioned transaction type and payload.
+    // The wallet may select multiple coins and must emit only the explicitly versioned transaction type and payload.
     const CTransaction walletV2(GenerateSparkSpend({9 * COIN}, {}, nullptr));
     BOOST_CHECK(walletV2.IsSparkSpendV2());
     const SpendTransaction parsedWalletV2 = ParseSparkSpend(walletV2);
@@ -1803,7 +1567,6 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
             0,
             1,
             nullptr,
-            true,
             0);
     BOOST_CHECK_EQUAL(
         boundedResult.second.size(), MAX_CHAUM_V2_INPUTS);
@@ -1815,7 +1578,6 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
             0,
             1,
             nullptr,
-            true,
             std::numeric_limits<std::size_t>::max()),
         std::invalid_argument);
 
@@ -1830,7 +1592,6 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
             0,
             1,
             nullptr,
-            true,
             0),
         std::invalid_argument);
 
@@ -1861,7 +1622,6 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
                 0,
                 1,
                 nullptr,
-                true,
                 0),
             std::invalid_argument);
     }
@@ -1879,7 +1639,6 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
             0,
             1,
             nullptr,
-            true,
             0);
         BOOST_FAIL("Expected InsufficientFunds when the fee does not fit");
     } catch (const InsufficientFunds& error) {
@@ -1894,7 +1653,6 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
             0,
             1,
             nullptr,
-            true,
             0);
         BOOST_FAIL("Expected InsufficientFunds when the amount exceeds coins");
     } catch (const InsufficientFunds& error) {
@@ -1925,7 +1683,7 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
         tailedState,
         tailedPrivateOutput.GetHash(),
         false,
-        activationHeight,
+        nextHeight,
         false,
         true,
         &tailedInfo));
@@ -1947,66 +1705,27 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
         reorderedState,
         reorderedOutputs.GetHash(),
         false,
-        activationHeight,
+        nextHeight,
         false,
         true,
         &reorderedInfo));
 
-    CBlockIndex* activationIndex =
-        GenerateBlock({CMutableTransaction(v2MultiAtFork)});
-    BOOST_REQUIRE(activationIndex);
-    BOOST_REQUIRE_EQUAL(chainActive.Height(), activationHeight);
-    const CBlock activationBlock = GetCBlock(activationIndex);
+    CBlockIndex* spendIndex = GenerateBlock({CMutableTransaction(v2Multi)});
+    BOOST_REQUIRE(spendIndex);
+    BOOST_REQUIRE_EQUAL(chainActive.Height(), nextHeight);
+    const CBlock spendBlock = GetCBlock(spendIndex);
 
-    BOOST_REQUIRE(DisconnectBlocks(2));
-    BOOST_REQUIRE_EQUAL(chainActive.Height(), activationHeight - 2);
-    BOOST_REQUIRE(mempool.exists(v2MultiAtFork.GetHash()));
-    BOOST_REQUIRE(IsFinalTx(
-        v2MultiAtFork, chainActive.Height() + 1, GetAdjustedTime()));
-
-    // A stale V2 transaction must be excluded from both miner selection
-    // paths before V2 activation. A large priority delta forces the legacy
-    // priority path independently of the package-level activation check.
-    mempool.PrioritiseTransaction(
-        v2MultiAtFork.GetHash(), v2MultiAtFork.GetHash().ToString(), 1e15, 0);
-    std::unique_ptr<CBlockTemplate> preActivationTemplate;
-    BOOST_CHECK_NO_THROW(preActivationTemplate =
-        BlockAssembler(::Params()).CreateNewBlock(script));
-    BOOST_REQUIRE(preActivationTemplate);
-    BOOST_CHECK(std::none_of(
-        preActivationTemplate->block.vtx.begin(), preActivationTemplate->block.vtx.end(),
-        [&v2MultiAtFork](const CTransactionRef& tx) {
-            return tx->GetHash() == v2MultiAtFork.GetHash();
-        }));
-    mempool.ClearPrioritisation(v2MultiAtFork.GetHash());
-
-    std::unique_ptr<CBlockTemplate> preActivationPackageTemplate;
-    BOOST_CHECK_NO_THROW(preActivationPackageTemplate =
-        BlockAssembler(::Params()).CreateNewBlock(script));
-    BOOST_REQUIRE(preActivationPackageTemplate);
-    BOOST_CHECK(std::none_of(
-        preActivationPackageTemplate->block.vtx.begin(),
-        preActivationPackageTemplate->block.vtx.end(),
-        [&v2MultiAtFork](const CTransactionRef& tx) {
-            return tx->GetHash() == v2MultiAtFork.GetHash();
-        }));
-
-    {
-        LOCK(cs_main);
-        mempool.removeForReorg(
-            pcoinsTip,
-            chainActive.Height() + 1,
-            STANDARD_LOCKTIME_VERIFY_FLAGS);
-    }
-    BOOST_CHECK(!mempool.exists(v2MultiAtFork.GetHash()));
+    // The spend returns to the mempool and its block can be connected again.
+    BOOST_REQUIRE(DisconnectBlocks(1));
+    BOOST_REQUIRE(mempool.exists(v2Multi.GetHash()));
     {
         CValidationState reconnectState;
         BOOST_REQUIRE(ActivateBestChain(
             reconnectState,
             ::Params(),
-            std::make_shared<const CBlock>(activationBlock)));
+            std::make_shared<const CBlock>(spendBlock)));
     }
-    BOOST_CHECK_EQUAL(chainActive.Height(), activationHeight);
+    BOOST_CHECK_EQUAL(chainActive.Height(), nextHeight);
 
     mempool.clear();
     sparkState->Reset();
@@ -2014,7 +1733,8 @@ BOOST_AUTO_TEST_CASE(spark_v2_activation_and_wallet_selection)
 
 BOOST_AUTO_TEST_CASE(first_block_cover_set_hash_after_chaum_v2)
 {
-    RestoreSparkActivationHeights restoreHeights;
+    RestoreSetHashHeight setHashHeight;
+    setHashHeight.consensus.nSparkChaumV2StartBlock = INT_MAX;
 
     GenerateBlocks(500);
     std::vector<CMutableTransaction> mintTransactions;
@@ -2045,8 +1765,7 @@ BOOST_AUTO_TEST_CASE(first_block_cover_set_hash_after_chaum_v2)
     BOOST_CHECK(setHash.empty());
 
     const int activationHeight = chainActive.Height() + 1;
-    UpdateRegtestSparkActivationHeights(
-        &activationHeight, &activationHeight);
+    setHashHeight.consensus.nSparkChaumV2StartBlock = activationHeight;
 
     BOOST_REQUIRE_GE(sparkState->GetCoinSetForSpend(
         &chainActive, maxHeight, groupId, blockHash, coins, setHash), 2);
@@ -2090,9 +1809,8 @@ BOOST_AUTO_TEST_CASE(first_block_cover_set_hash_after_chaum_v2)
     sparkState->Reset();
 }
 
-BOOST_AUTO_TEST_CASE(unbound_cover_set_is_rejected_after_chaum_v2)
+BOOST_AUTO_TEST_CASE(unbound_cover_set_is_rejected)
 {
-    RestoreSparkActivationHeights restoreHeights;
     RestoreBroadcastSetting restoreBroadcast;
     pwalletMain->SetBroadcastTransactions(true);
 
@@ -2104,8 +1822,6 @@ BOOST_AUTO_TEST_CASE(unbound_cover_set_is_rejected_after_chaum_v2)
     GenerateBlocks(10);
 
     const int activationHeight = chainActive.Height() + 1;
-    UpdateRegtestSparkActivationHeights(
-        &activationHeight, &activationHeight);
 
     const CTransaction spend = GenerateSparkSpend({4 * COIN}, {}, nullptr);
     mempool.clear();
@@ -2206,9 +1922,9 @@ BOOST_AUTO_TEST_CASE(unbound_cover_set_is_rejected_after_chaum_v2)
     sparkState->Reset();
 }
 
-BOOST_AUTO_TEST_CASE(spark_cover_set_hash_binding_activates_with_h2)
+BOOST_AUTO_TEST_CASE(spark_spends_must_bind_current_cover_set_hash)
 {
-    RestoreSparkActivationHeights restoreActivationHeights;
+    RestoreSetHashHeight setHashHeight;
     struct RestoreSparkGroupLimits {
         CSparkState* state;
         CSparkState original;
@@ -2231,10 +1947,7 @@ BOOST_AUTO_TEST_CASE(spark_cover_set_hash_binding_activates_with_h2)
 
     ClearSparkSpendProofCache();
     GenerateBlocks(500);
-    const int constructionSingleInputHeight = chainActive.Height() + 1;
-    const int deferredH2Height = chainActive.Height() + 1000;
-    UpdateRegtestSparkActivationHeights(
-        &constructionSingleInputHeight, &deferredH2Height);
+    setHashHeight.consensus.nSparkChaumV2StartBlock = INT_MAX;
 
     std::vector<CMutableTransaction> mintTransactions;
     const auto createdMints = GenerateMints(
@@ -2300,39 +2013,7 @@ BOOST_AUTO_TEST_CASE(spark_cover_set_hash_binding_activates_with_h2)
         rolloverReference->privacyData().sparkSetHash.count(2), 0U);
 
     const int nextHeight = chainActive.Height() + 1;
-    const int initialH2Height = nextHeight + 11;
-    UpdateRegtestSparkActivationHeights(
-        &nextHeight, &initialH2Height);
-
-    // Legacy first-block proof cached pre-H2 would skip H2 re-verification
-    // unless the HF-1 connect clears the cache.
-    CValidationState cachedLegacyState;
-    BOOST_REQUIRE(CheckSparkTransaction(
-        legacyFirstBlockSpend,
-        cachedLegacyState,
-        legacyFirstBlockSpend.GetHash(),
-        false,
-        INT_MAX,
-        false,
-        true,
-        nullptr));
-    BOOST_REQUIRE_EQUAL(GetSparkSpendProofCacheSize(), 1U);
-
-    CValidationState wronglyCachedState;
-    CSparkTxInfo wronglyCachedInfo;
-    BOOST_CHECK(CheckSparkTransaction(
-        legacyFirstBlockSpend,
-        wronglyCachedState,
-        legacyFirstBlockSpend.GetHash(),
-        false,
-        initialH2Height,
-        false,
-        true,
-        &wronglyCachedInfo));
-
-    // ConnectBlockSpark clears the proof cache when HF-1 connects.
-    ClearSparkSpendProofCache();
-    BOOST_CHECK_EQUAL(GetSparkSpendProofCacheSize(), 0U);
+    setHashHeight.consensus.nSparkChaumV2StartBlock = nextHeight;
 
     CValidationState activeLegacyState;
     CSparkTxInfo activeLegacyInfo;
@@ -2341,7 +2022,7 @@ BOOST_AUTO_TEST_CASE(spark_cover_set_hash_binding_activates_with_h2)
         activeLegacyState,
         legacyFirstBlockSpend.GetHash(),
         false,
-        initialH2Height,
+        nextHeight,
         false,
         true,
         &activeLegacyInfo));
@@ -2352,9 +2033,6 @@ BOOST_AUTO_TEST_CASE(spark_cover_set_hash_binding_activates_with_h2)
         activeLegacyState.GetRejectReason(),
         "CheckSparkSpendTransaction: proof verification failed");
     EraseCheckedSparkSpendTransaction(legacyFirstBlockSpend.GetHash());
-
-    const int h2Height = nextHeight + 10;
-    UpdateRegtestSparkChaumV2Height(h2Height);
 
     CValidationState policyState;
     BOOST_CHECK(!CheckSparkTransaction(
@@ -2373,19 +2051,6 @@ BOOST_AUTO_TEST_CASE(spark_cover_set_hash_binding_activates_with_h2)
         policyState.GetRejectReason(),
         "CheckSparkSpendTransaction: cover set is not bound to a canonical state hash");
 
-    CValidationState preActivationState;
-    CSparkTxInfo preActivationInfo;
-    BOOST_REQUIRE(CheckSparkTransaction(
-        unboundRolloverSpend,
-        preActivationState,
-        unboundRolloverSpend.GetHash(),
-        false,
-        h2Height - 1,
-        false,
-        true,
-        &preActivationInfo));
-    EraseCheckedSparkSpendTransaction(unboundRolloverSpend.GetHash());
-
     CValidationState activeState;
     CSparkTxInfo activeInfo;
     BOOST_CHECK(!CheckSparkTransaction(
@@ -2393,7 +2058,7 @@ BOOST_AUTO_TEST_CASE(spark_cover_set_hash_binding_activates_with_h2)
         activeState,
         unboundRolloverSpend.GetHash(),
         false,
-        h2Height,
+        nextHeight,
         false,
         true,
         &activeInfo));
@@ -2402,135 +2067,6 @@ BOOST_AUTO_TEST_CASE(spark_cover_set_hash_binding_activates_with_h2)
     BOOST_CHECK_EQUAL(
         activeState.GetRejectReason(),
         "CheckSparkSpendTransaction: cover set is not bound to a canonical state hash");
-
-    mempool.clear();
-}
-
-BOOST_AUTO_TEST_CASE(hf_minus_one_drops_mempool_spends_that_fail_h2_consensus)
-{
-    RestoreSparkActivationHeights restoreActivationHeights;
-    struct RestoreSparkGroupLimits {
-        CSparkState* state;
-        CSparkState original;
-
-        explicit RestoreSparkGroupLimits(CSparkState* stateIn)
-            : state(stateIn), original()
-        {
-            original.CopyFrom(*state);
-            CSparkState limited(3, 2);
-            state->CopyFrom(limited);
-        }
-
-        ~RestoreSparkGroupLimits()
-        {
-            mempool.clear();
-            state->Reset();
-            state->CopyFrom(original);
-        }
-    } restoreGroupLimits{sparkState};
-
-    GenerateBlocks(500);
-    const int constructionSingleInputHeight = chainActive.Height() + 1;
-    const int deferredH2Height = chainActive.Height() + 1000;
-    UpdateRegtestSparkActivationHeights(
-        &constructionSingleInputHeight, &deferredH2Height);
-
-    std::vector<CMutableTransaction> mintTransactions;
-    const auto createdMints = GenerateMints(
-        {5 * COIN, 1 * COIN, 1 * COIN, 1 * COIN}, mintTransactions);
-    BOOST_REQUIRE_EQUAL(mintTransactions.size(), 4U);
-    mempool.clear();
-
-    BOOST_REQUIRE(GenerateBlock(
-        {mintTransactions[0], mintTransactions[1]}));
-    CBlockIndex* rolloverReference = GenerateBlock({mintTransactions[2]});
-    BOOST_REQUIRE(rolloverReference);
-    BOOST_REQUIRE(GenerateBlock({mintTransactions[3]}));
-    GenerateBlocks(10);
-    pwalletMain->sparkWallet->FinishTasks();
-
-    const auto firstMintIt = std::find_if(
-        createdMints.begin(), createdMints.end(),
-        [&mintTransactions](const CSparkMintMeta& mint) {
-            return mint.txid == mintTransactions[0].GetHash();
-        });
-    BOOST_REQUIRE(firstMintIt != createdMints.end());
-    const CSparkMintMeta firstMint =
-        pwalletMain->sparkWallet->getMintMeta(firstMintIt->k);
-
-    const auto rolloverMintIt = std::find_if(
-        createdMints.begin(), createdMints.end(),
-        [&mintTransactions](const CSparkMintMeta& mint) {
-            return mint.txid == mintTransactions[2].GetHash();
-        });
-    BOOST_REQUIRE(rolloverMintIt != createdMints.end());
-    const CSparkMintMeta rolloverMint =
-        pwalletMain->sparkWallet->getMintMeta(rolloverMintIt->k);
-
-    const CTransaction boundSpend = GenerateCustomSparkSpend(
-        {firstMint}, 4 * COIN);
-    const CTransaction unboundSpend = GenerateCustomSparkSpend(
-        {rolloverMint},
-        COIN / 2,
-        0,
-        SpendTransactionVersion::V1,
-        0,
-        rolloverReference->nHeight,
-        true);
-    BOOST_REQUIRE(!unboundSpend.vout.empty());
-
-    bool missingInputs = true;
-    {
-        LOCK(cs_main);
-        CValidationState boundState;
-        BOOST_REQUIRE(AcceptToMemoryPool(
-            mempool,
-            boundState,
-            MakeTransactionRef(boundSpend),
-            false,
-            &missingInputs));
-        BOOST_CHECK(!missingInputs);
-        CValidationState unboundState;
-        missingInputs = true;
-        BOOST_REQUIRE(AcceptToMemoryPool(
-            mempool,
-            unboundState,
-            MakeTransactionRef(unboundSpend),
-            false,
-            &missingInputs));
-        BOOST_CHECK(!missingInputs);
-    }
-    BOOST_REQUIRE(mempool.exists(boundSpend.GetHash()));
-    BOOST_REQUIRE(mempool.exists(unboundSpend.GetHash()));
-
-    CMutableTransaction descendant;
-    descendant.vin.resize(1);
-    descendant.vin[0].prevout = COutPoint(unboundSpend.GetHash(), 0);
-    descendant.vin[0].scriptSig = CScript() << OP_11;
-    descendant.vout.resize(1);
-    descendant.vout[0].scriptPubKey = CScript() << OP_TRUE;
-    descendant.vout[0].nValue = unboundSpend.vout[0].nValue - 1000;
-    TestMemPoolEntryHelper mempoolEntry;
-    mempool.addUnchecked(
-        descendant.GetHash(),
-        mempoolEntry.Height(chainActive.Height()).FromTx(descendant));
-    BOOST_REQUIRE(mempool.exists(descendant.GetHash()));
-
-    // Connecting any earlier block must leave both spends in place.
-    mempool.removeForBlock({}, chainActive.Height());
-    BOOST_CHECK(mempool.exists(boundSpend.GetHash()));
-    BOOST_CHECK(mempool.exists(unboundSpend.GetHash()));
-    BOOST_CHECK(mempool.exists(descendant.GetHash()));
-
-    const int h2Height = chainActive.Height() + 1;
-    UpdateRegtestSparkChaumV2Height(h2Height);
-
-    // Connecting HF-1 (current tip when H2 is the next height) drops only
-    // spends that fail H2 consensus, plus their descendants.
-    mempool.removeForBlock({}, chainActive.Height());
-    BOOST_CHECK(mempool.exists(boundSpend.GetHash()));
-    BOOST_CHECK(!mempool.exists(unboundSpend.GetHash()));
-    BOOST_CHECK(!mempool.exists(descendant.GetHash()));
 
     mempool.clear();
 }
@@ -2589,8 +2125,6 @@ BOOST_AUTO_TEST_CASE(spark_stem_admission_records_linking_tags)
 
 BOOST_AUTO_TEST_CASE(spark_block_evicts_all_conflicting_spends_from_mempool_and_stem)
 {
-    RestoreSparkActivationHeights restoreActivationHeights;
-
     GenerateBlocks(500);
     std::vector<CMutableTransaction> mintTransactions;
     const auto createdMints =
@@ -2647,8 +2181,6 @@ BOOST_AUTO_TEST_CASE(spark_block_evicts_all_conflicting_spends_from_mempool_and_
         BOOST_REQUIRE(stemPool.sparkState.HasLTag(tagsB.front()));
     }
 
-    const int h2Height = chainActive.Height() + 1;
-    UpdateRegtestSparkActivationHeights(&h2Height, &h2Height);
     const CTransaction v2Both = GenerateCustomSparkSpend(
         fiveCoinMints, 9 * COIN, 0, SpendTransactionVersion::V2);
     BOOST_REQUIRE(v2Both.IsSparkSpendV2());
@@ -2678,10 +2210,6 @@ BOOST_AUTO_TEST_CASE(spark_v2_private_fee_reporting_and_coin_control)
     RestoreBroadcastSetting restoreBroadcast;
     pwalletMain->SetBroadcastTransactions(true);
 
-    struct ResetActivationHeights {
-        RestoreSparkActivationHeights sparkHeights;
-    } resetActivationHeights;
-
     GenerateBlocks(500);
     std::vector<CMutableTransaction> mintTransactions;
     GenerateMints({5 * COIN, 5 * COIN}, mintTransactions);
@@ -2690,8 +2218,6 @@ BOOST_AUTO_TEST_CASE(spark_v2_private_fee_reporting_and_coin_control)
     GenerateBlocks(10);
 
     const int activationHeight = chainActive.Height() + 1;
-    UpdateRegtestSparkActivationHeights(
-        &activationHeight, &activationHeight);
 
     // Per-send fee controls must govern both selection and the final size
     // check. The wallet must also report the exact post-fee private recipient
@@ -2985,25 +2511,18 @@ BOOST_AUTO_TEST_CASE(spark_spend_commit_persists_outputs_before_mempool)
     sparkState->Reset();
 }
 
-BOOST_AUTO_TEST_CASE(spark_single_input_historical_batch_verification)
+BOOST_AUTO_TEST_CASE(spark_alias_and_v1_multi_input_are_rejected_in_batches)
 {
     BatchProofContainer* batch = BatchProofContainer::get_instance();
-    struct ResetBatchAndActivation {
+    struct ResetBatch {
         BatchProofContainer* batch;
-        RestoreSparkActivationHeights heights;
-        explicit ResetBatchAndActivation(BatchProofContainer* batchIn)
-            : batch(batchIn)
-        {
-        }
-        ~ResetBatchAndActivation()
+        ~ResetBatch()
         {
             batch->init();
         }
     } reset{batch};
 
-    // Stay below regtest nSparkSingleInputStartBlock (500) so historical
-    // multi-input spends remain consensus-valid for the first check.
-    GenerateBlocks(200);
+    GenerateBlocks(500);
 
     std::vector<CMutableTransaction> mintTransactions;
     const auto createdMints =
@@ -3020,7 +2539,6 @@ BOOST_AUTO_TEST_CASE(spark_single_input_historical_batch_verification)
     BOOST_REQUIRE_EQUAL(selectedMints.size(), 2U);
     const CTransaction multiInputSpend(
         GenerateCustomSparkSpend(selectedMints, 9 * COIN));
-    SpendTransaction parsedMultiInput = ParseSparkSpend(multiInputSpend);
     constexpr uint64_t groupIdAliasOffset = uint64_t{1} << 32;
     const CTransaction aliasedSpend(GenerateCustomSparkSpend(
         {selectedMints.front()}, 4 * COIN, groupIdAliasOffset));
@@ -3034,73 +2552,6 @@ BOOST_AUTO_TEST_CASE(spark_single_input_historical_batch_verification)
         parsedAlias.getCoinGroupIds().front() >
         static_cast<uint64_t>(std::numeric_limits<int32_t>::max()));
 
-    batch->init(BatchProofContainer::Mode::Deferred);
-    CValidationState historicalState;
-    CSparkTxInfo historicalInfo;
-    BOOST_REQUIRE(CheckSparkTransaction(
-        multiInputSpend,
-        historicalState,
-        multiInputSpend.GetHash(),
-        false,
-        chainActive.Height(),
-        false,
-        true,
-        &historicalInfo));
-    batch->finalize();
-    BOOST_CHECK(batch->verify_pending());
-    batch->remove(parsedMultiInput);
-
-
-    // Pre-activation blocks retain the deployed 32-bit group ID
-    // interpretation, including when their proofs are collected in a batch.
-    CValidationState legacyAliasState;
-    CSparkTxInfo legacyAliasInfo;
-    BOOST_REQUIRE(CheckSparkTransaction(
-        aliasedSpend,
-        legacyAliasState,
-        aliasedSpend.GetHash(),
-        false,
-        chainActive.Height(),
-        false,
-        true,
-        &legacyAliasInfo));
-
-    batch->init(BatchProofContainer::Mode::Deferred);
-    CValidationState legacyBatchState;
-    CSparkTxInfo legacyBatchInfo;
-    BOOST_REQUIRE(CheckSparkTransaction(
-        aliasedSpend,
-        legacyBatchState,
-        aliasedSpend.GetHash(),
-        false,
-        chainActive.Height(),
-        false,
-        true,
-        &legacyBatchInfo));
-    batch->finalize();
-    BOOST_CHECK(batch->verify_pending());
-    batch->remove(parsedAlias);
-
-    // Exercise the post-single-input batch as well; it has a separate
-    // collection and verification path.
-    UpdateRegtestSparkSingleInputHeight(chainActive.Height());
-    batch->init(BatchProofContainer::Mode::Deferred);
-    CValidationState currentBatchState;
-    CSparkTxInfo currentBatchInfo;
-    BOOST_REQUIRE(CheckSparkTransaction(
-        aliasedSpend,
-        currentBatchState,
-        aliasedSpend.GetHash(),
-        false,
-        chainActive.Height(),
-        false,
-        true,
-        &currentBatchInfo));
-    batch->finalize();
-    BOOST_CHECK(batch->verify_pending());
-    batch->remove(parsedAlias);
-
-    // Upgraded mempools reject aliases before consensus activation.
     CValidationState mempoolAliasState;
     BOOST_CHECK(!CheckSparkTransaction(
         aliasedSpend,
@@ -3115,7 +2566,6 @@ BOOST_AUTO_TEST_CASE(spark_single_input_historical_batch_verification)
     BOOST_REQUIRE(mempoolAliasState.IsInvalid(mempoolAliasDoS));
     BOOST_CHECK_EQUAL(mempoolAliasDoS, 0);
 
-    UpdateRegtestSparkChaumV2Height(chainActive.Height());
     CValidationState activeAliasState;
     CSparkTxInfo activeAliasInfo;
     BOOST_CHECK(!CheckSparkTransaction(
@@ -3165,7 +2615,6 @@ BOOST_AUTO_TEST_CASE(spark_single_input_historical_batch_verification)
 
 BOOST_AUTO_TEST_CASE(recent_spark_blocks_preserve_batch_and_cache_semantics)
 {
-    RestoreSparkActivationHeights resetActivationHeights;
     auto* batch = BatchProofContainer::get_instance();
     struct ResetBatch {
         BatchProofContainer* batch;
@@ -3174,9 +2623,6 @@ BOOST_AUTO_TEST_CASE(recent_spark_blocks_preserve_batch_and_cache_semantics)
     GenerateBlocks(500);
 
     for (auto version : {SpendTransactionVersion::V1, SpendTransactionVersion::V2}) {
-        if (version == SpendTransactionVersion::V2)
-            UpdateRegtestSparkChaumV2Height(chainActive.Height() + 1);
-
         std::vector<CMutableTransaction> mintTransactions;
         const auto mints = GenerateMints({5 * COIN, 10 * COIN}, mintTransactions);
         mempool.clear();
@@ -3582,10 +3028,8 @@ BOOST_AUTO_TEST_CASE(verifydb_rejects_cross_block_spark_double_spend)
     sparkState->Reset();
 }
 
-BOOST_AUTO_TEST_CASE(spark_single_input_block_boundary_and_reorg)
+BOOST_AUTO_TEST_CASE(spark_v1_single_input_block_and_reorg)
 {
-    RestoreSparkActivationHeights resetActivationHeights;
-
     GenerateBlocks(500);
     std::vector<CMutableTransaction> mintTransactions;
     const auto createdMints = GenerateMints(
@@ -3604,61 +3048,39 @@ BOOST_AUTO_TEST_CASE(spark_single_input_block_boundary_and_reorg)
     }
     BOOST_REQUIRE_EQUAL(fiveCoinMints.size(), 4U);
 
-    const CTransaction historicalMultiInput =
+    const CTransaction multiInput =
         GenerateCustomSparkSpend(
             {fiveCoinMints[0], fiveCoinMints[1]}, 9 * COIN);
-    const CTransaction activeMultiInput =
-        GenerateCustomSparkSpend(
-            {fiveCoinMints[2], fiveCoinMints[3]}, 9 * COIN);
-    const CTransaction activeSingleInput(
-        GenerateSparkSpend({4 * COIN}, {}, nullptr));
+    const CTransaction singleInput =
+        GenerateCustomSparkSpend({fiveCoinMints[2]}, 4 * COIN);
     mempool.clear();
 
     const int baseHeight = chainActive.Height();
-    const int activationHeight = baseHeight + 2;
-    UpdateRegtestSparkSingleInputHeight(activationHeight);
 
-    BOOST_CHECK(IsSparkSpendFormatAllowed(
-        historicalMultiInput, activationHeight - 1));
-    BOOST_CHECK(!IsSparkSpendFormatAllowed(
-        historicalMultiInput, activationHeight));
-    BOOST_CHECK(IsSparkSpendFormatAllowed(
-        activeSingleInput, activationHeight));
+    BOOST_CHECK(!IsSparkSpendFormatAllowed(multiInput));
+    BOOST_CHECK(IsSparkSpendFormatAllowed(singleInput));
 
     TestMemPoolEntryHelper mempoolEntry;
     mempool.addUnchecked(
-        historicalMultiInput.GetHash(),
-        mempoolEntry.Height(baseHeight).FromTx(historicalMultiInput));
-    BOOST_REQUIRE(mempool.exists(historicalMultiInput.GetHash()));
+        multiInput.GetHash(),
+        mempoolEntry.Height(baseHeight).FromTx(multiInput));
+    BOOST_REQUIRE(mempool.exists(multiInput.GetHash()));
     {
         LOCK(cs_main);
         mempool.removeForReorg(
-            pcoinsTip, activationHeight - 1, LOCKTIME_VERIFY_SEQUENCE);
+            pcoinsTip, baseHeight + 1, LOCKTIME_VERIFY_SEQUENCE);
     }
-    BOOST_CHECK(mempool.exists(historicalMultiInput.GetHash()));
-    {
-        LOCK(cs_main);
-        mempool.removeForReorg(
-            pcoinsTip, activationHeight, LOCKTIME_VERIFY_SEQUENCE);
-    }
-    BOOST_CHECK(!mempool.exists(historicalMultiInput.GetHash()));
+    BOOST_CHECK(!mempool.exists(multiInput.GetHash()));
 
-    CBlockIndex* historicalIndex =
-        GenerateBlock({CMutableTransaction(historicalMultiInput)});
-    BOOST_REQUIRE(historicalIndex);
-    BOOST_REQUIRE_EQUAL(chainActive.Height(), activationHeight - 1);
-    const CBlock historicalBlock = GetCBlock(historicalIndex);
+    BOOST_CHECK(!GenerateBlock({CMutableTransaction(multiInput)}));
+    BOOST_CHECK_EQUAL(chainActive.Height(), baseHeight);
 
-    BOOST_CHECK(!GenerateBlock({CMutableTransaction(activeMultiInput)}));
-    BOOST_CHECK_EQUAL(chainActive.Height(), activationHeight - 1);
+    CBlockIndex* index = GenerateBlock({CMutableTransaction(singleInput)});
+    BOOST_REQUIRE(index);
+    BOOST_REQUIRE_EQUAL(chainActive.Height(), baseHeight + 1);
+    const CBlock block = GetCBlock(index);
 
-    CBlockIndex* activationIndex =
-        GenerateBlock({CMutableTransaction(activeSingleInput)});
-    BOOST_REQUIRE(activationIndex);
-    BOOST_REQUIRE_EQUAL(chainActive.Height(), activationHeight);
-    const CBlock activationBlock = GetCBlock(activationIndex);
-
-    BOOST_REQUIRE(DisconnectBlocks(2));
+    BOOST_REQUIRE(DisconnectBlocks(1));
     BOOST_REQUIRE_EQUAL(chainActive.Height(), baseHeight);
 
     const auto reconnect = [](const CBlock& block) {
@@ -3667,11 +3089,9 @@ BOOST_AUTO_TEST_CASE(spark_single_input_block_boundary_and_reorg)
         BOOST_REQUIRE(ActivateBestChain(state, ::Params(), shared));
     };
 
-    // Supplying the first disconnected block lets ActivateBestChain reconnect
-    // the known two-block branch across the boundary in one activation step.
-    reconnect(historicalBlock);
-    BOOST_CHECK_EQUAL(chainActive.Height(), activationHeight);
-    BOOST_CHECK(chainActive.Tip()->GetBlockHash() == activationBlock.GetHash());
+    reconnect(block);
+    BOOST_CHECK_EQUAL(chainActive.Height(), baseHeight + 1);
+    BOOST_CHECK(chainActive.Tip()->GetBlockHash() == block.GetHash());
 }
 
 BOOST_AUTO_TEST_CASE(spark_proof_cache_is_invalidated_on_cover_set_reorg)
@@ -3773,7 +3193,6 @@ BOOST_AUTO_TEST_CASE(spark_proof_cache_is_invalidated_on_cover_set_reorg)
 
 BOOST_AUTO_TEST_CASE(spark_unknown_cover_set_reference_is_not_mempool_admissible)
 {
-    RestoreSparkActivationHeights resetActivationHeights;
     struct RestoreSparkGroupLimits {
         CSparkState* state;
         CSparkState original;
@@ -3982,37 +3401,10 @@ BOOST_AUTO_TEST_CASE(spark_unknown_cover_set_reference_is_not_mempool_admissible
     BOOST_CHECK_EQUAL(dos, 0);
 
     const int activationHeight = chainActive.Height() + 1;
-    const int exactReferencesHeight = activationHeight + 1;
-    UpdateRegtestSparkSingleInputHeight(activationHeight);
-    UpdateRegtestSparkChaumV2Height(exactReferencesHeight);
 
     BatchProofContainer* batch = BatchProofContainer::get_instance();
     batch->init();
-    CValidationState legacyExtraReferenceState;
-    CSparkTxInfo legacyExtraReferenceInfo;
-    BOOST_REQUIRE(CheckSparkTransaction(
-        extraReference,
-        legacyExtraReferenceState,
-        extraReference.GetHash(),
-        false,
-        activationHeight,
-        false,
-        true,
-        &legacyExtraReferenceInfo));
-
     batch->init(BatchProofContainer::Mode::Deferred);
-    CValidationState legacyBatchedExtraReferenceState;
-    CSparkTxInfo legacyBatchedExtraReferenceInfo;
-    BOOST_REQUIRE(CheckSparkTransaction(
-        extraReference,
-        legacyBatchedExtraReferenceState,
-        extraReference.GetHash(),
-        false,
-        activationHeight,
-        false,
-        true,
-        &legacyBatchedExtraReferenceInfo));
-
     CValidationState batchedExtraReferenceState;
     CSparkTxInfo batchedExtraReferenceInfo;
     BOOST_CHECK(!CheckSparkTransaction(
@@ -4020,7 +3412,7 @@ BOOST_AUTO_TEST_CASE(spark_unknown_cover_set_reference_is_not_mempool_admissible
         batchedExtraReferenceState,
         extraReference.GetHash(),
         false,
-        exactReferencesHeight,
+        activationHeight,
         false,
         true,
         &batchedExtraReferenceInfo));
@@ -4048,18 +3440,6 @@ BOOST_AUTO_TEST_CASE(spark_unknown_cover_set_reference_is_not_mempool_admissible
     batch->finalize();
     BOOST_CHECK(batch->verify_pending());
 
-    CValidationState historicalState;
-    CSparkTxInfo historicalInfo;
-    BOOST_CHECK(CheckSparkTransaction(
-        CTransaction(unknownReference),
-        historicalState,
-        unknownReference.GetHash(),
-        false,
-        activationHeight - 1,
-        false,
-        true,
-        &historicalInfo));
-
     CValidationState activeState;
     CSparkTxInfo activeInfo;
     BOOST_CHECK(!CheckSparkTransaction(
@@ -4076,43 +3456,6 @@ BOOST_AUTO_TEST_CASE(spark_unknown_cover_set_reference_is_not_mempool_admissible
 
     mempool.clear();
     sparkState->Reset();
-}
-
-BOOST_AUTO_TEST_CASE(spark_activation_order_is_validated)
-{
-    RestoreSparkActivationHeights restore;
-    Consensus::Params& consensus =
-        const_cast<Consensus::Params&>(::Params().GetConsensus());
-
-    BOOST_CHECK_THROW(
-        UpdateRegtestSparkChaumV2Height(100), std::runtime_error);
-    BOOST_CHECK_EQUAL(consensus.nSparkChaumV2StartBlock, restore.v2);
-
-    UpdateRegtestSparkSingleInputHeight(100);
-    UpdateRegtestSparkChaumV2Height(100);
-    BOOST_CHECK_NO_THROW(ValidateSparkActivationHeights(consensus));
-
-    // Raising both past the previous V2 height must succeed when applied
-    // together (CLI parses both before validating the final pair).
-    const int jointSingle = 800;
-    const int jointV2 = 900;
-    UpdateRegtestSparkActivationHeights(&jointSingle, &jointV2);
-    BOOST_CHECK_EQUAL(consensus.nSparkSingleInputStartBlock, 800);
-    BOOST_CHECK_EQUAL(consensus.nSparkChaumV2StartBlock, 900);
-
-    // An invalid joint update leaves the previous pair unchanged.
-    const int badSingle = 950;
-    const int badV2 = 900;
-    BOOST_CHECK_THROW(
-        UpdateRegtestSparkActivationHeights(&badSingle, &badV2),
-        std::runtime_error);
-    BOOST_CHECK_EQUAL(consensus.nSparkSingleInputStartBlock, 800);
-    BOOST_CHECK_EQUAL(consensus.nSparkChaumV2StartBlock, 900);
-
-    // single-input must not follow V2 (901 > 900).
-    consensus.nSparkSingleInputStartBlock = 901;
-    BOOST_CHECK_THROW(
-        ValidateSparkActivationHeights(consensus), std::runtime_error);
 }
 
 BOOST_AUTO_TEST_CASE(coingroup)

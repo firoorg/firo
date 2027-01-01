@@ -119,7 +119,7 @@ BOOST_AUTO_TEST_CASE(standalone_smint_has_no_wallet_provenance)
     spark::CSparkTxInfo info;
     BOOST_REQUIRE(CheckTransaction(
         mixedTransaction, validationState, true, mixedTransaction.GetHash(),
-        false, ::Params().GetConsensus().nSparkChaumV2StartBlock,
+        false, chainActive.Height() + 1,
         false, true, &info));
     BOOST_REQUIRE_EQUAL(info.mints.size(), 1U);
 
@@ -636,7 +636,7 @@ BOOST_AUTO_TEST_CASE(spend)
     sparkState->Reset();
 }
 
-BOOST_AUTO_TEST_CASE(spend_rejects_unbound_cover_set_during_h2_policy_lead)
+BOOST_AUTO_TEST_CASE(spend_rejects_unbound_cover_set)
 {
     struct RestoreSparkTestState {
         ~RestoreSparkTestState()
@@ -646,25 +646,24 @@ BOOST_AUTO_TEST_CASE(spend_rejects_unbound_cover_set_during_h2_policy_lead)
         }
     } restoreSparkTestState;
 
-    struct RestoreActivationHeights {
+    // The first block of the group isn't covered by the set hash below this height
+    struct RestoreSetHashHeight {
         Consensus::Params& consensus;
-        int singleInput;
-        int v2;
+        int height;
 
-        RestoreActivationHeights()
+        RestoreSetHashHeight()
             : consensus(const_cast<Consensus::Params&>(
                 ::Params().GetConsensus()))
-            , singleInput(consensus.nSparkSingleInputStartBlock)
-            , v2(consensus.nSparkChaumV2StartBlock)
+            , height(consensus.nSparkChaumV2StartBlock)
         {
+            consensus.nSparkChaumV2StartBlock = INT_MAX;
         }
 
-        ~RestoreActivationHeights()
+        ~RestoreSetHashHeight()
         {
-            consensus.nSparkSingleInputStartBlock = singleInput;
-            consensus.nSparkChaumV2StartBlock = v2;
+            consensus.nSparkChaumV2StartBlock = height;
         }
-    } restoreActivationHeights;
+    } restoreSetHashHeight;
 
     GenerateBlocks(500);
     std::vector<CMutableTransaction> mintTransactions;
@@ -673,10 +672,6 @@ BOOST_AUTO_TEST_CASE(spend_rejects_unbound_cover_set_during_h2_policy_lead)
     BOOST_REQUIRE(GenerateBlock(mintTransactions));
     GenerateBlocks(5);
     pwalletMain->sparkWallet->FinishTasks();
-
-    const int nextHeight = chainActive.Height() + 1;
-    const int h2Height = nextHeight + 10;
-    UpdateRegtestSparkActivationHeights(&nextHeight, &h2Height);
 
     try {
         GenerateSparkSpend({COIN}, {}, nullptr);

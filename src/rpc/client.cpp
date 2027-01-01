@@ -200,8 +200,6 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "getsparknames", 0, {} },
     { "requestsparknametransfer", 2, {} },
 
-    /* Evo spork */
-    { "spork", 2, "features"},
     /* BIP47 */
     { "listrapaddresses", 0, "verbose"},
 };

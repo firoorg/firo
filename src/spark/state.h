@@ -61,10 +61,10 @@ std::vector<spark::Coin>  GetSparkMintCoins(const CTransaction &tx);
 size_t GetSpendInputs(const CTransaction &tx);
 CAmount GetSpendTransparentAmount(const CTransaction& tx);
 
-/** Whether a Spark spend has a format mineable at the given block height. */
-bool IsSparkSpendFormatAllowed(const CTransaction& tx, int height);
+/** Whether a Spark spend has a mineable format. */
+bool IsSparkSpendFormatAllowed(const CTransaction& tx);
 
-bool CheckSparkBlock(CValidationState &state, const CBlock& block, int nBlockHeight);
+bool CheckSparkBlock(CValidationState &state, const CBlock& block);
 
 /** Reject repeated Spark coin identities within a block or at an earlier height. */
 bool CheckSparkMintDuplicates(
@@ -104,6 +104,9 @@ bool CheckSparkTransaction(
         bool isCheckWallet,
         bool fStatefulSigmaCheck,
         CSparkTxInfo* sparkTxInfo);
+
+/** Collect Spark data of a transaction from a trusted block without verifying it. Throws if parsing fails. */
+void AddTrustedSparkTransaction(const CTransaction& tx, const uint256& hashTx, int nHeight, CSparkTxInfo& sparkTxInfo);
 
 bool GetOutPoint(COutPoint& outPoint, const spark::Coin& coin);
 bool GetOutPoint(COutPoint& outPoint, const uint256& coinHash);

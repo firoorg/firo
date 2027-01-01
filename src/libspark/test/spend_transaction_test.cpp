@@ -21,7 +21,7 @@ static std::vector<unsigned char> random_char_vector() {
 
 BOOST_FIXTURE_TEST_SUITE(spark_spend_transaction_tests, BasicTestingSetup)
 
-BOOST_AUTO_TEST_CASE(historical_multi_input_verification_is_explicit)
+BOOST_AUTO_TEST_CASE(multi_input_requires_v2)
 {
     // Parameters
     const Params* params;
@@ -132,11 +132,8 @@ BOOST_AUTO_TEST_CASE(historical_multi_input_verification_is_explicit)
         out_coin_data
     );
 
-    // Pre-activation spends remain verifiable only through the historical
-    // path. The default verifier applies the current single-input rule.
+    // V1 spends are limited to a single input.
     transaction.setCoverSets(cover_set_data);
-    BOOST_REQUIRE(SpendTransaction::verifyHistorical(
-        transaction, cover_sets));
     BOOST_CHECK(!SpendTransaction::verify(transaction, cover_sets));
 
     // V2 uses the componentwise relation and is valid for the same honest

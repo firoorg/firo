@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 from test_framework.test_framework import BitcoinTestFramework
-from test_framework.util import assert_equal, assert_raises_message, JSONRPCException
+from test_framework.util import assert_equal
 
 class SparkMintTest(BitcoinTestFramework):
     def set_test_params(self):
@@ -8,10 +8,6 @@ class SparkMintTest(BitcoinTestFramework):
         self.setup_clean_chain = True
 
     def run_test(self):
-        assert_raises_message(
-            JSONRPCException,
-            "Spark is not activated yet",
-            self.nodes[0].mintspark, 1)
         self.nodes[0].generate(501)
 
         # generate coins

@@ -80,16 +80,6 @@ BOOST_AUTO_TEST_CASE(transition)
     CBlock ppBlock = CreateAndProcessBlock({}, m_coinbaseKey);
     BOOST_ASSERT(chainActive.Height() == oldHeight+1);
     BOOST_ASSERT(ppBlock.IsProgPow());
-
-    // Try to add regular block after PP one. Should throw an exception
-    SetMockTime(mutableParams.nPPSwitchTime-1);
-    try {
-        CreateBlock({}, m_coinbaseKey);
-        BOOST_ASSERT(false);
-    }
-    catch (std::runtime_error &err) {
-        BOOST_ASSERT(std::string(err.what()).find("bad-blk-progpow-state") != std::string::npos);
-    }
 }
 
 BOOST_AUTO_TEST_CASE(corruption)

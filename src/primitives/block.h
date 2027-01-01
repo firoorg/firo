@@ -13,7 +13,6 @@
 #include "serialize.h"
 #include "uint256.h"
 #include "definition.h"
-#include "crypto/MerkleTreeProof/mtp.h"
 #include "crypto/progpow.h"
 #include "firo_params.h"
 #include "crypto/progpow.h"
@@ -49,12 +48,14 @@ inline int GetZerocoinChainID()
     return 0x0001; // We are the first :)
 }
 
-// Firo - MTP
+// Firo - MTP. The proofs are not verified anymore, they are only (de)serialized.
 class CMTPHashData {
 public:
+    static constexpr int MTP_L = 64;
+
     uint8_t hashRootMTP[16]; // 16 is 128 bit of blake2b
-    uint64_t nBlockMTP[mtp::MTP_L*2][128]; // 128 is ARGON2_QWORDS_IN_BLOCK
-    std::deque<std::vector<uint8_t>> nProofMTP[mtp::MTP_L*3];
+    uint64_t nBlockMTP[MTP_L*2][128]; // 128 is ARGON2_QWORDS_IN_BLOCK
+    std::deque<std::vector<uint8_t>> nProofMTP[MTP_L*3];
 
     CMTPHashData() {
         memset(hashRootMTP, 0, sizeof(hashRootMTP));
@@ -84,7 +85,7 @@ public:
             return;
 
         READWRITE(nBlockMTP);
-        for (int i = 0; i < mtp::MTP_L*3; i++) {
+        for (int i = 0; i < MTP_L*3; i++) {
             assert(nProofMTP[i].size() < 256);
             uint8_t numberOfProofBlocks = (uint8_t)nProofMTP[i].size();
             READWRITE(numberOfProofBlocks);
@@ -105,7 +106,7 @@ public:
             return;
 
         READWRITE(nBlockMTP);
-        for (int i = 0; i < mtp::MTP_L*3; i++) {
+        for (int i = 0; i < MTP_L*3; i++) {
             uint8_t numberOfProofBlocks;
             READWRITE(numberOfProofBlocks);
             for (uint8_t j=0; j<numberOfProofBlocks; j++) {

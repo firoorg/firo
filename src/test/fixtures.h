@@ -60,16 +60,6 @@ struct ZerocoinTestingSetup109 : public ZerocoinTestingSetupBase {
         ZerocoinTestingSetup109();
 };
 
-struct MtpMalformedTestingSetup : public ZerocoinTestingSetupBase {
-        MtpMalformedTestingSetup();
-
-    CBlock CreateBlock(
-            const CScript&, bool);
-
-    CBlock CreateAndProcessBlock(
-        const CScript&, bool);
-};
-
 struct SparkTestingSetup : public TestChain100Setup
 {
 public:

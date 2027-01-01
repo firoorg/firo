@@ -1039,8 +1039,7 @@ public:
             const CCoinControl *coinControl = NULL);
 
     /**
-     * Build a Spark spend. Chaum V2 is selected when the next block is at or
-     * past nSparkChaumV2StartBlock.
+     * Build a Spark V2 spend.
      * @param[in] expectedNextBlockHeight Caller snapshot of chainActive.Height()+1.
      *     If >= 0, it must still match at construction or the call throws.
      *     The default -1 skips that check.
@@ -1059,8 +1058,7 @@ public:
             std::vector<CAmount>* recipientAmounts = nullptr);
 
     /**
-     * Build a Spark name transaction using the next block's activation rules
-     * (name format, fee script, and Chaum V2).
+     * Build a Spark name transaction.
      * @param[in] expectedNextBlockHeight Caller snapshot of chainActive.Height()+1.
      *     If >= 0, it must still match at construction or the call throws.
      *     The default -1 skips that check.

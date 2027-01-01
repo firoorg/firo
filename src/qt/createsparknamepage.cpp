@@ -110,14 +110,7 @@ CreateSparkNamePage::CreateSparkNamePage(const PlatformStyle *platformStyle, QWi
         }
     });
     ui->addressOptionsButton->setMenu(addressMenu);
-    int nextBlockHeight;
-    {
-        LOCK(cs_main);
-        nextBlockHeight = chainActive.Height() + 1;
-    }
-    const int maximumYears = nextBlockHeight >= Params().GetConsensus().nSparkNamesV21StartBlock
-        ? 15
-        : 10;
+    const int maximumYears = 15;
     ui->numberOfYearsEdit->setValue(1);
     ui->numberOfYearsEdit->setRange(1, maximumYears);
     updateFee();
@@ -278,14 +271,11 @@ void CreateSparkNamePage::setExtendMode(const QString &name, const QString &addr
             sparkNameManager->GetSparkNameBlockHeight(
                 CSparkNameManager::ToUpper(name.toStdString())));
 
-        int maximumYears = 10;
-        if (nextBlockHeight >= Params().GetConsensus().nSparkNamesV21StartBlock) {
-            const int64_t remainingBlocks = std::max<int64_t>(
-                0, expirationHeight - nextBlockHeight);
-            const int64_t availableBlocks = std::max<int64_t>(
-                0, MAXIMUM_SPARK_NAME_VALIDITY - remainingBlocks);
-            maximumYears = static_cast<int>(availableBlocks / SPARK_NAME_BLOCKS_PER_YEAR);
-        }
+        const int64_t remainingBlocks = std::max<int64_t>(
+            0, expirationHeight - nextBlockHeight);
+        const int64_t availableBlocks = std::max<int64_t>(
+            0, MAXIMUM_SPARK_NAME_VALIDITY - remainingBlocks);
+        const int maximumYears = static_cast<int>(availableBlocks / SPARK_NAME_BLOCKS_PER_YEAR);
 
         {
             const QSignalBlocker blocker(ui->numberOfYearsEdit);
@@ -383,10 +373,6 @@ void CreateSparkNamePage::accept()
         return;
     }
 
-    if (!model->sparkNamesAllowed()) {
-        QMessageBox::critical(this, tr("Error"), tr("Spark names are not yet allowed"));
-        return;
-    }
     QString sparkName = ui->sparkNameEdit->text();
     QString sparkAddress = ui->sparkAddressEdit->text().trimmed();
     int numberOfYears = ui->numberOfYearsEdit->value();
@@ -456,10 +442,8 @@ void CreateSparkNamePage::updateFee() {
                     CSparkNameManager::ToUpper(sparkName.toStdString())));
 
             int64_t estimatedExpirationHeight = nextBlockHeight + newValidityBlocks;
-            if (nextBlockHeight >= Params().GetConsensus().nSparkNamesV21StartBlock) {
-                estimatedExpirationHeight += std::max<int64_t>(
-                    0, currentExpirationHeight - nextBlockHeight);
-            }
+            estimatedExpirationHeight += std::max<int64_t>(
+                0, currentExpirationHeight - nextBlockHeight);
             const int64_t blocksFromNow = std::max<int64_t>(
                 0, estimatedExpirationHeight - currentBlockHeight);
 
@@ -493,10 +477,7 @@ bool CreateSparkNamePage::CreateSparkNameTransaction(const std::string &name, co
         }
 
         CSparkNameTxData sparkNameData;
-        sparkNameData.nVersion = nextBlockHeight >=
-                consensusParams.nSparkNamesV2StartBlock
-            ? CSparkNameTxData::CURRENT_VERSION
-            : 1;
+        sparkNameData.nVersion = CSparkNameTxData::CURRENT_VERSION;
         sparkNameData.operationType = (uint8_t)CSparkNameTxData::opRegister;
         sparkNameData.name = name;
         sparkNameData.sparkAddress = address;

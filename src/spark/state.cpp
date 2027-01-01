@@ -203,6 +203,7 @@ static int NextBlockHeight(CChain* chain)
 }
 
 // After Chaum V2, cover-set hash lookup includes the group's first mint block.
+// The stored hashes of the trusted blocks still have to be computed the old way.
 // INT_MAX / negative values are mempool sentinels, not consensus heights.
 static bool IncludeFirstBlockSetHash(int height)
 {
@@ -433,21 +434,9 @@ CAmount GetSpendTransparentAmount(const CTransaction& tx) {
     return result;
 }
 
-bool IsSparkSpendFormatAllowed(const CTransaction& tx, int height)
+bool IsSparkSpendFormatAllowed(const CTransaction& tx)
 {
-    if (!tx.IsSparkSpend()) {
-        return true;
-    }
-
-    const auto& consensus = ::Params().GetConsensus();
-    if (tx.IsSparkSpendV2()) {
-        return height >= consensus.nSparkChaumV2StartBlock;
-    }
-
-    const int singleInputActivation = std::min(
-        consensus.nSparkSingleInputStartBlock,
-        consensus.nSparkChaumV2StartBlock);
-    if (height < singleInputActivation) {
+    if (!tx.IsSparkSpend() || tx.IsSparkSpendV2()) {
         return true;
     }
 
@@ -482,22 +471,24 @@ bool ConnectBlockSpark(
     
     // Add spark transaction information to index
     if (pblock && pblock->sparkTxInfo) {
-        if (!CheckSparkBlock(state, *pblock, pindexNew->nHeight)) {
-            return false;
-        }
-
-        BOOST_FOREACH(auto& lTag, pblock->sparkTxInfo->spentLTags) {
-            CSparkState& validationState =
-                SparkStateForValidation(isVerifyDB);
-            if (!CheckLTag(
-                    state,
-                    pblock->sparkTxInfo.get(),
-                    lTag.first,
-                    pindexNew->nHeight,
-                    !isVerifyDB || activeVerifyDBContext,
-                    validationState
-            )) {
+        if (!chainparams.GetConsensus().IsTrustedHeight(pindexNew->nHeight)) {
+            if (!CheckSparkBlock(state, *pblock)) {
                 return false;
+            }
+
+            BOOST_FOREACH(auto& lTag, pblock->sparkTxInfo->spentLTags) {
+                CSparkState& validationState =
+                    SparkStateForValidation(isVerifyDB);
+                if (!CheckLTag(
+                        state,
+                        pblock->sparkTxInfo.get(),
+                        lTag.first,
+                        pindexNew->nHeight,
+                        !isVerifyDB || activeVerifyDBContext,
+                        validationState
+                )) {
+                    return false;
+                }
             }
         }
 
@@ -533,8 +524,8 @@ bool ConnectBlockSpark(
         }
 
         // Reconnecting an existing index entry rebuilds transaction-derived
-        // Spark metadata. Keep active sporks and removed Spark names: the
-        // latter also contains expiry undo data that cannot be reconstructed
+        // Spark metadata. Keep removed Spark names: they
+        // also contain expiry undo data that cannot be reconstructed
         // when replaying against an already-applied name state.
         if (pindexNew->hasPrivacyData()) {
             auto& pd = pindexNew->ensurePrivacyData();
@@ -711,12 +702,6 @@ bool ConnectBlockSpark(
     
     sparkNameManager->AddBlock(pindexNew, fBackupRewrittenSparkNames);
 
-    if (!fJustCheck &&
-        pindexNew->nHeight + 1 ==
-            chainparams.GetConsensus().nSparkChaumV2StartBlock) {
-        ClearSparkSpendProofCache();
-    }
-
     return true;
 }
 
@@ -774,7 +759,7 @@ void DisconnectTipSpark(CBlock& block, CBlockIndex *pindexDelete) {
     RemoveSpendReferencingBlock(txpools.getStemTxPool(), pindexDelete);
 }
 
-bool CheckSparkBlock(CValidationState &state, const CBlock& block, int nBlockHeight) {
+bool CheckSparkBlock(CValidationState &state, const CBlock& block) {
     auto& consensus = ::Params().GetConsensus();
 
     CAmount blockSpendsValue = 0;
@@ -782,14 +767,14 @@ bool CheckSparkBlock(CValidationState &state, const CBlock& block, int nBlockHei
     for (const auto& tx : block.vtx) {
         auto txSpendsValue =  GetSpendTransparentAmount(*tx);
 
-        if (txSpendsValue > consensus.GetMaxValueSparkSpendPerTransaction(nBlockHeight)) {
+        if (txSpendsValue > consensus.nMaxValueSparkSpendPerTransaction) {
             return state.DoS(100, false, REJECT_INVALID,
                              "bad-txns-spark-spend-invalid");
         }
         blockSpendsValue += txSpendsValue;
     }
 
-    if (cmp::greater(blockSpendsValue, consensus.GetMaxValueSparkSpendPerBlock(nBlockHeight))) {
+    if (cmp::greater(blockSpendsValue, consensus.nMaxValueSparkSpendPerBlock)) {
         return state.DoS(100, false, REJECT_INVALID,
                          "bad-txns-spark-spend-invalid");
     }
@@ -921,31 +906,12 @@ bool CheckSparkSpendTransaction(
                          "CheckSparkSpendTransaction: can't mix spark spend input with other tx types or have more than one spend");
     }
 
-    Consensus::Params const & params = ::Params().GetConsensus();
-    int height = nHeight == INT_MAX ? chainActive.Height()+1 : nHeight;
     const bool isMempoolAcceptance = !sparkTxInfo && nHeight == INT_MAX;
     const bool isChaumV2 = tx.nType == TRANSACTION_SPARK_V2;
-    if (fStatefulSigmaCheck && isMempoolAcceptance && isChaumV2 &&
-        height < params.nSparkChaumV2StartBlock) {
-        // Do not parse or score a format that cannot enter the next block.
-        // This also keeps malformed premature payloads from affecting a peer's
-        // ban score before the format is active.
-        return state.DoS(
-            0,
-            false,
-            REJECT_NONSTANDARD,
-            "CheckSparkSpendTransaction: CHAUM_V2 is not active");
-    }
-    if (!isVerifyDB) {
-            if (height >= params.nSparkStartBlock) {
-                // data should be moved to v3 payload
-                if (tx.nVersion < 3 ||
-                    (tx.nType != TRANSACTION_SPARK &&
-                     tx.nType != TRANSACTION_SPARK_V2))
-                    return state.DoS(100, false, NSEQUENCE_INCORRECT,
-                                     "CheckSparkSpendTransaction: spark data should reside in transaction payload");
-            }
-    }
+    // data should be moved to v3 payload
+    if (tx.nVersion < 3 || (tx.nType != TRANSACTION_SPARK && !isChaumV2))
+        return state.DoS(100, false, NSEQUENCE_INCORRECT,
+                         "CheckSparkSpendTransaction: spark data should reside in transaction payload");
 
     std::shared_ptr<spark::SpendTransaction> spend;
 
@@ -987,33 +953,7 @@ bool CheckSparkSpendTransaction(
 
     if (!fStatefulSigmaCheck)
         return true;
-    if (isChaumV2 && height < params.nSparkChaumV2StartBlock) {
-        return state.DoS(isMempoolAcceptance ? 0 : 100,
-                         false,
-                         isMempoolAcceptance ? REJECT_NONSTANDARD : REJECT_INVALID,
-                         "CheckSparkSpendTransaction: CHAUM_V2 is not active");
-    }
-    const int singleInputActivation = std::min(
-        params.nSparkSingleInputStartBlock,
-        params.nSparkChaumV2StartBlock);
-    const bool enforceChaumV1SingleInput =
-        !isChaumV2 && height >= singleInputActivation;
-    const bool enforceCanonicalGroupIds = isMempoolAcceptance ||
-        height >= params.nSparkChaumV2StartBlock;
-
-    const bool requireChaumV1SingleInput =
-        !isChaumV2 && (isMempoolAcceptance
-            ? height >= (singleInputActivation - 10)
-            : enforceChaumV1SingleInput);
-    // Mempool policy leads consensus by 10 blocks so stale unbound proofs are
-    // drained before H2. Consensus itself binds only from H2 onward.
-    const bool enforceBoundCoverSetHash = isMempoolAcceptance
-        ? height >= (params.nSparkChaumV2StartBlock - 10)
-        : height >= params.nSparkChaumV2StartBlock;
-    const bool useBoundCoverSetHash =
-        height >= params.nSparkChaumV2StartBlock;
-    if (requireChaumV1SingleInput &&
-        spend->getUsedLTags().size() != 1) {
+    if (!isChaumV2 && spend->getUsedLTags().size() != 1) {
         return state.DoS(isMempoolAcceptance ? 0 : 100,
                          false,
                          isMempoolAcceptance ? REJECT_NONSTANDARD : REJECT_INVALID,
@@ -1025,33 +965,28 @@ bool CheckSparkSpendTransaction(
     const auto isInvalidGroupId = [](uint64_t id) {
         return id == 0 || id > static_cast<uint64_t>(std::numeric_limits<int32_t>::max());
     };
-    if (enforceCanonicalGroupIds &&
-        (std::any_of(ids.begin(), ids.end(), isInvalidGroupId) ||
-         std::any_of(idAndBlockHashes.begin(), idAndBlockHashes.end(),
-                     [&isInvalidGroupId](const auto& item) { return isInvalidGroupId(item.first); }))) {
+    if (std::any_of(ids.begin(), ids.end(), isInvalidGroupId) ||
+        std::any_of(idAndBlockHashes.begin(), idAndBlockHashes.end(),
+                    [&isInvalidGroupId](const auto& item) { return isInvalidGroupId(item.first); })) {
         return state.DoS(isMempoolAcceptance ? 0 : 100,
                          false,
                          isMempoolAcceptance ? REJECT_NONSTANDARD : REJECT_INVALID,
                          "CheckSparkSpendTransaction: invalid coin group id");
     }
-    const bool enforceExactCoverSetReferences = isMempoolAcceptance ||
-        height >= params.nSparkChaumV2StartBlock;
-    if (enforceExactCoverSetReferences) {
-        bool referencesMatchIds = false;
-        if (ids.size() == spend->getUsedLTags().size()) {
-            const std::set<uint64_t> uniqueIds(ids.begin(), ids.end());
-            referencesMatchIds =
-                idAndBlockHashes.size() == uniqueIds.size() &&
-                std::equal(
-                    uniqueIds.begin(), uniqueIds.end(), idAndBlockHashes.begin(),
-                    [](uint64_t id, const auto& item) { return id == item.first; });
-        }
-        if (!referencesMatchIds) {
-            return state.DoS(isMempoolAcceptance ? 0 : 100,
-                             false,
-                             isMempoolAcceptance ? REJECT_NONSTANDARD : REJECT_INVALID,
-                             "CheckSparkSpendTransaction: invalid cover set references");
-        }
+    bool referencesMatchIds = false;
+    if (ids.size() == spend->getUsedLTags().size()) {
+        const std::set<uint64_t> uniqueIds(ids.begin(), ids.end());
+        referencesMatchIds =
+            idAndBlockHashes.size() == uniqueIds.size() &&
+            std::equal(
+                uniqueIds.begin(), uniqueIds.end(), idAndBlockHashes.begin(),
+                [](uint64_t id, const auto& item) { return id == item.first; });
+    }
+    if (!referencesMatchIds) {
+        return state.DoS(isMempoolAcceptance ? 0 : 100,
+                         false,
+                         isMempoolAcceptance ? REJECT_NONSTANDARD : REJECT_INVALID,
+                         "CheckSparkSpendTransaction: invalid cover set references");
     }
     if (spend->getFee() > static_cast<uint64_t>(MAX_MONEY)) {
         return state.DoS(100, false, REJECT_INVALID,
@@ -1142,9 +1077,6 @@ bool CheckSparkSpendTransaction(
     for (const auto& idAndHash : idAndBlockHashes) {
         const uint64_t wireGroupId = idAndHash.first;
 
-        // Preserve the deployed 32-bit interpretation for historical blocks.
-        // Canonical ID rejection is gated on Chaum V2 so this lookup still
-        // matches pre-activation spends that wrap at 32 bits.
         const int stateGroupId = static_cast<int32_t>(wireGroupId);
         const int previousStateGroupId = static_cast<int32_t>(wireGroupId - 1);
         CSparkState::SparkCoinGroupInfo coinGroup;
@@ -1160,18 +1092,12 @@ bool CheckSparkSpendTransaction(
         }
 
         CBlockIndex *index = coinGroup.lastBlock;
-        // find index for block with hash of accumulatorBlockHash or set index to the coinGroup.firstBlock if not found
+        // find index for block with hash of accumulatorBlockHash
         while (index != coinGroup.firstBlock && index->GetBlockHash() != idAndHash.second)
             index = index->pprev;
 
-        const bool unknownReference =
-            index->GetBlockHash() != idAndHash.second;
-        if (unknownReference &&
-            (isMempoolAcceptance || isChaumV2 || enforceChaumV1SingleInput)) {
-            // Mempool admission is a non-punitive policy failure. Consensus
-            // retains the deployed first-block fallback only for historical
-            // V1 blocks before the single-input activation. V2 and later V1
-            // validation fail closed.
+        if (index->GetBlockHash() != idAndHash.second) {
+            // Mempool admission is a non-punitive policy failure.
             return state.DoS(
                 isMempoolAcceptance ? 0 : 100,
                 false,
@@ -1181,7 +1107,7 @@ bool CheckSparkSpendTransaction(
 
         // take the hash from last block of anonymity set
         std::vector<unsigned char> set_hash =
-            GetAnonymitySetHash(index, stateGroupId, false, useBoundCoverSetHash);
+            GetAnonymitySetHash(index, stateGroupId, false, true);
         CBlockIndex* referenceBlock = index;
 
         std::size_t set_size = 0;
@@ -1208,10 +1134,8 @@ bool CheckSparkSpendTransaction(
             index = index->pprev;
         }
 
-        // After Chaum V2 (and H2-10 for mempool), nonempty cover sets must
-        // commit the canonical 32-byte cumulative hash.
-        if (enforceBoundCoverSetHash &&
-            set_size > 0 &&
+        // Nonempty cover sets must commit the canonical 32-byte cumulative hash.
+        if (set_size > 0 &&
             set_hash.size() != CSHA256::OUTPUT_SIZE) {
             return state.DoS(
                 isMempoolAcceptance ? 0 : 100,
@@ -1286,41 +1210,26 @@ bool CheckSparkSpendTransaction(
         return loadedCoverSet;
     };
     
-    // Recent blocks retain the mempool cache fast path. Historical batches
+    // Recent blocks retain the mempool cache fast path. Deferred batches
     // still collect every proof, and VerifyDB always re-verifies its own view.
     bool haveCachedSuccess = false;
     if (!isVerifyDB && (!fCanBatch || !batchProofContainer->is_deferred())) {
         LOCK(cs_checkedSparkSpendTransactions);
         haveCachedSuccess = gCheckedSparkSpendTransactions.exists(hashTx);
     }
-    const bool fAddedToBatch = !haveCachedSuccess && fCanBatch && ((isChaumV2 || requireChaumV1SingleInput)
-        ? batchProofContainer->add(*spend, hashTx)
-        : batchProofContainer->addHistorical(*spend, hashTx));
+    const bool fAddedToBatch = !haveCachedSuccess && fCanBatch && batchProofContainer->add(*spend, hashTx);
     if (haveCachedSuccess || fAddedToBatch) {
         passVerify = true;
     } else {
         try {
-            if (isMempoolAcceptance) {
-                passVerify = spark::SpendTransaction::verify(
-                    spark::Params::get_default(),
-                    {*spend},
-                    coverSetProvider);
-                if (passVerify) {
-                    LOCK(cs_checkedSparkSpendTransactions);
-                    gCheckedSparkSpendTransactions.insert(hashTx, true);
-                }
-            }
-            else {
-                // we need the answer now, so verify and execute
-                passVerify = (isChaumV2 || requireChaumV1SingleInput)
-                    ? spark::SpendTransaction::verify(
-                        spark::Params::get_default(),
-                        {*spend},
-                        coverSetProvider)
-                    : spark::SpendTransaction::verifyHistorical(
-                        spark::Params::get_default(),
-                        {*spend},
-                        coverSetProvider);
+            // we need the answer now, so verify and execute
+            passVerify = spark::SpendTransaction::verify(
+                spark::Params::get_default(),
+                {*spend},
+                coverSetProvider);
+            if (passVerify && isMempoolAcceptance) {
+                LOCK(cs_checkedSparkSpendTransactions);
+                gCheckedSparkSpendTransactions.insert(hashTx, true);
             }
         }
         catch (const std::bad_alloc &) {
@@ -1414,10 +1323,8 @@ bool CheckSparkTransaction(
         nRealHeight = chainActive.Height() + 1;
     }
 
-    bool const allowSpark = IsSparkAllowed(nRealHeight);
-
     // Check Spark Mint Transaction
-    if (allowSpark && tx.IsSparkMint()) {
+    if (tx.IsSparkMint()) {
         std::vector<CTxOut> txOuts;
         for (const CTxOut &txout : tx.vout) {
             if (!txout.scriptPubKey.empty() && txout.scriptPubKey.IsSparkMint()) {
@@ -1448,7 +1355,7 @@ bool CheckSparkTransaction(
 
     // Check Spark Spend
     if (tx.IsSparkSpend()) {
-        if (GetSpendTransparentAmount(tx) > consensus.GetMaxValueSparkSpendPerTransaction(nRealHeight)) {
+        if (GetSpendTransparentAmount(tx) > consensus.nMaxValueSparkSpendPerTransaction) {
             return state.DoS(100, false,
                              REJECT_INVALID,
                              "bad-txns-spend-invalid");
@@ -1497,6 +1404,54 @@ bool CheckSparkTransaction(
     }
 
     return true;
+}
+
+void AddTrustedSparkTransaction(const CTransaction& tx, const uint256& hashTx, int nHeight, CSparkTxInfo& sparkTxInfo)
+{
+    if (nHeight >= ::Params().GetConsensus().nSparkStartBlock && tx.IsSparkMint()) {
+        std::vector<CScript> scripts;
+        for (const CTxOut& txout : tx.vout) {
+            if (txout.scriptPubKey.IsSparkMint())
+                scripts.push_back(txout.scriptPubKey);
+        }
+
+        MintTransaction mintTransaction(Params::get_default());
+        ParseSparkMintTransaction(scripts, mintTransaction);
+        std::vector<Coin> coins;
+        mintTransaction.getCoins(coins);
+        sparkTxInfo.mints.insert(sparkTxInfo.mints.end(), coins.begin(), coins.end());
+        sparkTxInfo.spTransactions.insert(hashTx);
+    }
+
+    if (!tx.IsSparkSpend())
+        return;
+
+    SpendTransaction spend = ParseSparkSpend(tx);
+    for (const CTxOut& txout : tx.vout) {
+        if (txout.scriptPubKey.IsSparkSMint()) {
+            Coin coin(Params::get_default());
+            ParseSparkMintCoin(txout.scriptPubKey, coin);
+            sparkTxInfo.mints.push_back(coin);
+        }
+    }
+
+    const std::vector<GroupElement>& lTags = spend.getUsedLTags();
+    const std::vector<uint64_t>& ids = spend.getCoinGroupIds();
+    for (size_t i = 0; i < lTags.size(); i++) {
+        sparkTxInfo.spentLTags.insert(std::make_pair(lTags[i], static_cast<int32_t>(ids.at(i))));
+        if (GetBoolArg("-mobile", false))
+            sparkTxInfo.ltagTxhash.insert(std::make_pair(primitives::GetLTagHash(lTags[i]), hashTx));
+    }
+    sparkTxInfo.spTransactions.insert(hashTx);
+
+    // Anything that follows the spend used to be ignored before spark names
+    if (nHeight < ::Params().GetConsensus().nSparkNamesStartBlock)
+        return;
+
+    CSparkNameTxData sparkNameData;
+    size_t sparkNameDataPos;
+    if (CSparkNameManager::ParseSparkNameTxData(tx, spend, sparkNameData, sparkNameDataPos))
+        sparkTxInfo.sparkNames[CSparkNameManager::ToUpper(sparkNameData.name)] = sparkNameData;
 }
 
 uint256 GetTxHashFromCoin(const spark::Coin& coin) {

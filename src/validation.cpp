@@ -46,7 +46,6 @@
 #include "utilstrencodings.h"
 #include "validationinterface.h"
 #include "versionbits.h"
-#include "definition.h"
 #include "utiltime.h"
 #include "mtpstate.h"
 #include "sparkname.h"
@@ -616,26 +615,11 @@ bool CheckTransaction(const CTransaction &tx, CValidationState &state, bool fChe
     if (::GetSerializeSize(tx, SER_NETWORK, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS) > MAX_BLOCK_BASE_SIZE)
         return state.DoS(100, false, REJECT_INVALID, "bad-txns-oversize");
 
-    int nTxHeight = nHeight;
-    if (nTxHeight == INT_MAX) {
-        LOCK(cs_main);
-        nTxHeight = chainActive.Height();
-    }
-
-    const Consensus::Params& consensus = ::Params().GetConsensus();
-    if (nHeight != INT_MAX &&
-        nTxHeight >= consensus.nSparkChaumV2StartBlock &&
-        !HasConsistentSparkCoinTypes(tx)) {
+    if (nHeight != INT_MAX && !HasConsistentSparkCoinTypes(tx))
         return state.DoS(100, false, REJECT_INVALID, "bad-spark-coin-type");
-    }
 
-    if (nTxHeight < consensus.nSigmaEndBlock) {
-        if (tx.vExtraPayload.size() > MAX_TX_EXTRA_PAYLOAD)
-            return state.DoS(100, false, REJECT_INVALID, "bad-txns-payload-oversize");
-    } else {
-        if (tx.vExtraPayload.size() > NEW_MAX_TX_EXTRA_PAYLOAD)
-            return state.DoS(100, false, REJECT_INVALID, "bad-txns-payload-oversize");
-    }
+    if (tx.vExtraPayload.size() > NEW_MAX_TX_EXTRA_PAYLOAD)
+        return state.DoS(100, false, REJECT_INVALID, "bad-txns-payload-oversize");
 
     // Check for negative or overflow output values
     CAmount nValueOut = 0;
@@ -651,8 +635,7 @@ bool CheckTransaction(const CTransaction &tx, CValidationState &state, bool fChe
     }
 
     // Check for duplicate inputs - note that this check is slow so we skip it in CheckBlock
-    bool const check_di = nHeight != INT_MAX && nHeight > ::Params().GetConsensus().nStartDuplicationCheck;
-    if (fCheckDuplicateInputs || check_di) {
+    if (fCheckDuplicateInputs || nHeight != INT_MAX) {
         std::set<COutPoint> vInOutPoints;
         if (tx.HasPrivateInputs()) {
             std::set<CScript> spendScripts;
@@ -687,24 +670,10 @@ bool CheckTransaction(const CTransaction &tx, CValidationState &state, bool fChe
         }
     }
 
-    if (hasExchangeUTXOs && !isVerifyDB && nTxHeight < ::Params().GetConsensus().nExchangeAddressStartBlock)
-        return state.DoS(100, false, REJECT_INVALID, "bad-exchange-address");
-
-    // Spark name fee outputs (with OP_SPARKNAMEID) are only allowed after nSparkNamesV21StartBlock
+    // Spark SMint (OP_SPARKSMINT) outputs must have nValue zero — value is committed only in the script.
     for (const auto &vout : tx.vout) {
-        if (vout.scriptPubKey.IsSparkNameFee()) {
-            if (!isVerifyDB && nTxHeight < ::Params().GetConsensus().nSparkNamesV21StartBlock)
-                return state.DoS(100, false, REJECT_INVALID, "bad-sparkname-fee-output");
-            break;
-        }
-    }
-
-    // After Spark Names v2.1, Spark SMint (OP_SPARKSMINT) outputs must have nValue zero — value is committed only in the script.
-    if (nTxHeight >= ::Params().GetConsensus().nSparkNamesV21StartBlock) {
-        for (const auto &vout : tx.vout) {
-            if (vout.scriptPubKey.IsSparkSMint() && vout.nValue != 0)
-                return state.DoS(100, false, REJECT_INVALID, "bad-spark-smint-nvalue");
-        }
+        if (vout.scriptPubKey.IsSparkSMint() && vout.nValue != 0)
+            return state.DoS(100, false, REJECT_INVALID, "bad-spark-smint-nvalue");
     }
 
     if (tx.IsCoinBase())
@@ -722,10 +691,7 @@ bool CheckTransaction(const CTransaction &tx, CValidationState &state, bool fChe
     else
     {
         for (const auto& txin : tx.vin)
-            if (txin.prevout.IsNull() && !(txin.scriptSig.IsZerocoinSpend()
-                || txin.IsZerocoinRemint()
-                || txin.IsLelantusJoinSplit()
-                || tx.IsSparkSpend()))
+            if (txin.prevout.IsNull() && !tx.IsSparkSpend())
                 return state.DoS(10, false, REJECT_INVALID, "bad-txns-prevout-null");
 
         if (tx.IsSparkTransaction()) {
@@ -735,94 +701,50 @@ bool CheckTransaction(const CTransaction &tx, CValidationState &state, bool fChe
                 return false;
         }
 
-        const auto &params = ::Params().GetConsensus();
-        // Use nTxHeight (not nHeight) so mempool calls with nHeight==INT_MAX use chain tip like
-        // nExchangeAddressStartBlock checks above — same idea as Sigma/Lelantus mempool gates.
-        if (tx.IsZerocoinSpend() || tx.IsZerocoinMint()) {
-            if (!isVerifyDB && nTxHeight >= params.nDisableZerocoinStartBlock)
-                return state.DoS(1, error("Zerocoin is disabled at this point"));
-        }
-
-        if (tx.IsSigmaSpend() || tx.IsSigmaMint()) {
-            if (!isVerifyDB && nTxHeight >= params.nLelantusStartBlock)
-                return state.DoS(1, error("Sigma already is not available, start using Lelantus."));
-        }
-
-        if (tx.IsLelantusJoinSplit() || tx.IsLelantusMint()) {
-            if (!isVerifyDB && nTxHeight >= params.nLelantusGracefulPeriod)
-                return state.DoS(1, error("Lelantus already is not available, start using Spark."));
-        }
-
-        if (tx.IsZerocoinRemint()) {
-            if (!isVerifyDB && (nTxHeight < params.nSigmaStartBlock || nTxHeight >= params.nSigmaStartBlock + params.nZerocoinToSigmaRemintWindowSize))
-                // we allow transactions of remint type only during specific window
-                return false;
-        }
+        // Retired protocols, their transactions are only found in the trusted blocks
+        if (tx.IsZerocoinSpend() || tx.IsZerocoinMint() || tx.IsZerocoinRemint() ||
+                tx.IsSigmaSpend() || tx.IsSigmaMint() || tx.IsLelantusTransaction())
+            return state.DoS(100, error("Zerocoin, Sigma and Lelantus are disabled"), REJECT_INVALID, "bad-txns-zerocoin");
     }
 
-    bool isInWhitelist = Params().GetConsensus().txidWhitelist.count(tx.GetHash()) > 0;
-    if (nTxHeight >= ::Params().GetConsensus().nStartBlacklist && !isInWhitelist) {
-        for (const auto& vin : tx.vin) {
-            if (txid_blacklist.count(vin.prevout.hash.GetHex()) > 0) {
-                    return state.DoS(100, error("Spending this tx is temporarily disabled"),
-                                 REJECT_INVALID, "bad-txns-zerocoin");
-            }
+    for (const auto& vin : tx.vin) {
+        if (txid_blacklist.count(vin.prevout.hash.GetHex()) > 0) {
+                return state.DoS(100, error("Spending this tx is temporarily disabled"),
+                             REJECT_INVALID, "bad-txns-zerocoin");
         }
     }
 
     return true;
 }
 
-bool ContextualCheckTransaction(const CTransaction& tx, CValidationState &state, const Consensus::Params& consensusParams, const CBlockIndex* pindexPrev)
+bool ContextualCheckTransaction(const CTransaction& tx, CValidationState &state)
 {
-    int nHeight = pindexPrev == NULL ? 0 : pindexPrev->nHeight + 1;
-    bool fDIP0003Active_context = nHeight >= consensusParams.DIP0003Height;
+    // Serialization sign-extends a negative nVersion into the nType half,
+    // so every relayed or stored copy decodes with nType == -1 and fails
+    // the type check below. Reject the nType == 0 encoding of the same
+    // txid as well, so the result does not depend on which one arrived.
+    if (tx.nVersion < 0)
+        return state.DoS(100, false, REJECT_INVALID, "bad-txns-type");
 
-    if (fDIP0003Active_context) {
-        // Serialization sign-extends a negative nVersion into the nType half,
-        // so every relayed or stored copy decodes with nType == -1 and fails
-        // the type check below. Reject the nType == 0 encoding of the same
-        // txid as well, so the result does not depend on which one arrived.
-        if (tx.nVersion < 0)
-            return state.DoS(100, false, REJECT_INVALID, "bad-txns-type");
-
-        // check version 3 transaction types
-        if (tx.nVersion >= 3) {
-            if (tx.nType != TRANSACTION_NORMAL &&
-                tx.nType != TRANSACTION_PROVIDER_REGISTER &&
-                tx.nType != TRANSACTION_PROVIDER_UPDATE_SERVICE &&
-                tx.nType != TRANSACTION_PROVIDER_UPDATE_REGISTRAR &&
-                tx.nType != TRANSACTION_PROVIDER_UPDATE_REVOKE &&
-                tx.nType != TRANSACTION_COINBASE &&
-                tx.nType != TRANSACTION_QUORUM_COMMITMENT &&
-                tx.nType != TRANSACTION_SPORK &&
-                tx.nType != TRANSACTION_LELANTUS &&
-                tx.nType != TRANSACTION_SPARK &&
-                tx.nType != TRANSACTION_SPARK_V2) {
-                return state.DoS(100, false, REJECT_INVALID, "bad-txns-type");
-            }
-            if (tx.IsCoinBase() && tx.nType != TRANSACTION_COINBASE)
-                return state.DoS(100, false, REJECT_INVALID, "bad-txns-cb-type");
-            if (tx.nType == TRANSACTION_SPORK &&
-                    (tx.nVersion != 3 ||
-                     !(nHeight >= consensusParams.nEvoSporkStartBlock &&
-                       nHeight < consensusParams.nEvoSporkStopBlock)))
-                return state.DoS(100, false, REJECT_INVALID, "bad-txns-type");
-            if ((tx.nType == TRANSACTION_SPARK ||
-                 tx.nType == TRANSACTION_SPARK_V2) &&
-                nHeight < consensusParams.nSparkStartBlock)
-                return state.DoS(100, false, REJECT_INVALID, "bad-txns-type");
-            if (tx.nType == TRANSACTION_SPARK_V2 &&
-                nHeight < consensusParams.nSparkChaumV2StartBlock)
-                return state.DoS(100, false, REJECT_INVALID, "bad-txns-spark-v2-premature");
-        }
-        else if (tx.nType != TRANSACTION_NORMAL) {
+    // check version 3 transaction types
+    if (tx.nVersion >= 3) {
+        if (tx.nType != TRANSACTION_NORMAL &&
+            tx.nType != TRANSACTION_PROVIDER_REGISTER &&
+            tx.nType != TRANSACTION_PROVIDER_UPDATE_SERVICE &&
+            tx.nType != TRANSACTION_PROVIDER_UPDATE_REGISTRAR &&
+            tx.nType != TRANSACTION_PROVIDER_UPDATE_REVOKE &&
+            tx.nType != TRANSACTION_COINBASE &&
+            tx.nType != TRANSACTION_QUORUM_COMMITMENT &&
+            tx.nType != TRANSACTION_LELANTUS &&
+            tx.nType != TRANSACTION_SPARK &&
+            tx.nType != TRANSACTION_SPARK_V2) {
             return state.DoS(100, false, REJECT_INVALID, "bad-txns-type");
         }
+        if (tx.IsCoinBase() && tx.nType != TRANSACTION_COINBASE)
+            return state.DoS(100, false, REJECT_INVALID, "bad-txns-cb-type");
     }
-    else {
-        if (tx.nVersion >= 3)
-            return state.DoS(100, false, REJECT_INVALID, "bad-txns-type");
+    else if (tx.nType != TRANSACTION_NORMAL) {
+        return state.DoS(100, false, REJECT_INVALID, "bad-txns-type");
     }
 
     return true;
@@ -871,55 +793,9 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
     if (pfMissingInputs)
         *pfMissingInputs = false;
 
-    const Consensus::Params& consensus = Params().GetConsensus();
-
     if (!HasConsistentSparkCoinTypes(tx))
         return state.DoS(0, false, REJECT_NONSTANDARD, "bad-spark-coin-type");
 
-    if (tx.IsSparkSpendV2() &&
-        chainActive.Height() + 1 < consensus.nSparkChaumV2StartBlock) {
-        // Reject the not-yet-mineable format before parsing any nested Spark
-        // or Spark Name data. Malformed future-format payloads are policy
-        // failures and must not increase the relaying peer's ban score.
-        return state.DoS(
-            0,
-            false,
-            REJECT_NONSTANDARD,
-            "spark-chaum-v2-not-active");
-    }
-
-    bool startLelantusRejectSigma = (chainActive.Height() >= consensus.nLelantusStartBlock);
-    if (startLelantusRejectSigma) {
-        if(tx.IsSigmaMint() || tx.IsSigmaSpend()) {
-            return state.DoS(100, error("Sigma transactions no more allowed in mempool"),
-                             REJECT_INVALID, "bad-txns-zerocoin");
-        }
-    } else {
-        if(tx.IsLelantusTransaction()) {
-            return state.DoS(100, error("Lelantus transactions are not allowed in mempool yet"),
-                             REJECT_INVALID, "bad-txns-zerocoin");
-        }
-    }
-
-    bool startSpark = (chainActive.Height() >= consensus.nSparkStartBlock);
-    if (startSpark) {
-        if (tx.IsLelantusMint() && !tx.IsLelantusJoinSplit()) {
-            return state.DoS(100, error("Lelantus mints no more allowed in mempool"),
-                             REJECT_INVALID, "bad-txns-zerocoin");
-        }
-    } else {
-        if(tx.IsSparkTransaction()) {
-            return state.DoS(100, error("Spark transactions are not allowed in mempool yet"),
-                             REJECT_INVALID, "bad-txns-zerocoin");
-        }
-    }
-
-    if (chainActive.Height() >= consensus.nLelantusGracefulPeriod) {
-        if(tx.IsLelantusTransaction()) {
-            return state.DoS(100, error("Lelantus transactions are no more allowed into mempool"),
-                             REJECT_INVALID, "bad-txns-zerocoin");
-        }
-    }
     // Spark
     spark::CSparkState *sparkState = spark::CSparkState::GetState();
     std::vector<spark::Coin> sparkMintCoins;
@@ -998,13 +874,8 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
         return false; // state filled in by CheckTransaction
     }
 
-    if (!ContextualCheckTransaction(tx, state, Params().GetConsensus(), chainActive.Tip()))
+    if (!ContextualCheckTransaction(tx, state))
         return error("%s: ContextualCheckTransaction: %s, %s", __func__, hash.ToString(), FormatStateMessage(state));
-
-    if (!pool.IsTransactionAllowed(tx, state)) {
-        LogPrintf("AcceptToMemoryPool() can't accept transaction because of active mempool spork\n");
-        return false;
-    }
 
     if (tx.nVersion >= 3 && tx.nType == TRANSACTION_QUORUM_COMMITMENT) {
         // quorum commitment is not allowed outside of blocks
@@ -1433,9 +1304,7 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
             // Check against previous transactions
             // This is done last to help prevent CPU exhaustion denial-of-service attacks.
             PrecomputedTransactionData txdata(tx);
-            // don't check inputs for transactions in whitelist
-            bool isInWhitelist = consensus.txidWhitelist.count(tx.GetHash()) > 0;
-            if (!CheckInputs(tx, state, view, !isInWhitelist, scriptVerifyFlags, true, txdata)) {
+            if (!CheckInputs(tx, state, view, true, scriptVerifyFlags, true, txdata)) {
                 // SCRIPT_VERIFY_CLEANSTACK requires SCRIPT_VERIFY_WITNESS, so we
                 // need to turn both off, and compare against just turning off CLEANSTACK
                 // to see if the failure is specifically due to witness validation.
@@ -1740,11 +1609,6 @@ bool ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos, int nHeight, con
         return error("%s: Deserialize or I/O error - %s at %s", __func__, e.what(), pos.ToString());
     }
 
-    // Firo - MTP
-    if (!CheckMerkleTreeProof(block, consensusParams)){
-    	return error("ReadBlockFromDisk: CheckMerkleTreeProof: Errors in block header at %s", pos.ToString());
-    }
-
     // Check the header
     if (!CheckProofOfWork(block.GetPoWHash(nHeight), block.nBits, consensusParams))
         return error("ReadBlockFromDisk: CheckProofOfWork: Errors in block header at %s", pos.ToString());
@@ -1778,52 +1642,18 @@ bool ReadBlockHeaderFromDisk(CBlock &block, const CDiskBlockPos &pos) {
     return true;
 }
 
-CAmount GetBlockSubsidyWithMTPFlag(int nHeight, const Consensus::Params &consensusParams, bool fMTP, bool fShorterBlockDistance) {
+CAmount GetBlockSubsidy(int nHeight, const Consensus::Params &consensusParams)
+{
     // Genesis block is 0 coin
     if (nHeight == 0)
         return 0;
 
-    CAmount nSubsidy;
-
-    if (nHeight < consensusParams.nSubsidyHalvingFirst)
-        nSubsidy = 50 * COIN;
-    else if (nHeight < consensusParams.nSubsidyHalvingSecond)
-        nSubsidy = 25 * COIN;
-    else if (nHeight < consensusParams.stage4StartBlock)
-        nSubsidy = 25 * COIN / 2;
-    else if (nHeight < consensusParams.stage4StartBlock + consensusParams.nSubsidyHalvingInterval)
-        nSubsidy = 25 * COIN;
-    else
-        nSubsidy = consensusParams.tailEmissionBlockSubsidy;    // 1 coin tail emission
-        
-    if (nHeight > 0 && fMTP)
-        nSubsidy /= consensusParams.nMTPRewardReduction;
-
-    if (nHeight > 0 && fShorterBlockDistance)
-        nSubsidy /= 2;
-
-    return nSubsidy;
+    return nHeight < consensusParams.nTailEmissionStartBlock ? consensusParams.nBlockSubsidy : consensusParams.tailEmissionBlockSubsidy;
 }
 
-CAmount GetBlockSubsidy(int nHeight, const Consensus::Params &consensusParams, int nTime) {
-    return GetBlockSubsidyWithMTPFlag(nHeight, consensusParams,
-            nTime >= (int)consensusParams.nMTPSwitchTime,
-            nTime >= (int)consensusParams.stage3StartTime);
-}
-
-CAmount GetMasternodePayment(int nHeight, int nTime, CAmount blockValue)
+CAmount GetMasternodePayment(CAmount blockValue)
 {
-    const Consensus::Params &params = Params().GetConsensus();
-    if (nHeight >= params.stage4StartBlock)
-        return blockValue*params.stage4MasternodeShare/100;
-    else if (nHeight >= params.nSubsidyHalvingSecond)
-        return blockValue/2;
-    else if (nTime >= params.stage3StartTime)
-        return blockValue*params.stage3MasternodeShare/100;
-    else if (nHeight >= params.nSubsidyHalvingFirst)
-        return blockValue*params.stage2ZnodeShare/100;
-    else
-        return blockValue*3/10; // 30%
+    return blockValue*Params().GetConsensus().masternodeShare/100;
 }
 
 bool IsInitialBlockDownload() {
@@ -2048,126 +1878,6 @@ bool CheckTxInputs(const CTransaction& tx, CValidationState& state, const CCoins
     return true;
 }
 }// namespace Consensus
-
-bool CheckZerocoinFoundersInputs(const CTransaction &tx, CValidationState &state, const Consensus::Params &params, int nHeight, bool fMTP) {
-    // Check for founders inputs
-    if ((nHeight > params.nCheckBugFixedAtBlock) && (nHeight < params.nSubsidyHalvingFirst)) {
-        // Reduce everything by a factor of two when MTP is in place
-        int reductionFactor = fMTP ? params.nMTPRewardReduction : 1;
-
-        bool found_1 = false;
-        bool found_2 = false;
-        bool found_3 = false;
-        bool found_4 = false;
-        bool found_5 = false;
-        int total_payment_tx = 0; // no more than 1 output for payment
-        CScript FOUNDER_1_SCRIPT;
-        CScript FOUNDER_2_SCRIPT;
-        CScript FOUNDER_3_SCRIPT;
-        CScript FOUNDER_4_SCRIPT;
-        CScript FOUNDER_5_SCRIPT;
-        if (nHeight < params.nZnodePaymentsStartBlock) {
-            if (params.IsMain() && GetAdjustedTime() > nStartRewardTime) {
-                FOUNDER_1_SCRIPT = GetScriptForDestination(CBitcoinAddress("aCAgTPgtYcA4EysU4UKC86EQd5cTtHtCcr").Get());
-                if (nHeight < 14000) {
-                    FOUNDER_2_SCRIPT = GetScriptForDestination(
-                            CBitcoinAddress("aLrg41sXbXZc5MyEj7dts8upZKSAtJmRDR").Get());
-                } else {
-                    FOUNDER_2_SCRIPT = GetScriptForDestination(
-                            CBitcoinAddress("aHu897ivzmeFuLNB6956X6gyGeVNHUBRgD").Get());
-                }
-                FOUNDER_3_SCRIPT = GetScriptForDestination(CBitcoinAddress("aQ18FBVFtnueucZKeVg4srhmzbpAeb1KoN").Get());
-                FOUNDER_4_SCRIPT = GetScriptForDestination(CBitcoinAddress("a1HwTdCmQV3NspP2QqCGpehoFpi8NY4Zg3").Get());
-                FOUNDER_5_SCRIPT = GetScriptForDestination(CBitcoinAddress("a1kCCGddf5pMXSipLVD9hBG2MGGVNaJ15U").Get());
-            } else if (params.IsMain() && GetAdjustedTime() <= nStartRewardTime) {
-                return state.DoS(100, false, REJECT_TRANSACTION_TOO_EARLY,
-                                 "CTransaction::CheckTransaction() : transaction is too early");
-            } else {
-                FOUNDER_1_SCRIPT = GetScriptForDestination(CBitcoinAddress("TDk19wPKYq91i18qmY6U9FeTdTxwPeSveo").Get());
-                FOUNDER_2_SCRIPT = GetScriptForDestination(CBitcoinAddress("TWZZcDGkNixTAMtRBqzZkkMHbq1G6vUTk5").Get());
-                FOUNDER_3_SCRIPT = GetScriptForDestination(CBitcoinAddress("TRZTFdNCKCKbLMQV8cZDkQN9Vwuuq4gDzT").Get());
-                FOUNDER_4_SCRIPT = GetScriptForDestination(CBitcoinAddress("TG2ruj59E5b1u9G3F7HQVs6pCcVDBxrQve").Get());
-                FOUNDER_5_SCRIPT = GetScriptForDestination(CBitcoinAddress("TCsTzQZKVn4fao8jDmB9zQBk9YQNEZ3XfS").Get());
-            }
-
-            BOOST_FOREACH(const CTxOut &output, tx.vout) {
-                if (output.scriptPubKey == FOUNDER_1_SCRIPT && output.nValue == (int64_t)(2 * COIN)/reductionFactor) {
-                    found_1 = true;
-                }
-                if (output.scriptPubKey == FOUNDER_2_SCRIPT && output.nValue == (int64_t)(2 * COIN)/reductionFactor) {
-                    found_2 = true;
-                }
-                if (output.scriptPubKey == FOUNDER_3_SCRIPT && output.nValue == (int64_t)(2 * COIN)/reductionFactor) {
-                    found_3 = true;
-                }
-                if (output.scriptPubKey == FOUNDER_4_SCRIPT && output.nValue == (int64_t)(2 * COIN)/reductionFactor) {
-                    found_4 = true;
-                }
-                if (output.scriptPubKey == FOUNDER_5_SCRIPT && output.nValue == (int64_t)(2 * COIN)/reductionFactor) {
-                    found_5 = true;
-                }
-            }
-        } else {
-
-            if (params.IsMain() && GetAdjustedTime() > nStartRewardTime) {
-                FOUNDER_1_SCRIPT = GetScriptForDestination(CBitcoinAddress("aCAgTPgtYcA4EysU4UKC86EQd5cTtHtCcr").Get());
-                if (nHeight < 14000) {
-                    FOUNDER_2_SCRIPT = GetScriptForDestination(
-                            CBitcoinAddress("aLrg41sXbXZc5MyEj7dts8upZKSAtJmRDR").Get());
-                } else {
-                    FOUNDER_2_SCRIPT = GetScriptForDestination(
-                            CBitcoinAddress("aHu897ivzmeFuLNB6956X6gyGeVNHUBRgD").Get());
-                }
-                FOUNDER_3_SCRIPT = GetScriptForDestination(CBitcoinAddress("aQ18FBVFtnueucZKeVg4srhmzbpAeb1KoN").Get());
-                FOUNDER_4_SCRIPT = GetScriptForDestination(CBitcoinAddress("a1HwTdCmQV3NspP2QqCGpehoFpi8NY4Zg3").Get());
-                FOUNDER_5_SCRIPT = GetScriptForDestination(CBitcoinAddress("a1kCCGddf5pMXSipLVD9hBG2MGGVNaJ15U").Get());
-            } else if (params.IsMain() && GetAdjustedTime() <= nStartRewardTime) {
-                return state.DoS(100, false, REJECT_TRANSACTION_TOO_EARLY,
-                                 "CTransaction::CheckTransaction() : transaction is too early");
-            } else {
-                FOUNDER_1_SCRIPT = GetScriptForDestination(CBitcoinAddress("TDk19wPKYq91i18qmY6U9FeTdTxwPeSveo").Get());
-                FOUNDER_2_SCRIPT = GetScriptForDestination(CBitcoinAddress("TWZZcDGkNixTAMtRBqzZkkMHbq1G6vUTk5").Get());
-                FOUNDER_3_SCRIPT = GetScriptForDestination(CBitcoinAddress("TRZTFdNCKCKbLMQV8cZDkQN9Vwuuq4gDzT").Get());
-                FOUNDER_4_SCRIPT = GetScriptForDestination(CBitcoinAddress("TG2ruj59E5b1u9G3F7HQVs6pCcVDBxrQve").Get());
-                FOUNDER_5_SCRIPT = GetScriptForDestination(CBitcoinAddress("TCsTzQZKVn4fao8jDmB9zQBk9YQNEZ3XfS").Get());
-            }
-
-            CAmount znodePayment = GetZnodePayment(params, fMTP);
-            BOOST_FOREACH(const CTxOut &output, tx.vout) {
-                if (output.scriptPubKey == FOUNDER_1_SCRIPT && output.nValue == (int64_t)(1 * COIN)/reductionFactor) {
-                    found_1 = true;
-                    continue;
-                }
-                if (output.scriptPubKey == FOUNDER_2_SCRIPT && output.nValue == (int64_t)(1 * COIN)/reductionFactor) {
-                    found_2 = true;
-                    continue;
-                }
-                if (output.scriptPubKey == FOUNDER_3_SCRIPT && output.nValue == (int64_t)(1 * COIN)/reductionFactor) {
-                    found_3 = true;
-                    continue;
-                }
-                if (output.scriptPubKey == FOUNDER_4_SCRIPT && output.nValue == (int64_t)(3 * COIN)/reductionFactor) {
-                    found_4 = true;
-                    continue;
-                }
-                if (output.scriptPubKey == FOUNDER_5_SCRIPT && output.nValue == (int64_t)(1 * COIN)/reductionFactor) {
-                    found_5 = true;
-                    continue;
-                }
-                if (znodePayment == output.nValue) {
-                    total_payment_tx = total_payment_tx + 1;
-                }
-            }
-        }
-
-        if (!(found_1 && found_2 && found_3 && found_4 && found_5)) {
-            return state.DoS(100, false, REJECT_FOUNDER_REWARD_MISSING,
-                             "CTransaction::CheckTransaction() : founders reward missing");
-        }
-    }
-
-    return true;
-}
 
 bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsViewCache &inputs, bool fScriptChecks, unsigned int flags, bool cacheStore, PrecomputedTransactionData& txdata, std::vector<CScriptCheck> *pvChecks)
 {
@@ -2646,7 +2356,9 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
         return error("%s: Consensus::CheckBlock: %s", __func__, FormatStateMessage(state));
     }
 
-    if (block.IsProgPow() && (!fJustCheck || isVerifyDB))
+    const bool fTrusted = chainparams.GetConsensus().IsTrustedHeight(pindex->nHeight);
+
+    if (!fTrusted && block.IsProgPow() && (!fJustCheck || isVerifyDB))
     {
         // do full PP hash check
 
@@ -2691,8 +2403,8 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
         return true;
     }
 
-    bool fScriptChecks = true;
-    if (!hashAssumeValid.IsNull()) {
+    bool fScriptChecks = !fTrusted;
+    if (fScriptChecks && !hashAssumeValid.IsNull()) {
         // We've been configured with the hash of a block which has been externally verified to have a valid history.
         // A suitable default value is included with the software and updated from time to time.  Because validity
         //  relative to a piece of software is an objective fact these defaults can be easily reviewed.
@@ -2728,30 +2440,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     // See BIP30 and http://r6.ca/blog/20120206T005236Z.html for more information.
     // This logic is not necessary for memory pool transactions, as AcceptToMemoryPool
     // already refuses previously-known transaction ids entirely.
-    // This rule was originally applied to all blocks with a timestamp after March 15, 2012, 0:00 UTC.
-    // Now that the whole chain is irreversibly beyond that time it is applied to all blocks except the
-    // two in the chain that violate it. This prevents exploiting the issue against nodes during their
-    // initial block download.
-    /*
-    bool fEnforceBIP30 = (!pindex->phashBlock) || // Enforce on CreateNewBlock invocations which don't have a hash.
-                          !((pindex->nHeight==91842 && pindex->GetBlockHash() == uint256S("0x00000000000a4d0a398161ffc163c503763b1f4360639393e0e4c8e300e0caec")) ||
-                           (pindex->nHeight==91880 && pindex->GetBlockHash() == uint256S("0x00000000000743f190a18c5577a3c2d2a1f610ae9601ac046a38084ccb7cd721")));
-    */
-
-    // Once BIP34 activated it was not possible to create new duplicate coinbases and thus other than starting
-    // with the 2 existing duplicate coinbase pairs, not possible to create overwriting txs.  But by the
-    // time BIP34 activated, in each of the existing pairs the duplicate coinbase had overwritten the first
-    // before the first had been spent.  Since those coinbases are sufficiently buried its no longer possible to create further
-    // duplicate transactions descending from the known pairs either.
-    // If we're on the known chain at height greater than where BIP34 activated, we can save the db accesses needed for the BIP30 check.
-    /*
-    CBlockIndex *pindexBIP34height = pindex->pprev->GetAncestor(chainparams.GetConsensus().BIP34Height);
-    //Only continue to enforce if we're below BIP34 activation height or the block hash at that height doesn't correspond.
-    fEnforceBIP30 = fEnforceBIP30 && (!pindexBIP34height || !(pindexBIP34height->GetBlockHash() == chainparams.GetConsensus().BIP34Hash));
-    */
-
-    bool fEnforceBIP30 = true;
-    if (fEnforceBIP30) {
+    if (!fTrusted) {
         for (const auto& tx : block.vtx) {
             for (size_t o = 0; o < tx->vout.size(); o++) {
                 if (view.HaveCoin(COutPoint(tx->GetHash(), o))) {
@@ -2762,11 +2451,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
         }
     }
 
-    // BIP16 didn't become active until Apr 1 2012
-    int64_t nBIP16SwitchTime = 1349049600;
-    bool fStrictPayToScriptHash = (pindex->GetBlockTime() >= nBIP16SwitchTime);
-
-    unsigned int flags = fStrictPayToScriptHash ? SCRIPT_VERIFY_P2SH : SCRIPT_VERIFY_NONE;
+    unsigned int flags = SCRIPT_VERIFY_P2SH;
 
     // Start enforcing the DERSIG (BIP66) rule
     if (pindex->nHeight >= chainparams.GetConsensus().BIP66Height) {
@@ -2813,7 +2498,6 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     CDbIndexHelper dbIndexHelper(fAddressIndex, fSpentIndex);
 
     std::set<uint256> txIds;
-    bool isMainNet = chainparams.GetConsensus().IsMain();
     BatchProofContainer* batchProofContainer = BatchProofContainer::get_instance();
     // Keep accumulated historical batches, but verify recent blocks before
     // publishing state. Check-only paths must verify proofs directly.
@@ -2828,8 +2512,6 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
         BatchProofContainer* container;
         ~ResetSparkBatch() { container->init(); }
     } resetSparkBatch{batchProofContainer};
-    std::size_t nSigma = 0;
-    std::size_t nLelantus = 0;
 
     block.sparkTxInfo = std::make_shared<spark::CSparkTxInfo>();
     for (unsigned int i = 0; i < block.vtx.size(); i++)
@@ -2838,18 +2520,18 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
 
         uint256 txHash = tx.GetHash();
         bool hasDuplicateInTheSameBlock = txIds.count(txHash) > 0;
-        if (hasDuplicateInTheSameBlock && (!isMainNet || pindex->nHeight >= HF_ZNODE_HEIGHT))
+        if (hasDuplicateInTheSameBlock && !fTrusted)
             return state.DoS(100, error("ConnectBlock(): duplicate transactions in the same block"),
                              REJECT_INVALID, "bad-txns-duplicatetxid");
         txIds.insert(txHash);
 
         nInputs += tx.vin.size();
 
-        if((tx.IsLelantusJoinSplit() || tx.IsSparkSpend()) && tx.vin.size() > 1)
-            return state.DoS(100, error("ConnectBlock(): invalid joinsplit tx"),
+        if (!fTrusted && tx.IsSparkSpend() && tx.vin.size() > 1)
+            return state.DoS(100, error("ConnectBlock(): invalid spark spend tx"),
                              REJECT_INVALID, "bad-txns-input-invalid");
 
-        if (!tx.IsCoinBase() && !tx.HasNoRegularInputs())
+        if (!fTrusted && !tx.IsCoinBase() && !tx.HasNoRegularInputs())
         {
             if (!view.HaveInputs(tx))
                 return state.DoS(100, error("ConnectBlock(): inputs missing/spent"),
@@ -2869,20 +2551,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
             }
         }
 
-        if (tx.IsZerocoinSpend()
-        || tx.IsZerocoinMint()
-        || tx.IsSigmaSpend()
-        || tx.IsSigmaMint()
-        || tx.IsZerocoinRemint()
-        || tx.IsLelantusMint()
-        || tx.IsLelantusJoinSplit()
-        || tx.IsSparkTransaction()) {
-            if(tx.IsSigmaSpend())
-                ++nSigma;
-            if(tx.IsLelantusJoinSplit()) {
-                ++nLelantus;
-            }
-
+        if (tx.IsSparkTransaction()) {
             if(tx.IsSparkSpend()) {
                 try {
                     nFees += spark::GetSparkSpendFee(tx);
@@ -2902,8 +2571,16 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
             if (!MoneyRange(nFees))
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-fee-outofrange");
 
-            // Check transaction against signa/lelantus state
-            if (!CheckTransaction(
+            if (fTrusted) {
+                try {
+                    spark::AddTrustedSparkTransaction(tx, txHash, pindex->nHeight, *block.sparkTxInfo);
+                }
+                catch (const std::exception &e) {
+                    return state.Error(strprintf("ConnectBlock(): failed to parse spark transaction: %s", e.what()));
+                }
+            }
+            // Check transaction against spark state
+            else if (!CheckTransaction(
                     tx,
                     state,
                     false,
@@ -2913,7 +2590,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
                     false,
                     true,
                     block.sparkTxInfo.get()))
-                return state.DoS(100, error("stateful zerocoin check failed"),
+                return state.DoS(100, error("stateful spark check failed"),
                                  REJECT_INVALID, "bad-txns-zerocoin");
         }
 
@@ -2924,7 +2601,8 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
         // * legacy (always)
         // * p2sh (when P2SH enabled in flags and excludes coinbase)
         // * witness (when witness enabled in flags and excludes coinbase)
-        nSigOpsCost += GetTransactionSigOpCost(tx, view, flags);
+        if (!fTrusted)
+            nSigOpsCost += GetTransactionSigOpCost(tx, view, flags);
         if (nSigOpsCost > MAX_BLOCK_SIGOPS_COST)
             return state.DoS(100, error("ConnectBlock(): too many sigops"),
                              REJECT_INVALID, "bad-blk-sigops");
@@ -2934,13 +2612,14 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
         {
             nFees += view.GetValueIn(tx)-tx.GetValueOut();
 
-            std::vector<CScriptCheck> vChecks;
-            bool fCacheResults = fJustCheck; /* Don't cache results if we're actually connecting blocks (still consult the cache, though) */
-            bool isInWhitelist = chainparams.GetConsensus().txidWhitelist.count(tx.GetHash()) > 0;
-            if (!CheckInputs(tx, state, view, fScriptChecks && !isInWhitelist, flags, fCacheResults, txdata[i], nScriptCheckThreads ? &vChecks : NULL))
-                return error("ConnectBlock(): CheckInputs on %s failed with %s",
-                    tx.GetHash().ToString(), FormatStateMessage(state));
-            control.Add(vChecks);
+            if (!fTrusted) {
+                std::vector<CScriptCheck> vChecks;
+                bool fCacheResults = fJustCheck; /* Don't cache results if we're actually connecting blocks (still consult the cache, though) */
+                if (!CheckInputs(tx, state, view, fScriptChecks, flags, fCacheResults, txdata[i], nScriptCheckThreads ? &vChecks : NULL))
+                    return error("ConnectBlock(): CheckInputs on %s failed with %s",
+                        tx.GetHash().ToString(), FormatStateMessage(state));
+                control.Add(vChecks);
+            }
         }
 
         CTxUndo undoDummy;
@@ -2958,7 +2637,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     }
 
     block.sparkTxInfo->Complete();
-    if (pindex->nHeight >= chainparams.GetConsensus().nSparkChaumV2StartBlock &&
+    if (!fTrusted &&
             !spark::CheckSparkMintDuplicates(
                 state, block.sparkTxInfo->mints, pindex->nHeight)) {
         return false;
@@ -2972,49 +2651,24 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     int64_t nTime4 = GetTimeMicros(); nTimeVerify += nTime4 - nTime2;
     LogPrint("bench", "    - Verify %u txins: %.2fms (%.3fms/txin) [%.2fs]\n", nInputs - 1, 0.001 * (nTime4 - nTime2), nInputs <= 1 ? 0 : 0.001 * (nTime4 - nTime2) / (nInputs-1), nTimeVerify * 0.000001);
 
-    //btzc: Add time to check
-    CAmount blockSubsidy = GetBlockSubsidy(pindex->nHeight, chainparams.GetConsensus(), pindex->nTime);
-    CAmount blockReward = nFees + blockSubsidy;
-    const auto& consensusParams = ::Params().GetConsensus();
-    // Sigma: use coinbase as limit when block has Sigma tx; on strip (nLelantusStartBlock<=1) any height, else only Sigma era (height < Lelantus)
-    if (nSigma > 0 && pindex->nHeight >= consensusParams.nSigmaStartBlock &&
-        (consensusParams.nLelantusStartBlock <= 1 || pindex->nHeight < consensusParams.nLelantusStartBlock))
-        blockReward = block.vtx[0]->GetValueOut();
+    if (!fTrusted) {
+        //btzc: Add time to check
+        CAmount blockSubsidy = GetBlockSubsidy(pindex->nHeight, chainparams.GetConsensus());
+        CAmount blockReward = nFees + blockSubsidy;
 
-    // Lelantus: use coinbase as limit (Lelantus fees are not in nFees), including in Spark era
-    if (nLelantus > 0 && pindex->nHeight >= consensusParams.nLelantusStartBlock)
-        blockReward = block.vtx[0]->GetValueOut();
+        if (block.vtx[0]->GetValueOut() > blockReward)
+            return state.DoS(100,
+                             error("ConnectBlock(): coinbase pays too much (actual=%d vs limit=%d)",
+                                   block.vtx[0]->GetValueOut(), blockReward),
+                                   REJECT_INVALID, "bad-cb-amount");
 
-    if (block.vtx[0]->GetValueOut() > blockReward)
-        return state.DoS(100,
-                         error("ConnectBlock(): coinbase pays too much (actual=%d vs limit=%d)",
-                               block.vtx[0]->GetValueOut(), blockReward),
-                               REJECT_INVALID, "bad-cb-amount");
-
-    std::string strError = "";
-    if (!IsBlockValueValid(block, pindex->nHeight, blockReward, strError)) {
-        return state.DoS(0, error("ConnectBlock(EVOZNODES): %s", strError), REJECT_INVALID, "bad-cb-amount");
-    }
-
-    if (!IsBlockPayeeValid(*block.vtx[0], pindex->nHeight, pindex->nTime, blockSubsidy)) {
-        if (!isVerifyDB) {
-            LOCK(cs_main);
-            mapRejectedBlocks.insert(std::make_pair(block.GetHash(), GetTime()));
-        }
-        return state.DoS(0, error("ConnectBlock(EVPZNODES): couldn't find evo znode payments"),
-                                REJECT_INVALID, "bad-cb-payee");
-    }
-
-    // CheckSpecialTx skips nVersion != 3. A later version with a spork type
-    // tag must still be rejected before MN-list or spork state is updated.
-    if (pindex->nHeight >= chainparams.GetConsensus().nEvoSporkStartBlock &&
-                pindex->nHeight < chainparams.GetConsensus().nEvoSporkStopBlock) {
-        for (const CTransactionRef& tx : block.vtx) {
-            if (tx->nVersion >= 3 &&
-                    tx->nType == TRANSACTION_SPORK &&
-                    !CheckSporkTx(*tx, pindex->pprev, state)) {
-                return false;
+        if (!IsBlockPayeeValid(*block.vtx[0], pindex->nHeight, blockSubsidy)) {
+            if (!isVerifyDB) {
+                LOCK(cs_main);
+                mapRejectedBlocks.insert(std::make_pair(block.GetHash(), GetTime()));
             }
+            return state.DoS(0, error("ConnectBlock(EVPZNODES): couldn't find evo znode payments"),
+                                    REJECT_INVALID, "bad-cb-payee");
         }
     }
 
@@ -3034,9 +2688,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     // END ZNODE
 
     //CHECK TRANSACTIONS FOR INSTANTSEND
-    if (!isVerifyDB &&
-        pindex->nHeight >= Params().GetConsensus().nInstantSendBlockFilteringStartHeight &&
-        IsNewInstantSendEnabled()) {
+    if (!isVerifyDB && !fTrusted && IsNewInstantSendEnabled()) {
         // Require other nodes to comply, send them some data in case they are missing it.
         for (const auto& tx : block.vtx) {
             // skip txes that have no inputs
@@ -3061,40 +2713,6 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
 
     int64_t nTime5_1 = GetTimeMicros(); nTimeISFilter += nTime5_1 - nTime4;
     LogPrint("bench", "      - IS filter: %.2fms [%.2fs]\n", 0.001 * (nTime5_1 - nTime4), nTimeISFilter * 0.000001);
-
-    // Copy, do not move: the live map must stay intact until BlockConnected
-    // rewrites it. Restore on every failure and on fJustCheck.
-    struct SporkSetRollback
-    {
-        CBlockIndex* index;
-        ActiveSporkMap backup;
-        bool enabled;
-        ~SporkSetRollback()
-        {
-            if (enabled)
-                index->SetActiveDisablingSporks(std::move(backup));
-        }
-    } sporkSetRollback{
-        pindex, pindex->privacyData().activeDisablingSporks, true};
-    CSporkManager *sporkManager = CSporkManager::GetSporkManager();
-
-    if (pindex->nHeight >= chainparams.GetConsensus().nEvoSporkStartBlock &&
-                pindex->nHeight < chainparams.GetConsensus().nEvoSporkStopBlock) {
-        if (!sporkManager->BlockConnected(block, pindex)) {
-            return false;
-        }
-
-        // check if transaction is allowed under spork rules
-        for (CTransactionRef tx: block.vtx) {
-            if (!sporkManager->IsTransactionAllowed(*tx, pindex->privacyData().activeDisablingSporks, state))
-                return false;
-        }
-    }
-
-    // Reject before ConnectBlockSpark so a transparent-output spork failure
-    // cannot leave spends applied in global Spark state.
-    if (!sporkManager->IsBlockAllowed(block, pindex, state))
-        return false;
 
     if (!spark::ConnectBlockSpark(state, chainparams, pindex, &block, fJustCheck || isVerifyDB, isVerifyDB))
         return false;
@@ -3169,7 +2787,6 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     int64_t nTime6 = GetTimeMicros(); nTimeCallbacks += nTime6 - nTime5;
     LogPrint("bench", "    - Callbacks: %.2fms [%.2fs]\n", 0.001 * (nTime6 - nTime5), nTimeCallbacks * 0.000001);
 
-    sporkSetRollback.enabled = false;
     return true;
 }
 
@@ -3701,28 +3318,6 @@ int GetInputAge(const CTxIn &txin) {
     }
 }
 
-CAmount GetZnodePayment(const Consensus::Params &params, bool fMTP) {
-//    CAmount ret = blockValue * 30/100 ; // start at 30%
-//    int nMNPIBlock = Params().GetConsensus().nZnodePaymentsStartBlock;
-////    int nMNPIBlock = Params().GetConsensus().nZnodePaymentsIncreaseBlock;
-//    int nMNPIPeriod = Params().GetConsensus().nZnodePaymentsIncreasePeriod;
-//
-//    // mainnet:
-//    if (nHeight > nMNPIBlock) ret += blockValue / 20; // 158000 - 25.0% - 2014-10-24
-//    if (nHeight > nMNPIBlock + (nMNPIPeriod * 1)) ret += blockValue / 20; // 175280 - 30.0% - 2014-11-25
-//    if (nHeight > nMNPIBlock + (nMNPIPeriod * 2)) ret += blockValue / 20; // 192560 - 35.0% - 2014-12-26
-//    if (nHeight > nMNPIBlock + (nMNPIPeriod * 3)) ret += blockValue / 40; // 209840 - 37.5% - 2015-01-26
-//    if (nHeight > nMNPIBlock + (nMNPIPeriod * 4)) ret += blockValue / 40; // 227120 - 40.0% - 2015-02-27
-//    if (nHeight > nMNPIBlock + (nMNPIPeriod * 5)) ret += blockValue / 40; // 244400 - 42.5% - 2015-03-30
-//    if (nHeight > nMNPIBlock + (nMNPIPeriod * 6)) ret += blockValue / 40; // 261680 - 45.0% - 2015-05-01
-//    if (nHeight > nMNPIBlock + (nMNPIPeriod * 7)) ret += blockValue / 40; // 278960 - 47.5% - 2015-06-01
-//    if (nHeight > nMNPIBlock + (nMNPIPeriod * 9)) ret += blockValue / 40; // 313520 - 50.0% - 2015-08-03
-    CAmount coin = fMTP ? COIN/params.nMTPRewardReduction : COIN;
-    CAmount ret = 15 * coin; //15 or 7.5 FIRO
-
-    return ret;
-}
-
 bool DisconnectBlocks(int blocks) {
     LOCK(cs_main);
 
@@ -3776,7 +3371,10 @@ static CBlockIndex* FindMostWorkChain() {
 
         // Find the best candidate header.
         {
+            // Blocks below the trusted one are not validated. Don't connect them until it's known that they are its ancestors.
             std::set<CBlockIndex*, CBlockIndexWorkComparator>::reverse_iterator it = setBlockIndexCandidates.rbegin();
+            while (it != setBlockIndexCandidates.rend() && !IsOnTrustedChain(*it, Params().GetConsensus()))
+                ++it;
             if (it == setBlockIndexCandidates.rend())
                 return NULL;
             pindexNew = *it;
@@ -3990,25 +3588,6 @@ bool ActivateBestChain(CValidationState &state, const CChainParams& chainparams,
             CBlockIndex *pindexOldTip = chainActive.Tip();
             if (pindexMostWork == NULL) {
                 pindexMostWork = FindMostWorkChain();
-                if (!fReindex && !IsInitialBlockDownload() &&
-                        pindexMostWork != NULL &&
-                        pindexMostWork != chainActive.Tip() &&
-                        chainActive.Height() >= chainparams.GetConsensus().nMaxReorgDepthEnforcementBlock &&
-                        chainActive.Height() < chainparams.GetConsensus().DIP0008Height + 100 &&
-                        !GetBoolArg("-allowdeepreorg", false)) {
-                    const CBlockIndex *pindexFork = chainActive.FindFork(pindexMostWork);
-                    assert(pindexFork != NULL);
-                    if (chainActive.Tip() != pindexFork &&
-                            pindexFork->nHeight < chainActive.Height() - chainparams.GetConsensus().nMaxReorgDepth) {
-                        LogPrintf("Deep reorg of %d blocks blocked (most work block = %s, fork block = %s)\n",
-                                pindexMostWork->nHeight - pindexFork->nHeight,
-                                pindexMostWork->GetBlockHash().ToString(),
-                                pindexFork->GetBlockHash().ToString());
-                        // mark block on wrong chain as invalid
-                        InvalidateBlock(state, chainparams, pindexMostWork->GetAncestor(pindexFork->nHeight+1));
-                        return state.Error("Reorg depth exceeds maximum allowed value");
-                    }
-                }
             }
 
             // Whether we have anything to do at all.
@@ -4417,11 +3996,6 @@ bool CheckBlock(const CBlock& block, CValidationState& state, const Consensus::P
         if (mutated)
             return state.DoS(100, false, REJECT_INVALID, "bad-txns-duplicate", true, "duplicate transaction");
 
-        if (!block.IsProgPow()) {
-            // Firo - MTP
-            if (block.IsMTP() && !CheckMerkleTreeProof(block, consensusParams))
-                return state.DoS(100, false, REJECT_INVALID, "bad-diffbits", false, "incorrect proof of work");
-        }
     }
 
     // All potential-corruption validation must be done before we do any
@@ -4445,8 +4019,12 @@ bool CheckBlock(const CBlock& block, CValidationState& state, const Consensus::P
         nHeight = GetNHeight(block.GetBlockHeader());
     LogPrint("validation", "CheckBlock() nHeight=%d, blockHash=%s, isVerifyDB=%d\n", nHeight, block.GetHash().ToString(), isVerifyDB);
 
+    // The merkle root ties transactions of a trusted block to its hash, there is nothing more to check
+    if (consensusParams.IsTrustedHeight(nHeight))
+        return true;
+
     for (CTransactionRef tx : block.vtx) {
-        // We don't check transactions against sigma/lelantus state here, we'll check it again later in ConnectBlock
+        // We don't check transactions against spark state here, we'll check it again later in ConnectBlock
         if (!CheckTransaction(*tx, state, false, tx->GetHash(), isVerifyDB, nHeight, false, false, NULL))
             return state.Invalid(false, state.GetRejectCode(), state.GetRejectReason(),
                                 strprintf("Transaction check failed (tx hash %s) %s", tx->GetHash().ToString(), state.GetDebugMessage()));
@@ -4460,7 +4038,7 @@ bool CheckBlock(const CBlock& block, CValidationState& state, const Consensus::P
     if (nSigOps * WITNESS_SCALE_FACTOR > MAX_BLOCK_SIGOPS_COST)
         return state.DoS(100, false, REJECT_INVALID, "bad-blk-sigops", false, "out-of-bounds SigOpCount");
 
-    if (!spark::CheckSparkBlock(state, block, nHeight))
+    if (!spark::CheckSparkBlock(state, block))
         return false;
 
     if (fCheckPOW && fCheckMerkleRoot)
@@ -4481,6 +4059,19 @@ static bool CheckIndexAgainstCheckpoint(const CBlockIndex* pindexPrev, CValidati
         return state.DoS(100, error("%s: forked chain older than last checkpoint (height %d)", __func__, nHeight));
 
     return true;
+}
+
+bool IsOnTrustedChain(const CBlockIndex* pindex, const Consensus::Params& params)
+{
+    AssertLockHeld(cs_main);
+    if (params.hashTrustedBlock.IsNull() || pindex->nHeight == 0)
+        return true;
+
+    if (pindex->nHeight >= params.nTrustedBlockHeight)
+        return pindex->GetAncestor(params.nTrustedBlockHeight)->GetBlockHash() == params.hashTrustedBlock;
+
+    const auto it = mapBlockIndex.find(params.hashTrustedBlock);
+    return it != mapBlockIndex.end() && it->second->GetAncestor(pindex->nHeight) == pindex;
 }
 
 bool IsWitnessEnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params)
@@ -4616,97 +4207,44 @@ bool ContextualCheckBlock(const CBlock& block, CValidationState& state, const Co
 {
     const uint32_t nHeight = pindexPrev == NULL ? 0 : pindexPrev->nHeight + 1;
 
-    // once ProgPow always ProgPow
-    if (pindexPrev
-        && cmp::greater_equal(pindexPrev->nTime, consensusParams.nPPSwitchTime)
-        && cmp::less(block.nTime, consensusParams.nPPSwitchTime))
-        return state.Invalid(false, REJECT_INVALID, "bad-blk-progpow-state", "Cannot go back from ProgPOW");
-
-    if (pindexPrev
-        && cmp::greater_equal(pindexPrev->nTime, consensusParams.stage3StartTime)
-        && cmp::less(block.nTime, consensusParams.stage3StartTime))
-        return state.Invalid(false, REJECT_INVALID, "bad-blk-stage3-state", "Cannot go back to 5 minutes between blocks");
-
     if (block.IsProgPow() && block.nHeight != nHeight)
         return state.DoS(100, false, REJECT_INVALID, "bad-blk-progpow", "ProgPOW height doesn't match chain height");
 
-    // Start enforcing BIP113 (Median Time Past) using versionbits logic.
-    int nLockTimeFlags = 0;
-    if (VersionBitsState(pindexPrev, consensusParams, Consensus::DEPLOYMENT_CSV, versionbitscache) == THRESHOLD_ACTIVE) {
-        nLockTimeFlags |= LOCKTIME_MEDIAN_TIME_PAST;
-    }
-
-    int64_t nLockTimeCutoff = (nLockTimeFlags & LOCKTIME_MEDIAN_TIME_PAST)
-                              ? pindexPrev->GetMedianTimePast()
-                              : block.GetBlockTime();
-
-    bool fDIP0003Active_context = cmp::greater_equal(nHeight, consensusParams.DIP0003Height);
-
-    // Check that all transactions are finalized
-    for (const auto& tx : block.vtx) {
-        if (!IsFinalTx(*tx, nHeight, nLockTimeCutoff)) {
-            return state.DoS(10, false, REJECT_INVALID, "bad-txns-nonfinal", false, "non-final transaction");
+    if (!consensusParams.IsTrustedHeight(nHeight)) {
+        // Start enforcing BIP113 (Median Time Past) using versionbits logic.
+        int nLockTimeFlags = 0;
+        if (VersionBitsState(pindexPrev, consensusParams, Consensus::DEPLOYMENT_CSV, versionbitscache) == THRESHOLD_ACTIVE) {
+            nLockTimeFlags |= LOCKTIME_MEDIAN_TIME_PAST;
         }
 
-        if (!ContextualCheckTransaction(*tx, state, consensusParams, pindexPrev)) {
-            return false;
-        }
-    }
+        int64_t nLockTimeCutoff = (nLockTimeFlags & LOCKTIME_MEDIAN_TIME_PAST)
+                                  ? pindexPrev->GetMedianTimePast()
+                                  : block.GetBlockTime();
 
-    if (cmp::greater_equal(nHeight, consensusParams.nSubsidyHalvingFirst)) {
-        if (cmp::greater_equal(block.nTime, consensusParams.stage3StartTime)) {
-            bool fStage3 = cmp::less(nHeight, consensusParams.nSubsidyHalvingSecond);
-            bool fStage4 = cmp::greater_equal(nHeight, consensusParams.stage4StartBlock);
-            CAmount devPayoutValue = 0, communityPayoutValue = 0;
-            CScript devPayoutScript = GetScriptForDestination(CBitcoinAddress(consensusParams.GetStage4DevelopmentFundAddress(nHeight)).Get());
-            CScript communityPayoutScript = GetScriptForDestination(CBitcoinAddress(consensusParams.stage3CommunityFundAddress).Get());
+        // Check that all transactions are finalized
+        for (const auto& tx : block.vtx) {
+            if (!IsFinalTx(*tx, nHeight, nLockTimeCutoff)) {
+                return state.DoS(10, false, REJECT_INVALID, "bad-txns-nonfinal", false, "non-final transaction");
+            }
 
-            // There is no dev/community payout for testnet for some time
-            if (fStage3 || fStage4) {
-                int devShare = fStage3 ? consensusParams.stage3DevelopmentFundShare : consensusParams.stage4DevelopmentFundShare;
-                int communityShare = fStage3 ? consensusParams.stage3CommunityFundShare : consensusParams.stage4CommunityFundShare;
-                devPayoutValue = (GetBlockSubsidy(nHeight, consensusParams, block.nTime) * devShare) / 100;
-                communityPayoutValue = (GetBlockSubsidy(nHeight, consensusParams, block.nTime) * communityShare) / 100;
-
-                bool devFound = false, communityFound = false;
-                for (const CTxOut &txout: block.vtx[0]->vout) {
-                    if (txout.scriptPubKey == devPayoutScript && txout.nValue == devPayoutValue)
-                        devFound = true;
-                    else if (txout.scriptPubKey == communityPayoutScript && txout.nValue == communityPayoutValue)
-                        communityFound = true;
-                }
-                if (!devFound || !communityFound)
-                    return state.Invalid(false, state.GetRejectCode(), state.GetRejectReason(), "Stage 3 developer/community reward check failed");
+            if (!ContextualCheckTransaction(*tx, state)) {
+                return false;
             }
         }
-        else {
-            // "stage 2" interval between first and second halvings
-            CScript devPayoutScript = GetScriptForDestination(CBitcoinAddress(consensusParams.stage2DevelopmentFundAddress).Get());
-            CAmount devPayoutValue = (GetBlockSubsidy(nHeight, consensusParams, block.nTime) * consensusParams.stage2DevelopmentFundShare) / 100;
-            bool found = false;
-            for (const CTxOut &txout: block.vtx[0]->vout) {
-                if ((found = txout.scriptPubKey == devPayoutScript && txout.nValue == devPayoutValue) == true)
-                    break;
-            }
-            if (!found)
-                return state.Invalid(false, state.GetRejectCode(), state.GetRejectReason(), "Stage 2 developer reward check failed");
-        }
-    }
-    else if (!CheckZerocoinFoundersInputs(*block.vtx[0], state, consensusParams, nHeight, block.IsMTP())) {
-        return state.Invalid(false, state.GetRejectCode(), state.GetRejectReason(), "Founders' reward check failed");
-    }
 
-    // Enforce rule that the coinbase starts with serialized block height
-    /*
-    if (nHeight >= consensusParams.BIP34Height)
-    {
-        CScript expect = CScript() << nHeight;
-        if (block.vtx[0]->vin[0].scriptSig.size() < expect.size() ||
-            !std::equal(expect.begin(), expect.end(), block.vtx[0]->vin[0].scriptSig.begin())) {
-            return state.DoS(100, false, REJECT_INVALID, "bad-cb-height", false, "block height mismatch in coinbase");
-        }
+        const CAmount blockSubsidy = GetBlockSubsidy(nHeight, consensusParams);
+        const CTxOut devPayout(blockSubsidy * consensusParams.developmentFundShare / 100,
+            GetScriptForDestination(CBitcoinAddress(consensusParams.developmentFundAddress).Get()));
+        const CTxOut communityPayout(blockSubsidy * consensusParams.communityFundShare / 100,
+            GetScriptForDestination(CBitcoinAddress(consensusParams.communityFundAddress).Get()));
+        const auto& coinbaseOutputs = block.vtx[0]->vout;
+        if (std::find(coinbaseOutputs.begin(), coinbaseOutputs.end(), devPayout) == coinbaseOutputs.end() ||
+                std::find(coinbaseOutputs.begin(), coinbaseOutputs.end(), communityPayout) == coinbaseOutputs.end())
+            return state.Invalid(false, state.GetRejectCode(), state.GetRejectReason(), "Developer/community reward check failed");
+
+        if (cmp::greater_equal(nHeight, consensusParams.DIP0003Height) && block.vtx[0]->nType != TRANSACTION_COINBASE)
+            return state.DoS(100, false, REJECT_INVALID, "bad-cb-type", false, "coinbase is not a CbTx");
     }
-    */
 
     // Validation for witness commitments.
     // * We compute the witness hash (which is the hash including witnesses) of all the block's transactions, except the
@@ -4755,12 +4293,6 @@ bool ContextualCheckBlock(const CBlock& block, CValidationState& state, const Co
         return state.DoS(100, false, REJECT_INVALID, "bad-blk-weight", false, strprintf("%s : weight limit failed", __func__));
     }
 
-    if (fDIP0003Active_context) {
-        if (block.vtx[0]->nType != TRANSACTION_COINBASE) {
-            return state.DoS(100, false, REJECT_INVALID, "bad-cb-type", false, "coinbase is not a CbTx");
-        }
-    }
-
     return true;
 }
 
@@ -4796,6 +4328,12 @@ static bool AcceptBlockHeader(const CBlockHeader& block, CValidationState& state
             return state.DoS(100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
 
         assert(pindexPrev);
+        const auto& consensus = chainparams.GetConsensus();
+        if (!consensus.hashTrustedBlock.IsNull() &&
+                pindexPrev->nHeight + 1 == consensus.nTrustedBlockHeight &&
+                hash != consensus.hashTrustedBlock)
+            return state.DoS(100, error("%s: header %s conflicts with the trusted block", __func__, hash.ToString()), REJECT_INVALID, "bad-trusted-block");
+
         if (fCheckpointsEnabled && !CheckIndexAgainstCheckpoint(pindexPrev, state, chainparams, hash))
             return error("%s: CheckIndexAgainstCheckpoint(): %s", __func__, state.GetRejectReason().c_str());
 
@@ -4874,6 +4412,7 @@ static bool AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValidation
         if (pindex->nTx != 0) return true;  // This is a previously-processed block that was pruned
         if (!fHasMoreWork) return true;     // Don't process less-work chains
         if (fTooFarAhead) return true;      // Block height is too high
+        if (!IsOnTrustedChain(pindex, chainparams.GetConsensus())) return true; // Can't be activated
     }
     if (!CheckBlock(block, state, chainparams.GetConsensus(), true, true, pindex->nHeight, false) ||
         !ContextualCheckBlock(block, state, chainparams.GetConsensus(), pindex->pprev)) {

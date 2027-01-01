@@ -644,20 +644,6 @@ class EvoZnodeTestFramework(BitcoinTestFramework):
 
         assert(self.get_autois_bip9_status(node) == 'active')
 
-    def get_autois_spork_state(self, node):
-        info = node.spork('active')
-        return info['SPORK_16_INSTANTSEND_AUTOLOCKS']
-
-    def set_autois_spork_state(self, node, state):
-        # Increment mocktime as otherwise nodes will not update sporks
-        set_mocktime(get_mocktime() + 1)
-        set_node_times(self.nodes, get_mocktime())
-        if state:
-            value = 0
-        else:
-            value = 4070908800
-        node.spork('SPORK_16_INSTANTSEND_AUTOLOCKS', value)
-
     def create_raw_tx(self, node_from, node_to, amount, min_inputs, max_inputs):
         assert (min_inputs <= max_inputs)
         # fill inputs
@@ -777,22 +763,6 @@ class EvoZnodeTestFramework(BitcoinTestFramework):
     def wait_for_chainlocked_block_all_nodes(self, block_hash, timeout=15):
         for node in self.nodes:
             self.wait_for_chainlocked_block(node, block_hash, timeout=timeout)
-
-    def wait_for_sporks_same(self, timeout=30):
-        st = time()
-        while time() < st + timeout:
-            if self.check_sporks_same():
-                return
-            sleep(0.5)
-        raise AssertionError("wait_for_sporks_same timed out")
-
-    def check_sporks_same(self):
-        sporks = self.nodes[0].spork('show')
-        for node in self.nodes[1:]:
-            sporks2 = node.spork('show')
-            if sporks != sporks2:
-                return False
-        return True
 
     def wait_for_quorum_phase(self, phase, check_received_messages, check_received_messages_count, timeout=30):
         t = time()

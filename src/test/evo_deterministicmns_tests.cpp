@@ -34,13 +34,9 @@ static SimpleUTXOMap BuildSimpleUtxoMap(const std::vector<CTransaction>& txs)
     FIRO_UNUSED CAmount balance = 0;
     for (size_t i = 0; i < txs.size(); i++) {
         auto& tx = txs[i];
-        size_t const znode_output = tx.vout.size() > 6 ? FindZnodeOutput(tx) : 0;
-        for (size_t j = 0; j < tx.vout.size(); j++) {
-            if(j == 0 || j == znode_output) {
-                balance += tx.vout[j].nValue;
-                utxos.emplace(COutPoint(tx.GetHash(), j), std::make_pair((int)i + 1, tx.vout[j].nValue));
-            }
-        }
+        // the rest of the outputs are paid to the funds and to the masternode
+        balance += tx.vout[0].nValue;
+        utxos.emplace(COutPoint(tx.GetHash(), 0), std::make_pair((int)i + 1, tx.vout[0].nValue));
     }
     return utxos;
 }
@@ -345,20 +341,12 @@ BOOST_FIXTURE_TEST_CASE(dip3_activation, TestChainDIP3BeforeActivationSetup)
 
     int nHeight = chainActive.Height();
 
-    // We start one block before DIP3 activation, so mining a block with a DIP3 transaction should fail
-    auto block = std::make_shared<CBlock>(CreateBlock(txns, coinbaseKey));
-    BOOST_ASSERT(block->vtx.size() == 2);
-    ProcessNewBlock(Params(), block, true, nullptr);
-    BOOST_ASSERT(chainActive.Height() == nHeight);
-    BOOST_ASSERT(block->GetHash() != chainActive.Tip()->GetBlockHash());
-    BOOST_ASSERT(!deterministicMNManager->GetListAtChainTip().HasMN(tx.GetHash()));
-
     // This block should activate DIP3
     CreateAndProcessBlock({}, coinbaseKey);
     BOOST_ASSERT(chainActive.Height() == nHeight + 1);
 
     // Mining a block with a DIP3 transaction should succeed now
-    block = std::make_shared<CBlock>(CreateBlock(txns, coinbaseKey));
+    auto block = std::make_shared<CBlock>(CreateBlock(txns, coinbaseKey));
     ProcessNewBlock(Params(), block, true, nullptr);
     LOCK(cs_main);
     deterministicMNManager->UpdatedBlockTip(chainActive.Tip());

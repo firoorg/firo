@@ -328,16 +328,6 @@ bool SpendTransaction::verify(
 	return verify(transaction.params, transactions, cover_sets);
 }
 
-bool SpendTransaction::verifyHistorical(
-        const SpendTransaction& transaction,
-        const std::unordered_map<uint64_t, std::vector<Coin>>& cover_sets) {
-	if (transaction.version != SpendTransactionVersion::V1) {
-		return false;
-	}
-	std::vector<SpendTransaction> transactions = { transaction };
-	return verifyHistorical(transaction.params, transactions, cover_sets);
-}
-
 bool SpendTransaction::verify(
         const Params* params,
         const std::vector<SpendTransaction>& transactions,
@@ -350,46 +340,7 @@ bool SpendTransaction::verify(
 		}
 		return set->second;
 	};
-	return verify(params, transactions, provider, true);
-}
-
-bool SpendTransaction::verify(
-        const Params* params,
-        const std::vector<SpendTransaction>& transactions,
-        const CoverSetProvider& cover_set_provider) {
-	return verify(params, transactions, cover_set_provider, true);
-}
-
-bool SpendTransaction::verifyHistorical(
-        const Params* params,
-        const std::vector<SpendTransaction>& transactions,
-        const std::unordered_map<uint64_t, std::vector<Coin>>& cover_sets) {
-	for (const auto& transaction : transactions) {
-		if (transaction.version != SpendTransactionVersion::V1) {
-			return false;
-		}
-	}
-	const CoverSetProvider provider = [&cover_sets](uint64_t id)
-			-> const std::vector<Coin>& {
-		const auto set = cover_sets.find(id);
-		if (set == cover_sets.end()) {
-			throw std::invalid_argument("Cover set missing");
-		}
-		return set->second;
-	};
-	return verify(params, transactions, provider, false);
-}
-
-bool SpendTransaction::verifyHistorical(
-        const Params* params,
-        const std::vector<SpendTransaction>& transactions,
-        const CoverSetProvider& cover_set_provider) {
-	for (const auto& transaction : transactions) {
-		if (transaction.version != SpendTransactionVersion::V1) {
-			return false;
-		}
-	}
-	return verify(params, transactions, cover_set_provider, false);
+	return verify(params, transactions, provider);
 }
 
 // Determine if a set of spend transactions is collectively valid
@@ -398,8 +349,7 @@ bool SpendTransaction::verifyHistorical(
 bool SpendTransaction::verify(
         const Params* params,
         const std::vector<SpendTransaction>& transactions,
-        const CoverSetProvider& cover_set_provider,
-        bool require_single_input) {
+        const CoverSetProvider& cover_set_provider) {
 	// The idea here is to perform batching as broadly as possible
 	// - Grootle proofs can be batched if they share a (partial) cover set
 	// - Range proofs can always be batched arbitrarily
@@ -431,8 +381,7 @@ bool SpendTransaction::verify(
 		if (w == 0 ||
 			(tx.version == SpendTransactionVersion::V2 &&
 			 w > MAX_CHAUM_V2_INPUTS) ||
-			(tx.version == SpendTransactionVersion::V1 &&
-			 require_single_input && w != 1)) {
+			(tx.version == SpendTransactionVersion::V1 && w != 1)) {
 			return false;
 		}
 		if (tx.version == SpendTransactionVersion::V2 &&
@@ -502,10 +451,7 @@ bool SpendTransaction::verify(
 				tx.S1,
 				tx.T,
 				tx.chaum_proof_v2)
-			: (require_single_input
-				? chaum.verify_single_input(mu, tx.S1, tx.T, tx.chaum_proof_v1)
-				: chaum.verify_v1(
-					mu, tx.S1, tx.T, tx.chaum_proof_v1));
+			: chaum.verify_single_input(mu, tx.S1, tx.T, tx.chaum_proof_v1);
 		if (!chaum_valid) {
 			return false;
 		}

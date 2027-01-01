@@ -1584,14 +1584,6 @@ bool CSparkWallet::CreateSparkMintTransactions(
                     nIn++;
                 }
 
-                {
-                    CValidationState state;
-                    if (!mempool.IsTransactionAllowed(*wtx.tx, state)) {
-                        strFailReason = _("Transaction not allowed in mempool");
-                        return false;
-                    }
-                }
-
                 wtx.SetTx(MakeTransactionRef(std::move(tx)));
 
                 wtxAndFee.push_back(std::make_pair(wtx, nFeeRet));
@@ -1721,8 +1713,6 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
     spark::FullViewKey fullViewKeySnapshot;
     int nHeight = 0;
     uint256 expectedTipHash;
-    bool useChaumV2 = false;
-    bool enforceBoundCoverSetHash = false;
     uint64_t transparentOut = 0;
     std::vector<CSparkMintMeta> selectedCoins;
     std::vector<spark::OutputCoinData> privOutputs;
@@ -1746,13 +1736,9 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
             throw std::runtime_error(_(
                 "Chain height changed during Spark transaction construction; retry"));
         }
-        useChaumV2 =
-            nHeight + 1 >= consensusParams.nSparkChaumV2StartBlock;
-        enforceBoundCoverSetHash =
-            nHeight + 1 >= consensusParams.nSparkChaumV2StartBlock - 10;
         fullViewKeySnapshot = fullViewKey;
 
-        if (vOut > consensusParams.GetMaxValueSparkSpendPerTransaction(nHeight + 1))
+        if (vOut > consensusParams.nMaxValueSparkSpendPerTransaction)
             throw std::runtime_error(_("Spend to transparent address limit exceeded."));
 
     // Discourage fee sniping.
@@ -1798,7 +1784,6 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
                     privateRecipients.size(),
                     recipients.size(),
                     coinControl,
-                    useChaumV2,
                     additionalTxSize);
             } catch (const InsufficientFunds& error) {
                 if (error.GetRequiredFee() > 0) {
@@ -1807,13 +1792,6 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
                 throw;
             }
             selectedCoins = std::move(estimated.second);
-
-            // V1 construction retains the single-input selection rule.
-            if (!useChaumV2 && selectedCoins.size() != 1) {
-                throw InsufficientFunds(_(
-                    "Spark multi-input spends are temporarily disabled. "
-                    "No single available Spark coin can fund this transaction."));
-            }
 
             bool remainderSubtracted = false;
             fee = estimated.first;
@@ -1948,9 +1926,7 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
 
             // set correct type of transaction (this affects metadata hash)
             tx.nVersion = 3;
-            tx.nType = useChaumV2
-                ? TRANSACTION_SPARK_V2
-                : TRANSACTION_SPARK;
+            tx.nType = TRANSACTION_SPARK_V2;
 
             // now every field is populated then we can sign transaction
             // We will write this into cover set representation, with anonymity set hash
@@ -1983,8 +1959,7 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
                         throw std::runtime_error(
                                 _("Has to have at least two mint coins with at least 1 confirmation in order to spend a coin"));
 
-                    if (enforceBoundCoverSetHash &&
-                            setHash.size() != CSHA256::OUTPUT_SIZE) {
+                    if (setHash.size() != CSHA256::OUTPUT_SIZE) {
                         throw std::runtime_error(_(
                             "Selected Spark cover set is not yet bound to a canonical state hash"));
                     }
@@ -2051,10 +2026,8 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
         fee,
         transparentOut,
         privOutputs,
-        useChaumV2
-            ? spark::SpendTransactionVersion::V2
-            : spark::SpendTransactionVersion::V1,
-        useChaumV2 ? extensionCommitment : uint256(),
+        spark::SpendTransactionVersion::V2,
+        extensionCommitment,
         idAndBlockHashes);
     CDataStream serialized(SER_NETWORK, PROTOCOL_VERSION);
     serialized << spendTransaction;
@@ -2124,13 +2097,6 @@ CWalletTx CSparkWallet::CreateSparkSpendTransaction(
         wtxNew.SetTx(MakeTransactionRef(std::move(tx)));
         result.push_back(wtxNew);
     }
-    if (extensionCommitment.IsNull()) {
-        CValidationState state;
-        for (CWalletTx& wtx : result) {
-            if (!mempool.IsTransactionAllowed(*wtx.tx, state))
-                throw std::invalid_argument(_("Spark transactions are disabled at the moment"));
-        }
-    }
     if (GetBoolArg("-walletrejectlongchains", DEFAULT_WALLET_REJECT_LONG_CHAINS)) {
         // Lastly, ensure this tx will pass the mempool's chain limits
         size_t nLimitAncestors = GetArg("-limitancestorcount", DEFAULT_ANCESTOR_LIMIT);
@@ -2166,9 +2132,6 @@ CWalletTx CSparkWallet::CreateSparkNameTransaction(
     CSparkNameManager *sparkNameManager = CSparkNameManager::GetInstance();
 
     const auto &consensusParams = Params().GetConsensus();
-    // Use the next-block height: this transaction will be validated at chainActive.Height() + 1,
-    // so all height-gated decisions (fee script, inputsHash) must match that height to avoid
-    // building a transaction the mempool immediately rejects on the activation boundary.
     int nHeight;
     uint256 expectedTipHash;
     {
@@ -2187,22 +2150,14 @@ CWalletTx CSparkWallet::CreateSparkNameTransaction(
         // Spark Name state is updated on connect/disconnect under cs_main.
         // Prepare from the same immutable chain snapshot used for format and
         // fee selection so reconnect cannot race the name lookup.
-        sparkNameManager->PrepareSparkNameTxData(nameData, nHeight);
+        sparkNameManager->PrepareSparkNameTxData(nameData);
     }
-    std::string payoutAddress = nHeight >= consensusParams.stage41StartBlockDevFundAddressChange
-        ? consensusParams.stage3CommunityFundAddress
-        : consensusParams.stage3DevelopmentFundAddress;
-
     CRecipient devPayout;
     devPayout.nAmount = sparkNameFee;
-    devPayout.scriptPubKey = CSparkNameManager::GetSparkNameFeeScript(payoutAddress, nameData.name, nameData.sparkAddress);
+    devPayout.scriptPubKey = CSparkNameManager::GetSparkNameFeeScript(consensusParams.communityFundAddress, nameData.name, nameData.sparkAddress);
     devPayout.fSubtractFeeFromAmount = false;
 
-    const bool useChaumV2 =
-        nHeight >= consensusParams.nSparkChaumV2StartBlock;
-    const uint256 extensionCommitment = useChaumV2
-        ? CSparkNameManager::GetSparkNameCommitment(nameData)
-        : uint256();
+    const uint256 extensionCommitment = CSparkNameManager::GetSparkNameCommitment(nameData);
 
     const spark::Params* params = spark::Params::get_default();
     spark::SpendKey spendKey(params);
@@ -2238,7 +2193,7 @@ CWalletTx CSparkWallet::CreateSparkNameTransaction(
 
         CMutableTransaction tx(*wtxSparkSpend.tx);
         sparkNameManager->AppendSparkNameTxData(
-            tx, nameData, spendKey, viewKey, nHeight);
+            tx, nameData, spendKey, viewKey);
 
         const unsigned int finalSize = GetVirtualTransactionSize(tx);
         const CAmount finalFeeNeeded =
@@ -2269,11 +2224,6 @@ CWalletTx CSparkWallet::CreateSparkNameTransaction(
                 throw std::runtime_error(_(
                     "Chain tip changed during Spark name construction; retry"));
             }
-        }
-        CValidationState state;
-        if (!mempool.IsTransactionAllowed(*wtxSparkSpend.tx, state)) {
-            throw std::invalid_argument(_(
-                "Unable to create a valid Spark name transaction"));
         }
         return wtxSparkSpend;
     }
@@ -2376,7 +2326,6 @@ std::pair<CAmount, std::vector<CSparkMintMeta>> CSparkWallet::SelectSparkCoins(
         std::size_t mintNum,
         std::size_t utxoNum,
         const CCoinControl *coinControl,
-        bool useChaumV2,
         size_t additionalTxSize) {
 
     CAmount fee;
@@ -2416,8 +2365,7 @@ std::pair<CAmount, std::vector<CSparkMintMeta>> CSparkWallet::SelectSparkCoins(
             }
             throw;
         }
-        if (useChaumV2 &&
-            spendCoins.size() > spark::MAX_CHAUM_V2_INPUTS) {
+        if (spendCoins.size() > spark::MAX_CHAUM_V2_INPUTS) {
             throw std::invalid_argument(boost::str(
                 boost::format(_("Spark V2 spends are limited to %1% inputs")) %
                     spark::MAX_CHAUM_V2_INPUTS));
@@ -2443,13 +2391,11 @@ std::pair<CAmount, std::vector<CSparkMintMeta>> CSparkWallet::SelectSparkCoins(
         addEstimatedSize(322, 1);
         addEstimatedSize(34, utxoNum);
         addEstimatedSize(1, additionalTxSize);
-        if (useChaumV2) {
-            // V2 adds a fixed extension commitment. Each additional input
-            // also carries its own A1, t2 and t3 (34 + 32 + 32 bytes).
-            addEstimatedSize(32, 1);
-            if (spendCoins.size() > 1) {
-                addEstimatedSize(98, spendCoins.size() - 1);
-            }
+        // V2 adds a fixed extension commitment. Each additional input
+        // also carries its own A1, t2 and t3 (34 + 32 + 32 bytes).
+        addEstimatedSize(32, 1);
+        if (spendCoins.size() > 1) {
+            addEstimatedSize(98, spendCoins.size() - 1);
         }
         const unsigned int size = static_cast<unsigned int>(estimatedSize);
         CAmount feeNeeded =
