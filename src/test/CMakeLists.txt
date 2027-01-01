@@ -104,6 +104,7 @@ add_executable(test_firo
   ${CMAKE_CURRENT_SOURCE_DIR}/evo_deterministicmns_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/evo_simplifiedmns_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/progpow_tests.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/bls24_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/bls_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/quorums_signing_share_tests.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/sparkmessage_tests.cpp
@@ -140,6 +141,7 @@ target_link_libraries(test_firo
   univalue
   leveldb
   firo_wallet
+  ${BLS24_LIBRARY}
   ${TOR_LIBRARY}
   Boost::filesystem  
 )
