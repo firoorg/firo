@@ -663,11 +663,11 @@
     </message>
     <message>
         <source>Light</source>
-        <translation>Jasny</translation>
+        <translation>Dzień</translation>
     </message>
     <message>
         <source>Dark</source>
-        <translation>Ciemny</translation>
+        <translation>Noc</translation>
     </message>
     <message>
         <source>Show synchronization details</source>
@@ -1963,7 +1963,7 @@ Outpoint zabezpieczenia: %13</translation>
     <name>OpenURIDialog</name>
     <message>
         <source>Open bitcoin URI</source>
-        <translation>Otwórz URI bitcoin</translation>
+        <translation>Otwórz URI Firo</translation>
     </message>
     <message>
         <source>URI:</source>
@@ -2018,7 +2018,7 @@ Outpoint zabezpieczenia: %13</translation>
     </message>
     <message>
         <source>Enable coin &amp;control features</source>
-        <translation>Włącz funk&amp;cje kontoli monet</translation>
+        <translation>Włącz funk&amp;cje kontroli monet</translation>
     </message>
     <message>
         <source>If you disable the spending of unconfirmed change, the change from a transaction cannot be used until that transaction has at least one confirmation. This also affects how your balance is computed.</source>
@@ -2553,7 +2553,7 @@ No funds were moved.</source>
     </message>
     <message>
         <source>Transparent</source>
-        <translation>Transparentny</translation>
+        <translation>Transparentne</translation>
     </message>
     <message>
         <source>Private (Spark):</source>
@@ -2738,7 +2738,7 @@ No funds were moved.</source>
     <name>PeerTableModel</name>
     <message>
         <source>NodeId</source>
-        <translation>Identyfikator węzła</translation>
+        <translation>ID węzła</translation>
     </message>
     <message>
         <source>Node/Service</source>
@@ -3846,7 +3846,7 @@ Adres docelowy (hex): %4</translation>
     </message>
     <message>
         <source>(Smart fee not initialized yet. This usually takes a few blocks...)</source>
-        <translation>(Sprytne opłaty nie są jeszcze zainicjowane. Trwa to zwykle kilka bloków...)</translation>
+        <translation>(Inteligentne opłaty nie są jeszcze zainicjowane. Trwa to zwykle kilka bloków...)</translation>
     </message>
     <message>
         <source>Confirmation time target:</source>
@@ -3870,7 +3870,7 @@ Adres docelowy (hex): %4</translation>
     </message>
     <message>
         <source>S&amp;end</source>
-        <translation>Wy&amp;syłka</translation>
+        <translation>Wyś&amp;lij</translation>
     </message>
     <message>
         <source>Clear all fields of the form.</source>
@@ -4034,7 +4034,7 @@ Adres docelowy (hex): %4</translation>
     </message>
     <message>
         <source>Transparent</source>
-        <translation>Transparentny</translation>
+        <translation>Transparentne</translation>
     </message>
     <message>
         <source>The recipient address is not valid. Please recheck.</source>
