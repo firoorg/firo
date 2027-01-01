@@ -1327,6 +1327,10 @@ bool AppInitParameterInteraction()
     if (IsArgSet("-blockminsize"))
         InitWarning("Unsupported argument -blockminsize ignored.");
 
+    // Kept so that existing configurations still start.
+    if (GetBoolArg("-watchquorums", false))
+        InitWarning(_("-watchquorums is disabled and has no effect. DKG messages are only exchanged between masternodes."));
+
     // Checkmempool and checkblockindex default to true in regtest mode
     int ratio = std::min<int>(std::max<int>(GetArg("-checkmempool", chainparams.DefaultConsistencyChecks() ? 1 : 0), 0), 1000000);
     if (ratio != 0) {

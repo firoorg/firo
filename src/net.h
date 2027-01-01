@@ -373,7 +373,6 @@ public:
     bool AddMasternodeQuorumNodes(Consensus::LLMQType llmqType, const uint256& quorumHash, const std::set<uint256>& proTxHashes);
     bool HasMasternodeQuorumNodes(Consensus::LLMQType llmqType, const uint256& quorumHash);
     std::set<uint256> GetMasternodeQuorums(Consensus::LLMQType llmqType);
-    // also returns QWATCH nodes
     std::set<NodeId> GetMasternodeQuorumNodes(Consensus::LLMQType llmqType, const uint256& quorumHash) const;
     void RemoveMasternodeQuorumNodes(Consensus::LLMQType llmqType, const uint256& quorumHash);
     bool IsMasternodeQuorumNode(const CNode* pnode);
@@ -856,6 +855,8 @@ public:
     std::vector<CInv> vInventoryOtherToSend;
     CCriticalSection cs_inventory;
     std::set<uint256> setAskFor;
+    // DKG GETDATA actually sent to this peer, distinct from scheduled requests. Protected by cs_main.
+    limitedmap<CInv, int64_t> requestedDKG{4096};
     std::vector<std::pair<int64_t, CInv>> vecAskFor;
     int64_t nNextInvSend;
     // Used for headers announcements - unfiltered blocks to relay
@@ -897,10 +898,14 @@ public:
     // pending verification from node
     CMNAuth *pendingMNVerification;
 
+    uint256 GetVerifiedProRegTxHash() const
+    {
+        LOCK(cs_mnauth);
+        return verifiedProRegTxHash;
+    }
+
     // If true, we will announce/send him plain recovered sigs (usually true for full nodes)
     std::atomic<bool> fSendRecSigs{false};
-    // If true, we will send him all quorum related messages, even if he is not a member of our quorums
-    std::atomic<bool> qwatch{false};
     // If true, we will send and receive ADDRV2 messages (BIP155)
     std::atomic<bool> m_wants_addrv2{false};
 

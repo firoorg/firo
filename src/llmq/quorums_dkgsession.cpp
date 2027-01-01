@@ -119,7 +119,7 @@ bool CDKGSession::Init(const CBlockIndex* _pindexQuorum, const std::vector<CDete
         }
     }
 
-    if (!myProTxHash.IsNull() || GetBoolArg("-watchquorums", llmq::DEFAULT_WATCH_QUORUMS)) {
+    if (!myProTxHash.IsNull()) {
         quorumDKGDebugManager->InitLocalSessionStatus(params.type, pindexQuorum->GetBlockHash(), pindexQuorum->nHeight);
     }
 
@@ -1294,13 +1294,7 @@ void CDKGSession::RelayInvToParticipants(const CInv& inv) const
 {
     LOCK(invCs);
     g_connman->ForEachNode([&](CNode* pnode) {
-        bool relay = false;
-        if (pnode->qwatch) {
-            relay = true;
-        } else if (!pnode->verifiedProRegTxHash.IsNull() && membersMap.count(pnode->verifiedProRegTxHash)) {
-            relay = true;
-        }
-        if (relay) {
+        if (!pnode->verifiedProRegTxHash.IsNull() && membersMap.count(pnode->verifiedProRegTxHash)) {
             pnode->PushInventory(inv);
         }
     });
