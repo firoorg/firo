@@ -523,14 +523,9 @@ bool CSigningManager::PreVerifyRecoveredSig(NodeId nodeId, const CRecoveredSig& 
         return false;
     }
 
-    CQuorumCPtr quorum = quorumManager->GetQuorum(llmqType, recoveredSig.quorumHash);
-
-    if (!quorum) {
-        LogPrint("llmq", "CSigningManager::%s -- quorum %s not found, node=%d\n", __func__,
+    if (!CLLMQUtils::IsQuorumActive(llmqType, recoveredSig.quorumHash)) {
+        LogPrint("llmq", "CSigningManager::%s -- quorum %s not active, node=%d\n", __func__,
                   recoveredSig.quorumHash.ToString(), nodeId);
-        return false;
-    }
-    if (!CLLMQUtils::IsQuorumActive(llmqType, quorum->qc.quorumHash)) {
         return false;
     }
 
@@ -592,16 +587,14 @@ void CSigningManager::CollectPendingRecoveredSigsToVerify(
             Consensus::LLMQType llmqType = (Consensus::LLMQType) recSig.llmqType;
             auto quorumKey = std::make_pair((Consensus::LLMQType)recSig.llmqType, recSig.quorumHash);
             if (!retQuorums.count(quorumKey)) {
-                CQuorumCPtr quorum = quorumManager->GetQuorum(llmqType, recSig.quorumHash);
-                if (!quorum) {
-                    LogPrint("llmq", "CSigningManager::%s -- quorum %s not found, node=%d\n", __func__,
+                if (!CLLMQUtils::IsQuorumActive(llmqType, recSig.quorumHash)) {
+                    LogPrint("llmq", "CSigningManager::%s -- quorum %s not active anymore, node=%d\n", __func__,
                               recSig.quorumHash.ToString(), nodeId);
                     it = v.erase(it);
                     continue;
                 }
-                if (!CLLMQUtils::IsQuorumActive(llmqType, quorum->qc.quorumHash)) {
-                    LogPrint("llmq", "CSigningManager::%s -- quorum %s not active anymore, node=%d\n", __func__,
-                              recSig.quorumHash.ToString(), nodeId);
+                CQuorumCPtr quorum = quorumManager->GetQuorum(llmqType, recSig.quorumHash);
+                if (!quorum) {
                     it = v.erase(it);
                     continue;
                 }

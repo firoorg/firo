@@ -42,11 +42,8 @@ static uint256 MakeQuorumKey(const CQuorum& q)
 
 CQuorum::~CQuorum()
 {
-    // most likely the thread is already done
     stopCachePopulatorThread = true;
-    // watch out to not join the thread when we're called from inside the thread, which might happen on shutdown. This
-    // is because on shutdown the thread is the last owner of the shared CQuorum instance and thus the destroyer of it.
-    if (cachePopulatorThread.joinable() && cachePopulatorThread.get_id() != std::this_thread::get_id()) {
+    if (cachePopulatorThread.joinable()) {
         cachePopulatorThread.join();
     }
 }
@@ -133,22 +130,21 @@ bool CQuorum::ReadContributions(CEvoDB& evoDb)
     return true;
 }
 
-void CQuorum::StartCachePopulatorThread(std::shared_ptr<CQuorum> _this)
+void CQuorum::StartCachePopulatorThread()
 {
-    if (_this->quorumVvec == nullptr) {
+    if (quorumVvec == nullptr) {
         return;
     }
 
     cxxtimer::Timer t(true);
     LogPrint("llmq", "CQuorum::StartCachePopulatorThread -- start\n");
 
-    // this thread will exit after some time
-    // when then later some other thread tries to get keys, it will be much faster
-    _this->cachePopulatorThread = std::thread([_this, t]() {
+    // The quorum owns and joins this thread. Don't keep an evicted quorum alive from its own worker.
+    cachePopulatorThread = std::thread([this, t]() {
         RenameThread("firo-q-cachepop");
-        for (size_t i = 0; i < _this->members.size() && !_this->stopCachePopulatorThread && !ShutdownRequested(); i++) {
-            if (_this->qc.validMembers[i]) {
-                _this->GetPubKeyShare(i);
+        for (size_t i = 0; i < members.size() && !stopCachePopulatorThread && !ShutdownRequested(); i++) {
+            if (qc.validMembers[i]) {
+                GetPubKeyShare(i);
             }
         }
         LogPrint("llmq", "CQuorum::StartCachePopulatorThread -- done. time=%d\n", t.count());
@@ -253,7 +249,7 @@ bool CQuorumManager::BuildQuorumFromCommitment(const CFinalCommitment& qc, const
         // pre-populate caches in the background
         // recovering public key shares is quite expensive and would result in serious lags for the first few signing
         // sessions if the shares would be calculated on-demand
-        CQuorum::StartCachePopulatorThread(quorum);
+        quorum->StartCachePopulatorThread();
     }
 
     return true;
@@ -392,9 +388,12 @@ CQuorumCPtr CQuorumManager::GetQuorum(Consensus::LLMQType llmqType, const CBlock
 
     LOCK(quorumsCacheCs);
 
-    auto it = quorumsCache.find(std::make_pair(llmqType, quorumHash));
-    if (it != quorumsCache.end()) {
-        return it->second;
+    const auto& params = Params().GetConsensus().llmqs.at(llmqType);
+    const size_t window = params.signingActiveQuorumCount + 1;
+    auto& cache = quorumsCache.try_emplace(llmqType, window, window).first->second;
+    CQuorumPtr quorum;
+    if (cache.get(quorumHash, quorum)) {
+        return quorum;
     }
 
     CFinalCommitment qc;
@@ -403,15 +402,13 @@ CQuorumCPtr CQuorumManager::GetQuorum(Consensus::LLMQType llmqType, const CBlock
         return nullptr;
     }
 
-    auto& params = Params().GetConsensus().llmqs.at(llmqType);
-
-    auto quorum = std::make_shared<CQuorum>(params, blsWorker);
+    quorum = std::make_shared<CQuorum>(params, blsWorker);
 
     if (!BuildQuorumFromCommitment(qc, pindexQuorum, minedBlockHash, quorum)) {
         return nullptr;
     }
 
-    quorumsCache.emplace(std::make_pair(llmqType, quorumHash), quorum);
+    cache.insert(quorumHash, quorum);
 
     return quorum;
 }
