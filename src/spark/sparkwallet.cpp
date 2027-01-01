@@ -764,7 +764,17 @@ void CSparkWallet::UpdateSpendState(const GroupElement& lTag, const uint256& txH
     UpdateSpendState(lTag, lTagHash, txHash, fUpdateMint);
 }
 
+void CSparkWallet::MarkCoinUsed(const GroupElement& lTag)
+{
+    LOCK(cs_spark_wallet);
+    const auto it = coinMeta.find(primitives::GetLTagHash(lTag));
+    if (it != coinMeta.end())
+        it->second.isUsed = true;
+}
+
 void CSparkWallet::UpdateSpendStateFromMempool(const std::vector<GroupElement>& lTags, const uint256& txHash, bool fUpdateMint) {
+    for (const auto& lTag : lTags)
+        MarkCoinUsed(lTag);
     ((ParallelOpThreadPool<void>*)threadPool)->PostTask([=, this]() {
         LOCK2(cs_main, cs_spark_wallet);
         if (!mempool.exists(txHash) && !txpools.getStemTxPool().exists(txHash))
@@ -779,6 +789,8 @@ void CSparkWallet::UpdateSpendStateFromMempool(const std::vector<GroupElement>& 
 }
 
 void CSparkWallet::UpdateSpendStateFromBlock(const CBlock& block) {
+    for (const auto& spent : block.sparkTxInfo->spentLTags)
+        MarkCoinUsed(spent.first);
     std::vector<CTransactionRef> vtxCopy = block.vtx;
     const uint256 blockHash = block.GetHash();
     ((ParallelOpThreadPool<void>*)threadPool)->PostTask([=, this]() {

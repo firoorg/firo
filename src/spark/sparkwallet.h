@@ -238,6 +238,9 @@ private:
 
     IdentifiedMint IdentifyMint(spark::Coin coin, const uint256& txHash) const;
     void RecordMint(IdentifiedMint mint, CWalletDB& walletdb);
+    // Mark a known coin used before cs_main is released, so that no new spend
+    // selects it. The worker saves the mark along with the spend entry.
+    void MarkCoinUsed(const GroupElement& lTag);
 
     std::string strWalletFile;
     // this is latest used diversifier
