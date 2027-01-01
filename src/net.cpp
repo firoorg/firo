@@ -790,7 +790,7 @@ bool CNode::ReceiveMsgBytes(const char *pch, unsigned int nBytes, bool& complete
                     // We're still in the VERSION/VERACK handshake process, so any message received in this state is
                     // expected to be very small. This protects against attackers filling up memory by sending oversized
                     // VERSION messages while the incoming connection is still protected against eviction
-                    if (msg.hdr.nMessageSize > 1024) {
+                    if (msg.hdr.nMessageSize > MAX_HANDSHAKE_MESSAGE_LENGTH) {
                         LogPrint("net", "Oversized VERSION/VERACK message from peer=%i, disconnecting\n", GetId());
                         return false;
                     }
