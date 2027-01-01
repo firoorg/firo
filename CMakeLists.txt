@@ -513,6 +513,13 @@ else()
   message(STATUS "Found bls-dash library: ${BLS_DASH_LIBRARY}")
 endif()
 
+# Find mldsa library (built for ML-DSA-65)
+find_library(MLDSA_LIBRARY
+  NAMES mldsa65
+  REQUIRED
+)
+message(STATUS "Found mldsa library: ${MLDSA_LIBRARY}")
+
 # Find tor library
 find_library(TOR_LIBRARY
   NAMES tor

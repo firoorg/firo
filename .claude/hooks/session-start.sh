@@ -13,6 +13,7 @@ HOOK_STATE_DIR="${CLAUDE_HOOK_STATE_DIR:-${BLS_PREFIX}/share/firo-cloud-session-
 BUILD_STAMP_FILE="${BUILD_DIR}/.build_stamp"
 BLS_STAMP_FILE="${HOOK_STATE_DIR}/bls-dash.stamp"
 LIBBACKTRACE_STAMP_FILE="${HOOK_STATE_DIR}/libbacktrace.stamp"
+LIBMLDSA_STAMP_FILE="${HOOK_STATE_DIR}/libmldsa65.stamp"
 LIBTOR_STAMP_FILE="${HOOK_STATE_DIR}/libtor.stamp"
 PATH_EXPORT_LINE="export PATH=\"${BUILD_DIR}/bin:\$PATH\""
 
@@ -31,6 +32,11 @@ RELIC_SHA256="ddad83b1406985a1e4703bd03bdbab89453aa700c0c99567cf8de51c205e5dde"
 # Pin to the same commit and hash used by depends/packages/backtrace.mk
 LIBBACKTRACE_COMMIT="b9e40069c0b47a722286b94eb5231f7f05c08713"
 LIBBACKTRACE_SHA256="81b37e762965c676b3316e90564c89f6480606add446651c785862571a1fdbca"
+
+# Pin to the same version and hash used by depends/packages/mldsa.mk
+MLDSA_VERSION="2.1.0"
+MLDSA_SHA256="6983c47f9df878dc327d09bf512ccbf092b8077f8dcde8c7c4c43935f5220a5f"
+MLDSA_CONFIG="${PROJECT_DIR}/depends/patches/mldsa/mldsa_config.h"
 LIBTOR_STUB_VERSION="1"
 
 ensure_path_export()
@@ -129,6 +135,16 @@ libbacktrace_sha256=${LIBBACKTRACE_SHA256}
 EOF
 }
 
+libmldsa_stamp_content()
+{
+  cat <<EOF
+schema=1
+mldsa_version=${MLDSA_VERSION}
+mldsa_sha256=${MLDSA_SHA256}
+config_sha256=$(sha256sum < "${MLDSA_CONFIG}" | cut -d' ' -f1)
+EOF
+}
+
 libtor_stamp_content()
 {
   cat <<EOF
@@ -154,6 +170,7 @@ ensure_boost_runtime_override()
 
 BLS_STAMP_CONTENT="$(bls_stamp_content)"
 LIBBACKTRACE_STAMP_CONTENT="$(libbacktrace_stamp_content)"
+LIBMLDSA_STAMP_CONTENT="$(libmldsa_stamp_content)"
 LIBTOR_STAMP_CONTENT="$(libtor_stamp_content)"
 BUILD_STAMP_CONTENT="$(build_stamp_content)"
 
@@ -162,6 +179,8 @@ if [ -f "${BLS_PREFIX}/lib/libbls-dash.a" ] \
   && stamp_matches "${BLS_STAMP_FILE}" "${BLS_STAMP_CONTENT}" \
   && [ -f "${BLS_PREFIX}/lib/libbacktrace.a" ] \
   && stamp_matches "${LIBBACKTRACE_STAMP_FILE}" "${LIBBACKTRACE_STAMP_CONTENT}" \
+  && [ -f "${BLS_PREFIX}/lib/libmldsa65.a" ] \
+  && stamp_matches "${LIBMLDSA_STAMP_FILE}" "${LIBMLDSA_STAMP_CONTENT}" \
   && [ -f "${BLS_PREFIX}/lib/libtor.a" ] \
   && stamp_matches "${LIBTOR_STAMP_FILE}" "${LIBTOR_STAMP_CONTENT}" \
   && [ -f "${BUILD_DIR}/build.ninja" ] \
@@ -310,7 +329,33 @@ if [ ! -f "${BLS_PREFIX}/lib/libbacktrace.a" ] \
 fi
 
 ########################################
-# 5. Create stub libtor.a
+# 5. Build mldsa from source
+#    (same steps as depends/packages/mldsa.mk)
+########################################
+if [ ! -f "${BLS_PREFIX}/lib/libmldsa65.a" ] \
+  || ! stamp_matches "${LIBMLDSA_STAMP_FILE}" "${LIBMLDSA_STAMP_CONTENT}"; then
+  WORK_DIR=$(mktemp -d)
+  curl -sL "https://github.com/pq-code-package/mldsa-native/archive/refs/tags/v${MLDSA_VERSION}.tar.gz" \
+    -o "${WORK_DIR}/mldsa.tar.gz"
+  echo "${MLDSA_SHA256}  ${WORK_DIR}/mldsa.tar.gz" | sha256sum -c - || \
+    { echo "ERROR: mldsa tarball SHA256 mismatch"; rm -rf "${WORK_DIR}"; exit 1; }
+  tar -xzf "${WORK_DIR}/mldsa.tar.gz" -C "${WORK_DIR}" --strip-components=1
+
+  cd "${WORK_DIR}/mldsa"
+  cp "${MLDSA_CONFIG}" mldsa_native_config.h
+  gcc -O2 -fPIC -I. -c mldsa_native.c -o mldsa_native.o
+  ar rcs libmldsa65.a mldsa_native.o
+  sudo install -d "${BLS_PREFIX}/include/mldsa65"
+  sudo install -m 644 mldsa_native.h mldsa_native_config.h "${BLS_PREFIX}/include/mldsa65/"
+  sudo install -m 644 libmldsa65.a "${BLS_PREFIX}/lib/libmldsa65.a"
+  write_stamp "${LIBMLDSA_STAMP_FILE}" "${LIBMLDSA_STAMP_CONTENT}"
+
+  rm -rf "${WORK_DIR}"
+  cd "${PROJECT_DIR}"
+fi
+
+########################################
+# 6. Create stub libtor.a
 #    archive.torproject.org is blocked
 #    by the cloud egress proxy, so we
 #    create a stub with the symbols
@@ -341,7 +386,7 @@ STUBEOF
 fi
 
 ########################################
-# 6. Configure CMake
+# 7. Configure CMake
 #    The upstream AddBoostIfNeeded.cmake
 #    hardcodes Boost_USE_STATIC_RUNTIME=ON.
 #    Cloud uses system shared Boost, so we
@@ -369,7 +414,7 @@ if [ ! -f "${BUILD_DIR}/build.ninja" ] \
 fi
 
 ########################################
-# 7. Build
+# 8. Build
 ########################################
 if ! build_outputs_present \
   || ! stamp_matches "${BUILD_STAMP_FILE}" "${BUILD_STAMP_CONTENT}"; then
@@ -381,6 +426,6 @@ if build_outputs_present; then
 fi
 
 ########################################
-# 8. Set environment variables
+# 9. Set environment variables
 ########################################
 ensure_path_export

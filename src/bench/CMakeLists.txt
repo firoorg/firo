@@ -18,6 +18,7 @@ add_executable(bench_firo
   ${CMAKE_CURRENT_SOURCE_DIR}/Examples.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/lockedpool.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/mempool_eviction.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/mldsa.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/perf.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/rollingbloom.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/verify_script.cpp
