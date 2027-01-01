@@ -78,6 +78,22 @@ public:
     }
 
 public:
+    // These tests change the Spark state directly, so wait for the wallet worker
+    // that reads it after each step that queues work.
+    std::vector<CSparkMintMeta> GenerateMints(std::vector<CAmount> const& amounts, std::vector<CMutableTransaction>& txs)
+    {
+        auto mints = SparkTestingSetup::GenerateMints(amounts, txs);
+        pwalletMain->sparkWallet->WaitForPendingTasks();
+        return mints;
+    }
+
+    CBlockIndex* GenerateBlock(std::vector<CMutableTransaction> const& txs)
+    {
+        auto index = SparkTestingSetup::GenerateBlock(txs);
+        pwalletMain->sparkWallet->WaitForPendingTasks();
+        return index;
+    }
+
     CBlock GetCBlock(CBlockIndex const* blockIdx)
     {
         CBlock block;
