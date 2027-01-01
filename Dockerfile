@@ -53,11 +53,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends rsync && \
     rm -rf /var/lib/apt/lists/* /tmp/ldd && \
     ldd /usr/bin/firod
 
-# Create user to run daemon
-RUN useradd -m -U firod
-USER firod
-
-RUN mkdir /home/firod/.firo
+# Create user to run daemon. The entrypoint starts as root and drops to the owner
+# of the data directory, which can be another user of the host.
+RUN useradd -m -U firod && \
+    chmod 755 /home/firod && \
+    install -d -o firod -g firod /home/firod/.firo
+ENV HOME=/home/firod
+COPY contrib/docker/entrypoint.sh /usr/bin/entrypoint.sh
 VOLUME [ "/home/firod/.firo" ]
 
 # Main network ports
@@ -72,5 +74,5 @@ EXPOSE 18888
 EXPOSE 18444
 EXPOSE 28888
 
-ENTRYPOINT ["/usr/bin/firod", "-printtoconsole"]
+ENTRYPOINT ["/usr/bin/entrypoint.sh", "-printtoconsole"]
 
