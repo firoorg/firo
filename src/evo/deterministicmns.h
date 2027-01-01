@@ -10,8 +10,10 @@
 #include "dbwrapper.h"
 #include "evodb.h"
 #include "providertx.h"
+#include "saltedhasher.h"
 #include "simplifiedmns.h"
 #include "sync.h"
+#include "unordered_lru_cache.h"
 
 #include "immer/map.hpp"
 #include "immer/map_transient.hpp"
@@ -664,7 +666,9 @@ public:
 private:
     CEvoDB& evoDb;
 
-    std::map<uint256, CDeterministicMNList> mnListsCache;
+    // The LRU trims before insertion, once its threshold is exceeded.
+    unordered_lru_cache<uint256, CDeterministicMNList, StaticSaltedHasher,
+                        LISTS_CACHE_SIZE / 2, LISTS_CACHE_SIZE - 1> mnListsCache;
     const CBlockIndex* tipIndex{nullptr};
 
 public:
@@ -701,9 +705,6 @@ public:
     bool UpgradeDiff(CDBBatch& batch, const CBlockIndex* pindexNext, const CDeterministicMNList& curMNList, CDeterministicMNList& newMNList);
     void UpgradeDBIfNeeded();
     static bool IsDIP3Active(int height);
-
-private:
-    void CleanupCache(int nHeight);
 };
 
 extern CDeterministicMNManager* deterministicMNManager;
