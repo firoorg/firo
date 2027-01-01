@@ -65,6 +65,7 @@ class SendToAddressTest(BitcoinTestFramework):
         self.test_sendtoaddress_4spark_all_complex()
 
         self.test_sendtoaddress_complex_all_complex()
+        self.test_sendtoaddress_mixed_dust_failure_receipt()
 
     def test_sendtoaddress_1transparent_simple(self):
         """Test sendtoaddress with simple format."""
@@ -493,6 +494,65 @@ class SendToAddressTest(BitcoinTestFramework):
         total_amount_transparent = sum([detail['amount'] for detail in details_transparent]) + details_transparent[0]['fee']
         total_amount = total_amount_spark + total_amount_transparent
         self.assert_equal_float(-total_amount, total_expected_amounts)
+
+    def test_sendtoaddress_mixed_dust_failure_receipt(self):
+        """Report the mint when changed coin selection makes the later payment dust."""
+        payer = self.nodes[0]
+        spark_address = self.nodes[1].getnewsparkaddress()[0]
+        transparent_address = self.nodes[2].getnewaddress()
+        sources = [payer.getnewaddress(), payer.getnewaddress()]
+        payer.sendmany("", {sources[0]: 1, sources[1]: Decimal('0.00005301')})
+        # A block may take only one waiting payment, so mine until none are left.
+        while payer.getrawmempool():
+            payer.generate(1)
+        self.sync_all()
+        payer.settxfee(Decimal('0.0002'))
+
+        try:
+            payer.lockunspent(False, [{"txid": coin["txid"], "vout": coin["vout"]}
+                                     for coin in payer.listunspent()
+                                     if coin.get("address") not in sources])
+            mempool = set(payer.getrawmempool())
+            try:
+                payer.sendtoaddress({
+                    spark_address: {"amount": Decimal('0.1')},
+                    transparent_address: {"amount": Decimal('0.00005300'), "subtractFee": True},
+                })
+                raise AssertionError("Dust payment was accepted after minting")
+            except JSONRPCException as error:
+                assert error.error['code'] == -6
+                assert 'too small to send after the fee' in error.error['message']
+                committed = error.error['committed_txids']
+                assert len(committed) == 1
+                assert committed[0] in error.error['message']
+                assert 'Do not retry the whole request' in error.error['message']
+                assert set(payer.getrawmempool()) - mempool == set(committed)
+                mint = payer.getrawtransaction(committed[0], 1)
+                assert sum(output['value'] for output in mint['vout']
+                           if output['scriptPubKey']['type'] == 'sparkmint') == Decimal('0.1')
+                assert payer.gettransaction(committed[0])
+        finally:
+            payer.lockunspent(True)
+
+        source = payer.getnewaddress()
+        payer.sendtransparent(source, 1)
+        while payer.getrawmempool():
+            payer.generate(1)
+        self.sync_all()
+        try:
+            payer.lockunspent(False, [{"txid": coin["txid"], "vout": coin["vout"]}
+                                     for coin in payer.listunspent()
+                                     if coin.get("address") != source])
+            # A single confirmed input can still fund both payments via the mint's change.
+            txids = payer.sendtoaddress({
+                spark_address: {"amount": Decimal('0.1')},
+                transparent_address: {"amount": Decimal('0.01')},
+            })
+            assert len(txids) == 2
+            assert set(txids).issubset(payer.getrawmempool())
+        finally:
+            payer.lockunspent(True)
+            payer.settxfee(Decimal('0.00001'))
 
     def assert_comments(self, actual_comments, expected_comments):
         """
