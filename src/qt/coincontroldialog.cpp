@@ -41,11 +41,26 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <set>
 
 QList<CoinControlDialog::PayAmount> CoinControlDialog::payAmounts;
 CCoinControl* CoinControlDialog::coinControl = new CCoinControl();
 bool CoinControlDialog::fSubtractFeeFromAmount = false;
 std::size_t CoinControlDialog::extraOutputBytes = 0;
+
+unsigned int CoinControlDialog::extraSparkMintBytes(size_t privateOutputs, size_t transactions)
+{
+    if (privateOutputs == 0 || transactions == 0)
+        return 0;
+
+    // Each further transaction can split a recipient's amount into one more mint,
+    // repeats the 10 bytes of an empty transaction and carries its own value proof.
+    const size_t mints = privateOutputs + transactions - 1;
+    return mints * SPARK_MINT_OUTPUT_BYTES
+        + transactions * SPARK_MINT_PROOF_BYTES
+        + (transactions - 1) * 10
+        - privateOutputs * 34; // already counted as regular outputs
+}
 
 unsigned int CoinControlDialog::estimateSparkTxBytes(
     size_t selectedInputs,
@@ -584,6 +599,7 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
     int nQuantityUncompressed   = 0;
     bool fAllowFree             = false;
     bool fWitness               = false;
+    std::set<CTxDestination> selectedAddresses;
 
     std::vector<COutPoint> vCoinControl;
     std::vector<COutput>   vOutputs;
@@ -641,6 +657,7 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
         }
         else if(ExtractDestination(out.tx->tx->vout[out.i].scriptPubKey, address))
         {
+            selectedAddresses.insert(address);
             CPubKey pubkey;
             CKeyID *keyid = boost::get<CKeyID>(&address);
             if (keyid && model->getPubKey(*keyid, pubkey))
@@ -658,12 +675,12 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
     // calculation
     if (nQuantity > 0)
     {
+        const size_t privateOutputs = std::count_if(
+            CoinControlDialog::payAmounts.cbegin(),
+            CoinControlDialog::payAmounts.cend(),
+            [](const PayAmount& payment) { return payment.isPrivate; });
         if (anonymousMode) {
             if(spark::IsSparkAllowed()) {
-                const size_t privateOutputs = std::count_if(
-                    CoinControlDialog::payAmounts.cbegin(),
-                    CoinControlDialog::payAmounts.cend(),
-                    [](const PayAmount& payment) { return payment.isPrivate; });
                 const size_t transparentOutputs =
                     static_cast<size_t>(CoinControlDialog::payAmounts.size()) - privateOutputs;
                 bool versionedSpend;
@@ -694,6 +711,10 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog, bool a
             // Bytes
             nBytes = nBytesInputs + ((CoinControlDialog::payAmounts.size() > 0 ? CoinControlDialog::payAmounts.size() + 1 : 2) * 34) + 10; // always assume +1 output for change here
             nBytes += extraOutputBytes;
+            // With fSplit, the wallet creates one mint transaction per transparent address
+            const bool fSplit = model->getOptionsModel() && model->getOptionsModel()->getfSplit();
+            nBytes += extraSparkMintBytes(privateOutputs,
+                fSplit ? std::max<size_t>(selectedAddresses.size(), 1) : 1);
             if (fWitness)
             {
                 // there is some fudging in these numbers related to the actual virtual transaction size calculation that will keep this estimate from being exact.

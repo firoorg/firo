@@ -715,6 +715,9 @@ void SendCoinsDialog::on_sendButton_clicked()
             feeForMessage += transaction.getTransactionFee();
         }
     }
+    for (WalletModelTransaction& transaction : transactions) {
+        feeForMessage += transaction.getTransactionFee();
+    }
     processSendCoinsReturn(prepareStatus,
         BitcoinUnits::formatWithUnit(model->getOptionsModel()->getDisplayUnit(), feeForMessage));
 
@@ -1093,6 +1096,7 @@ SendCoinsEntry *SendCoinsDialog::addEntry()
 
     ui->entries->addWidget(entry);
     connect(entry, &SendCoinsEntry::removeEntry, this, &SendCoinsDialog::removeEntry);
+    connect(entry, &SendCoinsEntry::payToChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
     connect(entry, &SendCoinsEntry::payAmountChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
     connect(entry, &SendCoinsEntry::subtractFeeFromAmountChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
     connect(entry, &SendCoinsEntry::rosenBridgeChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
