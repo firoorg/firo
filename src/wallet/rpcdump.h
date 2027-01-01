@@ -10,6 +10,7 @@ UniValue dumpwallet_firo(const JSONRPCRequest& request);
 UniValue dumpprivkey(const JSONRPCRequest& request);
 UniValue dumpsparkviewkey(const JSONRPCRequest& request);
 UniValue importprivkey(const JSONRPCRequest& request);
+UniValue importsparkspendkey(const JSONRPCRequest& request);
 UniValue importaddress(const JSONRPCRequest& request);
 UniValue importpubkey(const JSONRPCRequest& request);
 UniValue dumpwallet(const JSONRPCRequest& request);
