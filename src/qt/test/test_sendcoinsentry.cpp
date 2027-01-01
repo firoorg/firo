@@ -83,6 +83,13 @@ void TestSendCoinsEntry::testMemoByteLimit()
         QVERIFY(entry.validate());
         QCOMPARE(entry.getValue().message, ascii + QLatin1Char('b'));
     }
+
+    // The dust limit applies to transparent recipients only.
+    recipient.amount = 1;
+    entry.setValue(recipient);
+    QVERIFY(entry.validate());
+    entry.setAddress("TLyNUvysvUyt2u6vL74NEkB6ed8LTQd3mz");
+    QVERIFY(!entry.validate());
 }
 
 void TestSendCoinsEntry::testPrivateModeUpdatesExistingEntries()

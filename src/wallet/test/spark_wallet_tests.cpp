@@ -10,6 +10,7 @@
 #include "../../validationinterface.h"
 
 #include <algorithm>
+#include <boost/scope_exit.hpp>
 #include <boost/test/unit_test.hpp>
 #include <limits>
 
@@ -343,6 +344,108 @@ BOOST_AUTO_TEST_CASE(mint_subtract_fee)
 
     auto sparkState = spark::CSparkState::GetState();
     sparkState->Reset();
+}
+
+BOOST_AUTO_TEST_CASE(mint_change_preserves_fee_inclusive_budget)
+{
+    GenerateBlocks(1001);
+    const CFeeRate savedDustFee = dustRelayFee;
+    const bool savedFreeTransactions = fSendFreeTransactions;
+    BOOST_SCOPE_EXIT_ALL(&) {
+        dustRelayFee = savedDustFee;
+        fSendFreeTransactions = savedFreeTransactions;
+    };
+    dustRelayFee = CFeeRate(DUST_RELAY_TX_FEE);
+    fSendFreeTransactions = false;
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    CMutableTransaction funding;
+    funding.vin.emplace_back(COutPoint(uint256S("01"), 0));
+    funding.vout.emplace_back(COIN, script);
+    CWalletTx received(pwalletMain, MakeTransactionRef(funding));
+    received.hashBlock = chainActive.Tip()->GetBlockHash();
+    received.nIndex = 1;
+    BOOST_REQUIRE(pwalletMain->AddToWallet(received));
+
+    CCoinControl control;
+    control.Select(COutPoint(received.GetHash(), 0));
+    BOOST_REQUIRE(ExtractDestination(script, control.destChange));
+    control.fOverrideFeeRate = true;
+    control.nFeeRate = CFeeRate(1000);
+    const CAmount threshold = CTxOut(0, script).GetDustThreshold(dustRelayFee);
+    BOOST_REQUIRE_EQUAL(threshold, 546);
+
+    for (CAmount leftover : {CAmount(1), threshold - 1, threshold, threshold + 1}) {
+        spark::MintedCoinData output;
+        output.address = pwalletMain->sparkWallet->getDefaultAddress();
+        output.v = COIN - leftover;
+        std::vector<std::pair<CWalletTx, CAmount>> transactions;
+        CAmount fee = 0;
+        std::list<CReserveKey> keys;
+        int changePos = -1;
+        std::string error;
+        BOOST_REQUIRE_MESSAGE(pwalletMain->CreateSparkMintTransactions(
+            {output}, transactions, fee, keys, changePos, true, error, false, &control), error);
+        BOOST_REQUIRE_EQUAL(transactions.size(), 1);
+        const auto& tx = *transactions.front().first.tx;
+        BOOST_REQUIRE_EQUAL(tx.vout.size(), 2);
+        BOOST_REQUIRE_GE(changePos, 0);
+        const CAmount expectedChange = std::max(leftover, threshold);
+        BOOST_CHECK_EQUAL(tx.vout[changePos].nValue, expectedChange);
+        BOOST_CHECK(tx.vout[changePos].scriptPubKey == script);
+        BOOST_CHECK_EQUAL(fee, transactions.front().second);
+        BOOST_CHECK_EQUAL(tx.GetValueOut() + fee, COIN);
+        BOOST_CHECK_EQUAL(tx.vout[1 - changePos].nValue + fee, COIN - expectedChange);
+        BOOST_CHECK_LE(tx.vout[1 - changePos].nValue + fee, output.v);
+        BOOST_CHECK(!pwalletMain->IsSpent(received.GetHash(), 0));
+    }
+}
+
+BOOST_AUTO_TEST_CASE(mint_discarded_change_respects_fee_cap)
+{
+    GenerateBlocks(1001);
+    const CFeeRate savedDustFee = dustRelayFee;
+    const CAmount savedMaxFee = maxTxFee;
+    const bool savedFreeTransactions = fSendFreeTransactions;
+    BOOST_SCOPE_EXIT_ALL(&) {
+        dustRelayFee = savedDustFee;
+        maxTxFee = savedMaxFee;
+        fSendFreeTransactions = savedFreeTransactions;
+    };
+    dustRelayFee = CFeeRate(DUST_RELAY_TX_FEE);
+    maxTxFee = 1000;
+    fSendFreeTransactions = false;
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    CMutableTransaction funding;
+    funding.vin.emplace_back(COutPoint(uint256S("02"), 0));
+    funding.vout.emplace_back(COIN, script);
+    CWalletTx received(pwalletMain, MakeTransactionRef(funding));
+    received.hashBlock = chainActive.Tip()->GetBlockHash();
+    received.nIndex = 1;
+    BOOST_REQUIRE(pwalletMain->AddToWallet(received));
+
+    CCoinControl control;
+    control.Select(COutPoint(received.GetHash(), 0));
+    BOOST_REQUIRE(ExtractDestination(script, control.destChange));
+
+    spark::MintedCoinData output;
+    output.address = pwalletMain->sparkWallet->getDefaultAddress();
+    output.v = COIN - 1001;
+    std::vector<std::pair<CWalletTx, CAmount>> transactions;
+    CAmount fee = 0;
+    std::list<CReserveKey> keys;
+    int changePos = -1;
+    std::string error;
+    // The first fee estimate is capped at 1000, leaving one unit of dust.
+    const CFeeRate savedPayFee = payTxFee;
+    BOOST_SCOPE_EXIT_ALL(&) { payTxFee = savedPayFee; };
+    payTxFee = CFeeRate(100000);
+    BOOST_CHECK(!pwalletMain->CreateSparkMintTransactions(
+        {output}, transactions, fee, keys, changePos, false, error, false, &control));
+    BOOST_CHECK_EQUAL(error, "Discarding dust change would exceed the maximum transaction fee");
+    BOOST_CHECK(transactions.empty());
+    BOOST_CHECK(!pwalletMain->IsSpent(received.GetHash(), 0));
 }
 
 BOOST_AUTO_TEST_CASE(list_spark_mints)
