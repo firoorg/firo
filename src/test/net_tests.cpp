@@ -177,6 +177,36 @@ BOOST_AUTO_TEST_CASE(cnode_simple_test)
     BOOST_CHECK(pnode2->fFeeler == false);
 }
 
+BOOST_AUTO_TEST_CASE(receive_capacity)
+{
+    CNode node(0, NODE_NETWORK, 0, INVALID_SOCKET, CAddress(), 0, 0);
+    node.fSuccessfullyConnected = true;
+    constexpr size_t limit = 64;
+    BOOST_CHECK_EQUAL(node.GetReceiveCapacity(limit), limit);
+    BOOST_CHECK_EQUAL(node.GetReceiveCapacity(0), CMessageHeader::HEADER_SIZE);
+
+    node.nProcessQueueSize = limit;
+    BOOST_CHECK_EQUAL(node.GetReceiveCapacity(limit), 0U);
+    BOOST_CHECK_EQUAL(node.GetReceiveCapacity(limit - 1), 0U);
+
+    // A partial block shares the available space with previously queued messages.
+    node.nProcessQueueSize = 32;
+    CDataStream header(SER_NETWORK, PROTOCOL_VERSION);
+    header << CMessageHeader(Params().MessageStart(), NetMsgType::BLOCK, MAX_PROTOCOL_MESSAGE_LENGTH);
+    bool complete = false;
+    BOOST_REQUIRE(node.ReceiveMsgBytes(header.data(), header.size(), complete));
+    BOOST_CHECK(!complete);
+    const char data[8]{};
+    BOOST_REQUIRE_EQUAL(node.GetReceiveCapacity(limit), sizeof(data));
+    BOOST_REQUIRE(node.ReceiveMsgBytes(data, sizeof(data), complete));
+    BOOST_CHECK(!complete);
+    BOOST_CHECK_EQUAL(node.GetReceiveCapacity(limit), 0U);
+
+    // After draining the queue, allow exactly the rest of the block.
+    node.nProcessQueueSize = 0;
+    BOOST_CHECK_EQUAL(node.GetReceiveCapacity(limit), MAX_PROTOCOL_MESSAGE_LENGTH - sizeof(data));
+}
+
 BOOST_AUTO_TEST_CASE(cnetaddr_basic)
 {
     CNetAddr addr;

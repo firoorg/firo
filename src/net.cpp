@@ -758,6 +758,21 @@ void CNode::copyStats(CNodeStats &stats)
 }
 #undef X
 
+size_t CNode::GetReceiveCapacity(size_t limit) const
+{
+    // Only the socket handler adds bytes; the message handler can only free space.
+    const size_t queued = nProcessQueueSize.load();
+    const CNetMessage* partial = vRecvMsg.empty() ? nullptr : &vRecvMsg.back();
+    if (queued == 0) {
+        // Even a small -maxreceivebuffer must allow one valid message to finish.
+        const size_t payload = partial && partial->in_data ? partial->hdr.nMessageSize : 0;
+        limit = std::max(limit, CMessageHeader::HEADER_SIZE + payload);
+    }
+    const size_t received = partial ? partial->nHdrPos + partial->nDataPos : 0;
+    if (queued >= limit || received >= limit - queued) return 0;
+    return limit - queued - received;
+}
+
 bool CNode::ReceiveMsgBytes(const char *pch, unsigned int nBytes, bool& complete)
 {
     complete = false;
@@ -1522,18 +1537,18 @@ void CConnman::ThreadSocketHandler()
                 // * Hand off all complete messages to the processor, to be handled without
                 //   blocking here.
 
-                bool select_recv = !pnode->fPauseRecv;
                 bool select_send;
                 {
                     LOCK(pnode->cs_vSend);
                     select_send = !pnode->vSendMsg.empty();
                 }
+                if (!select_send && !pnode->GetReceiveCapacity(nReceiveFloodSize))
+                    continue;
 
                 LOCK(pnode->cs_hSocket);
                 if (pnode->hSocket == INVALID_SOCKET)
                     continue;
 
-                FD_SET(pnode->hSocket, &fdsetError);
                 hSocketMax = std::max(hSocketMax, pnode->hSocket);
                 have_fds = true;
 
@@ -1541,12 +1556,12 @@ void CConnman::ThreadSocketHandler()
                     FD_SET(pnode->hSocket, &fdsetSend);
                     continue;
                 }
-                if (select_recv) {
-                    FD_SET(pnode->hSocket, &fdsetRecv);
-                }
+                FD_SET(pnode->hSocket, &fdsetRecv);
+                FD_SET(pnode->hSocket, &fdsetError);
             }
         }
 
+        const fd_set recvFallback = fdsetRecv;
         int nSelect = select(have_fds ? hSocketMax + 1 : 0,
                              &fdsetRecv, &fdsetSend, &fdsetError, &timeout);
         if (interruptNet)
@@ -1558,9 +1573,8 @@ void CConnman::ThreadSocketHandler()
             {
                 int nErr = WSAGetLastError();
                 LogPrintf("socket select error %s\n", NetworkErrorString(nErr));
-                for (unsigned int i = 0; i <= hSocketMax; i++)
-                    FD_SET(i, &fdsetRecv);
             }
+            fdsetRecv = recvFallback;
             FD_ZERO(&fdsetSend);
             FD_ZERO(&fdsetError);
             if (!interruptNet.sleep_for(std::chrono::milliseconds(timeout.tv_usec/1000)))
@@ -1607,7 +1621,8 @@ void CConnman::ThreadSocketHandler()
                 sendSet = FD_ISSET(pnode->hSocket, &fdsetSend);
                 errorSet = FD_ISSET(pnode->hSocket, &fdsetError);
             }
-            if (recvSet || errorSet)
+            const size_t capacity = (recvSet || errorSet) ? pnode->GetReceiveCapacity(nReceiveFloodSize) : 0;
+            if (capacity > 0)
             {
                 {
                     {
@@ -1618,7 +1633,7 @@ void CConnman::ThreadSocketHandler()
                             LOCK(pnode->cs_hSocket);
                             if (pnode->hSocket == INVALID_SOCKET)
                                 continue;
-                            nBytes = recv(pnode->hSocket, pchBuf, sizeof(pchBuf), MSG_DONTWAIT);
+                            nBytes = recv(pnode->hSocket, pchBuf, std::min(sizeof(pchBuf), capacity), MSG_DONTWAIT);
                         }
                         if (nBytes > 0)
                         {
@@ -1638,7 +1653,6 @@ void CConnman::ThreadSocketHandler()
                                     LOCK(pnode->cs_vProcessMsg);
                                     pnode->vProcessMsg.splice(pnode->vProcessMsg.end(), pnode->vRecvMsg, pnode->vRecvMsg.begin(), it);
                                     pnode->nProcessQueueSize += nSizeAdded;
-                                    pnode->fPauseRecv = pnode->nProcessQueueSize > nReceiveFloodSize;
                                 }
                                 WakeMessageHandler();
                             }
@@ -3527,7 +3541,6 @@ int CConnman::GetBestHeight() const
     return nBestHeight.load(std::memory_order_acquire);
 }
 
-unsigned int CConnman::GetReceiveFloodSize() const { return nReceiveFloodSize; }
 unsigned int CConnman::GetSendBufferSize() const{ return nSendBufferMaxSize; }
 
 CNode::CNode(NodeId idIn, ServiceFlags nLocalServicesIn, int nMyStartingHeightIn, SOCKET hSocketIn, const CAddress& addrIn, uint64_t nKeyedNetGroupIn, uint64_t nLocalHostNonceIn, const std::string& addrNameIn, bool fInboundIn, bool inbound_onion) :
@@ -3601,7 +3614,6 @@ CNode::CNode(NodeId idIn, ServiceFlags nLocalServicesIn, int nMyStartingHeightIn
     nextSendTimeFeeFilter = 0;
     // znode
     fZnode = false;
-    fPauseRecv = false;
     fPauseSend = false;
     nProcessQueueSize = 0;
     pendingMNVerification = nullptr;
