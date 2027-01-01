@@ -1,4 +1,8 @@
 packages:=boost openssl libevent gmp zlib backtrace tor bls-dash immer
+ifneq ($(filter x86_64 aarch64,$(host_arch)),)
+packages+=s2n-bignum
+endif
+
 darwin_packages:=zeromq
 linux_packages:=zeromq
 native_packages :=

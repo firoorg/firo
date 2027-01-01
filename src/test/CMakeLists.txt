@@ -170,6 +170,19 @@ if(WITH_MULTIPROCESS)
   target_link_libraries(test_firo bitcoin_ipc_test bitcoin_ipc)
 endif()
 
+# secp384r1 exists only where s2n-bignum does.
+if(TARGET secp384r1)
+  generate_header_from_json(data/secp384r1_ecdh.json)
+  generate_header_from_json(data/secp384r1_ecdsa.json)
+  target_sources(test_firo
+    PRIVATE
+    ${CMAKE_CURRENT_BINARY_DIR}/data/secp384r1_ecdh.json.h
+    ${CMAKE_CURRENT_BINARY_DIR}/data/secp384r1_ecdsa.json.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/secp384r1_tests.cpp
+  )
+  target_link_libraries(test_firo secp384r1 OpenSSL::Crypto)
+endif()
+
 function(add_boost_test source_file)
   if(NOT EXISTS ${source_file})
     return()
