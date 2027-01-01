@@ -305,7 +305,9 @@ struct Aggregator {
     T SyncAggregate(const std::vector<TP>& vec, size_t start, size_t count)
     {
         T result = *vec[start];
+        if (!result.IsValid()) return {};
         for (size_t j = 1; j < count; j++) {
+            if (!vec[start + j]->IsValid()) return {};
             result.AggregateInsecure(*vec[start + j]);
         }
         return result;
@@ -533,11 +535,13 @@ struct ContributionVerifier {
     {
         auto& batchState = batchStates[batchIdx];
 
-        if (batchState.vvec == nullptr || batchState.vvec->empty() || !batchState.skShare.IsValid()) {
-            // something went wrong while aggregating and there is nothing we can do now except mark the whole batch as failed
-            // this can only happen if inputs were invalid in some way
+        if (batchState.vvec == nullptr || batchState.vvec->empty()) {
             batchState.verifyResults.assign(batchState.count, 0);
             HandleVerifyDone(batchIdx, batchState.count);
+            return;
+        }
+        if (!batchState.skShare.IsValid()) {
+            AsyncVerifyBatchOneByOne(batchIdx);
             return;
         }
 
