@@ -177,6 +177,7 @@ private:
     // lelantus spend limits
     CAmount nSparkSpendAmount;
     size_t nSparkSpendInputs;
+    CAmount nSparkPoolBalance;
 
     // transactions we cannot include in this block
     CTxMemPool::setEntries txBlackList;

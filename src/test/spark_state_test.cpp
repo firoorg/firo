@@ -455,6 +455,8 @@ BOOST_AUTO_TEST_CASE(invalid_previous_set_hash_is_not_hashed)
         {
             auto& seedData = seedIndex.ensurePrivacyData();
             seedData.sparkMintedCoins[2] = {seedMint};
+            seedData.sparkMintValue = COIN;
+            seedData.fSparkPoolTotals = true;
             if (!previousHash.empty())
                 seedData.sparkSetHash[2] = previousHash;
         }
@@ -740,6 +742,8 @@ BOOST_AUTO_TEST_CASE(duplicate_mint_legacy_disconnect)
     firstIndex.pprev = chainActive.Tip();
     firstIndex.nHeight = chainActive.Height() + 1;
     sparkState->AddMintsToStateAndBlockIndex(&firstIndex, &firstBlock);
+    firstIndex.ensurePrivacyData().sparkMintValue = COIN;
+    firstIndex.ensurePrivacyData().fSparkPoolTotals = true;
 
     CBlock duplicateBlock;
     PopulateSparkTxInfo(duplicateBlock, {mint, mint}, {});
@@ -747,6 +751,8 @@ BOOST_AUTO_TEST_CASE(duplicate_mint_legacy_disconnect)
     duplicateIndex.pprev = &firstIndex;
     duplicateIndex.nHeight = firstIndex.nHeight + 1;
     sparkState->AddMintsToStateAndBlockIndex(&duplicateIndex, &duplicateBlock);
+    duplicateIndex.ensurePrivacyData().sparkMintValue = 2 * COIN;
+    duplicateIndex.ensurePrivacyData().fSparkPoolTotals = true;
 
     BOOST_REQUIRE_EQUAL(sparkState->GetTotalCoins(), 1U);
     BOOST_REQUIRE_EQUAL(
@@ -788,6 +794,8 @@ BOOST_AUTO_TEST_CASE(duplicate_mint_legacy_disconnect)
     duplicateMints.clear();
     firstMints[1].push_back(mint);
     duplicateMints[2].push_back(mint);
+    firstIndex.ensurePrivacyData().sparkMintValue = COIN;
+    duplicateIndex.ensurePrivacyData().sparkMintValue = COIN;
     sparkState->AddBlock(&firstIndex);
     sparkState->AddBlock(&duplicateIndex);
     BOOST_REQUIRE_EQUAL(sparkState->GetLatestCoinID(), 2);
@@ -809,6 +817,8 @@ BOOST_AUTO_TEST_CASE(duplicate_mint_legacy_disconnect)
     sameBlockIndex.pprev = chainActive.Tip();
     sameBlockIndex.nHeight = chainActive.Height() + 1;
     sparkState->AddMintsToStateAndBlockIndex(&sameBlockIndex, &sameBlock);
+    sameBlockIndex.ensurePrivacyData().sparkMintValue = 4 * COIN;
+    sameBlockIndex.ensurePrivacyData().fSparkPoolTotals = true;
 
     BOOST_REQUIRE_EQUAL(sparkState->GetTotalCoins(), 1U);
     sparkState->RemoveBlock(&sameBlockIndex);
@@ -910,6 +920,8 @@ BOOST_AUTO_TEST_CASE(remove_block_preserves_legacy_duplicate_mint)
         firstIndex.pprev = chainActive.Tip();
         firstIndex.nHeight = chainActive.Height() + 1;
         state.AddMintsToStateAndBlockIndex(&firstIndex, &firstBlock);
+        firstIndex.ensurePrivacyData().sparkMintValue = COIN;
+        firstIndex.ensurePrivacyData().fSparkPoolTotals = true;
 
         CBlock duplicateBlock;
         PopulateSparkTxInfo(duplicateBlock, {coin}, {});
@@ -917,6 +929,8 @@ BOOST_AUTO_TEST_CASE(remove_block_preserves_legacy_duplicate_mint)
         duplicateIndex.pprev = &firstIndex;
         duplicateIndex.nHeight = firstIndex.nHeight + 1;
         state.AddMintsToStateAndBlockIndex(&duplicateIndex, &duplicateBlock);
+        duplicateIndex.ensurePrivacyData().sparkMintValue = COIN;
+        duplicateIndex.ensurePrivacyData().fSparkPoolTotals = true;
 
         BOOST_REQUIRE_EQUAL(state.GetTotalCoins(), 1U);
         BOOST_REQUIRE_EQUAL(

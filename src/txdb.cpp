@@ -31,6 +31,7 @@ static const char DB_ADDRESSUNSPENTINDEX = 'u';
 static const char DB_TIMESTAMPINDEX = 's';
 static const char DB_SPENTINDEX = 'p';
 static const char DB_BLOCK_INDEX = 'b';
+static const char DB_SPARK_POOL = 'P';
 
 static const char DB_BEST_BLOCK = 'B';
 static const char DB_FLAG = 'F';
@@ -210,8 +211,23 @@ bool CBlockTreeDB::WriteBatchSync(const std::vector<std::pair<int, const CBlockF
         }
 
         batch.Write(key, diskIndex);
+        if ((*it)->hasPrivacyData() && (*it)->privacyData().fSparkPoolTotals) {
+            batch.Write(std::make_pair(DB_SPARK_POOL, (*it)->GetBlockHash()),
+                        std::make_pair((*it)->privacyData().sparkMintValue,
+                                       (*it)->privacyData().sparkSpendValue));
+        }
     }
     return WriteBatch(batch, true);
+}
+
+bool CBlockTreeDB::ReadSparkPoolTotals(const uint256& hash, CAmount& mintValue, CAmount& spendValue)
+{
+    std::pair<CAmount, CAmount> totals;
+    if (!Read(std::make_pair(DB_SPARK_POOL, hash), totals))
+        return false;
+    mintValue = totals.first;
+    spendValue = totals.second;
+    return true;
 }
 
 bool CBlockTreeDB::ReadTxIndex(const uint256 &txid, CDiskTxPos &pos) {
@@ -458,6 +474,15 @@ bool CBlockTreeDB::LoadBlockIndexGuts(boost::function<CBlockIndex*(const uint256
                     auto& dpd = diskindex.ensurePrivacyData();
                     if (!dpd.IsEmpty())
                         pindexNew->ensurePrivacyData() = std::move(dpd);
+                }
+
+                CAmount sparkMintValue = 0;
+                CAmount sparkSpendValue = 0;
+                if (ReadSparkPoolTotals(diskindex.GetBlockHash(), sparkMintValue, sparkSpendValue)) {
+                    auto& pd = pindexNew->ensurePrivacyData();
+                    pd.sparkMintValue = sparkMintValue;
+                    pd.sparkSpendValue = sparkSpendValue;
+                    pd.fSparkPoolTotals = true;
                 }
 
                 if (fCheckPoWForAllBlocks) {

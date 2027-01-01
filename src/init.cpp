@@ -37,11 +37,13 @@
 #include "torcontrol.h"
 #include "ui_interface.h"
 #include "util.h"
+#include "utiltime.h"
 #include "utilmoneystr.h"
 #include "validationinterface.h"
 #include "validation.h"
 #include "batchproof_container.h"
 #include "mtpstate.h"
+#include "spark/state.h"
 #include <crypto/progpow/include/ethash/progpow.hpp>
 #include "leveldb/env.h"
 
@@ -2143,7 +2145,8 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
                     }
                 }
 
-                if (!CVerifyDB().VerifyDB(chainparams, pcoinsdbview, GetArg("-checklevel", DEFAULT_CHECKLEVEL),
+                if (spark::IsSparkPoolBalanceReady() &&
+                        !CVerifyDB().VerifyDB(chainparams, pcoinsdbview, GetArg("-checklevel", DEFAULT_CHECKLEVEL),
                               GetArg("-checkblocks", DEFAULT_CHECKBLOCKS))) {
                     strLoadError = _("Corrupted block database detected");
                     break;
@@ -2380,6 +2383,18 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
 
     if (!connman.Start(scheduler, strNodeError, connOptions))
         return InitError(strNodeError);
+
+    if (!spark::IsSparkPoolBalanceReady()) {
+        threadGroup.create_thread(boost::bind(&spark::ThreadFetchSparkPoolBlocks, boost::ref(connman)));
+        uiInterface.InitMessage(_("Rebuilding Spark pool..."));
+        while (!spark::IsSparkPoolBalanceReady() && !ShutdownRequested())
+            MilliSleep(100);
+        if (ShutdownRequested())
+            return false;
+        if (!CVerifyDB().VerifyDB(chainparams, pcoinsdbview, GetArg("-checklevel", DEFAULT_CHECKLEVEL),
+                      GetArg("-checkblocks", DEFAULT_CHECKBLOCKS)))
+            return InitError(_("Corrupted block database detected"));
+    }
 
     // Generate coins in the background
     GenerateBitcoins(GetBoolArg("-gen", DEFAULT_GENERATE), GetArg("-genproclimit", DEFAULT_GENERATE_THREADS),

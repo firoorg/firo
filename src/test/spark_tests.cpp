@@ -18,7 +18,6 @@
 
 #include "test_bitcoin.h"
 #include "fixtures.h"
-#include <iostream>
 #include <set>
 #include <boost/scope_exit.hpp>
 #include <boost/test/unit_test.hpp>
@@ -4407,6 +4406,126 @@ BOOST_AUTO_TEST_CASE(wallet_cache_verification)
 
     wallet->clearAllMints(walletdb);
     BOOST_CHECK(wallet->validateLookupIndexes());
+}
+
+BOOST_AUTO_TEST_CASE(spark_pool_balance_rejects_negative_spends)
+{
+    GenerateBlocks(500);
+
+    std::vector<CMutableTransaction> mintTxs;
+    GenerateMints({10 * COIN, 1 * COIN}, mintTxs);
+    mempool.clear();
+    BOOST_REQUIRE(GenerateBlock(mintTxs));
+    GenerateBlocks(10);
+
+    const CAmount poolAfterMint = sparkState->GetPoolBalance();
+    BOOST_REQUIRE(poolAfterMint >= 11 * COIN);
+
+    CAmount fee = 0;
+    CWalletTx wtx = pwalletMain->SpendAndStoreSpark({{script, 1 * COIN, false}}, {}, fee);
+    const CTransaction spendTx(wtx);
+    BOOST_REQUIRE(spendTx.IsSparkSpend());
+    mempool.clear();
+    CBlockIndex* spendIndex = GenerateBlock({CMutableTransaction(spendTx)});
+    BOOST_REQUIRE(spendIndex);
+    const CAmount poolAfterSpend = sparkState->GetPoolBalance();
+    BOOST_CHECK_EQUAL(poolAfterSpend, poolAfterMint - GetSparkSpendPoolOut(spendTx));
+
+    BOOST_REQUIRE(DisconnectBlocks(1));
+    {
+        LOCK(cs_main);
+        CValidationState invalidateState;
+        BOOST_REQUIRE(InvalidateBlock(invalidateState, ::Params(), spendIndex));
+    }
+    BOOST_CHECK_EQUAL(sparkState->GetPoolBalance(), poolAfterMint);
+    sparkState->Reset();
+    BOOST_REQUIRE(BuildSparkStateFromIndex(&chainActive));
+    BOOST_CHECK_EQUAL(sparkState->GetPoolBalance(), poolAfterMint);
+    mempool.clear();
+
+    CMutableTransaction inflated(wtx);
+    bool inflatedOutput = false;
+    for (CTxOut& txout : inflated.vout) {
+        if (!txout.scriptPubKey.IsSparkSMint()) {
+            txout.nValue = poolAfterMint + 1;
+            inflatedOutput = true;
+            break;
+        }
+    }
+    BOOST_REQUIRE(inflatedOutput);
+
+    {
+        LOCK(cs_main);
+        CValidationState state;
+        bool missingInputs = false;
+        BOOST_CHECK(!AcceptToMemoryPool(
+            mempool, state, MakeTransactionRef(inflated), false, &missingInputs));
+        BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-spark-pool-negative");
+    }
+
+    const int heightBefore = chainActive.Height();
+    BOOST_CHECK(!GenerateBlock({inflated}));
+    BOOST_CHECK_EQUAL(chainActive.Height(), heightBefore);
+    BOOST_CHECK_EQUAL(sparkState->GetPoolBalance(), poolAfterMint);
+
+    mempool.clear();
+    sparkState->Reset();
+}
+
+BOOST_AUTO_TEST_CASE(spark_pool_totals_rebuild_from_index)
+{
+    GenerateBlocks(500);
+
+    std::vector<CMutableTransaction> mintTxs;
+    GenerateMints({5 * COIN, 1 * COIN}, mintTxs);
+    mempool.clear();
+    CBlockIndex* mintIndex = GenerateBlock(mintTxs);
+    BOOST_REQUIRE(mintIndex);
+    GenerateBlocks(10);
+
+    const CAmount poolAfterMint = sparkState->GetPoolBalance();
+    BOOST_REQUIRE(poolAfterMint >= 6 * COIN);
+
+    mintIndex->ensurePrivacyData().fSparkPoolTotals = false;
+    mintIndex->ensurePrivacyData().sparkMintValue = 0;
+    mintIndex->ensurePrivacyData().sparkSpendValue = 0;
+    const unsigned int mintStatus = mintIndex->nStatus;
+    mintIndex->nStatus &= ~BLOCK_HAVE_DATA;
+
+    sparkState->Reset();
+    BOOST_REQUIRE(BuildSparkStateFromIndex(&chainActive));
+    BOOST_CHECK(spark::IsSparkPoolBalanceReady());
+    BOOST_CHECK_EQUAL(sparkState->GetPoolBalance(), poolAfterMint);
+
+    mintIndex->nStatus = mintStatus;
+
+    CAmount fee = 0;
+    CWalletTx wtx = pwalletMain->SpendAndStoreSpark({{script, 1 * COIN, false}}, {}, fee);
+    mempool.clear();
+    CBlockIndex* spendIndex = GenerateBlock({CMutableTransaction(wtx)});
+    BOOST_REQUIRE(spendIndex);
+    const CAmount poolAfterSpend = sparkState->GetPoolBalance();
+
+    spendIndex->ensurePrivacyData().fSparkPoolTotals = false;
+    spendIndex->ensurePrivacyData().sparkMintValue = 0;
+    spendIndex->ensurePrivacyData().sparkSpendValue = 0;
+    const unsigned int spendStatus = spendIndex->nStatus;
+    spendIndex->nStatus &= ~BLOCK_HAVE_DATA;
+
+    sparkState->Reset();
+    BOOST_REQUIRE(BuildSparkStateFromIndex(&chainActive));
+    BOOST_CHECK(!spark::IsSparkPoolBalanceReady());
+
+    spendIndex->nStatus = spendStatus;
+    {
+        LOCK(cs_main);
+        BOOST_REQUIRE(spark::TryCompleteSparkPoolBalance());
+    }
+    BOOST_CHECK(spark::IsSparkPoolBalanceReady());
+    BOOST_CHECK_EQUAL(sparkState->GetPoolBalance(), poolAfterSpend);
+
+    mempool.clear();
+    sparkState->Reset();
 }
 
 } // end of namespace spark

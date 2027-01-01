@@ -7,12 +7,20 @@
 #include "../saltedhasher.h"
 #include "../sync.h"
 #include "../unordered_lru_cache.h"
+#include "../amount.h"
+#include "../net.h"
+#include "../netmessagemaker.h"
+#include "../protocol.h"
+#include "../utiltime.h"
+#include "../init.h"
 
 #include <algorithm>
 #include <limits>
 #include <memory>
 #include <set>
 #include <unordered_set>
+
+#include <boost/thread.hpp>
 
 namespace spark {
 
@@ -45,6 +53,7 @@ std::size_t GetSparkSpendProofCacheSize()
 
 static CSparkState sparkState;
 static thread_local CSparkVerifyDBContext* activeVerifyDBContext = nullptr;
+static bool fSparkPoolBalanceReady = true;
 
 static CSparkState& SparkStateForValidation(bool isVerifyDB)
 {
@@ -63,14 +72,16 @@ static CSparkNameManager* SparkNameManagerForValidation(bool isVerifyDB)
 }
 
 CSparkVerifyDBContext::CSparkVerifyDBContext(CBlockIndex* tip) :
-    previous(activeVerifyDBContext)
+    previous(activeVerifyDBContext),
+    poolRollbackFailed(false)
 {
     state.CopyFrom(sparkState);
     sparkNameManager.CopyFrom(*CSparkNameManager::GetInstance());
     for (CBlockIndex* index = chainActive.Tip();
          index && index != tip;
          index = index->pprev) {
-        state.RemoveBlock(index);
+        if (!state.RemoveBlock(index))
+            poolRollbackFailed = true;
         sparkNameManager.RemoveBlock(index, false);
     }
     activeVerifyDBContext = this;
@@ -81,10 +92,12 @@ CSparkVerifyDBContext::~CSparkVerifyDBContext()
     activeVerifyDBContext = previous;
 }
 
-void CSparkVerifyDBContext::AddBlock(CBlockIndex* index)
+bool CSparkVerifyDBContext::AddBlock(CBlockIndex* index)
 {
-    state.AddBlock(index);
+    if (!state.AddBlock(index))
+        return false;
     sparkNameManager.AddBlock(index, false, false);
+    return true;
 }
 
 CSparkVerifyDBContext* CSparkVerifyDBContext::GetActive()
@@ -138,10 +151,27 @@ static bool CheckLTag(
 }
 
 bool BuildSparkStateFromIndex(CChain *chain) {
+    bool pending = false;
     for (CBlockIndex *blockIndex = chain->Genesis(); blockIndex; blockIndex=chain->Next(blockIndex))
     {
-        sparkState.AddBlock(blockIndex);
+        if (!sparkState.AddBlock(blockIndex)) {
+            if (blockIndex->hasPrivacyData() &&
+                    !blockIndex->privacyData().fSparkPoolTotals &&
+                    !blockIndex->privacyData().spentLTags.empty() &&
+                    !(blockIndex->nStatus & BLOCK_HAVE_DATA)) {
+                pending = true;
+            } else {
+                return false;
+            }
+        }
         CSparkNameManager::GetInstance()->AddBlock(blockIndex);
+    }
+    if (pending) {
+        sparkState.ResetPoolBalance();
+        fSparkPoolBalanceReady = false;
+        LogPrintf("Spark pool totals pending: waiting for pruned Spark spend blocks\n");
+    } else {
+        fSparkPoolBalanceReady = true;
     }
     // DEBUG
     LogPrintf(
@@ -433,6 +463,66 @@ CAmount GetSpendTransparentAmount(const CTransaction& tx) {
     return result;
 }
 
+CAmount GetSparkMintValue(const CTransaction& tx)
+{
+    CAmount value = 0;
+    for (const CTxOut& txout : tx.vout) {
+        if (txout.scriptPubKey.IsSparkMint())
+            value += txout.nValue;
+    }
+    return value;
+}
+
+CAmount GetSparkSpendPoolOut(const CTransaction& tx)
+{
+    if (!tx.IsSparkSpend())
+        return 0;
+
+    CAmount value = 0;
+    for (const CTxOut& txout : tx.vout) {
+        if (!txout.scriptPubKey.IsSparkSMint())
+            value += txout.nValue;
+    }
+    return value + GetSparkSpendFee(tx);
+}
+
+bool ApplySparkTransactionToPool(CAmount& poolBalance, const CTransaction& tx, CValidationState* state)
+{
+    poolBalance += GetSparkMintValue(tx);
+
+    if (!tx.IsSparkSpend())
+        return true;
+
+    CAmount spendOut = 0;
+    try {
+        spendOut = GetSparkSpendPoolOut(tx);
+    } catch (const std::bad_alloc&) {
+        throw;
+    } catch (const std::exception&) {
+        return true;
+    }
+
+    if (spendOut > poolBalance) {
+        if (state)
+            state->DoS(100, false, REJECT_INVALID, "bad-spark-pool-negative");
+        return false;
+    }
+    poolBalance -= spendOut;
+    return true;
+}
+
+CAmount GetSparkPoolBalance(bool isVerifyDB)
+{
+    if (!isVerifyDB && !fSparkPoolBalanceReady)
+        return 0;
+    return SparkStateForValidation(isVerifyDB).GetPoolBalance();
+}
+
+bool IsSparkPoolBalanceReady()
+{
+    return fSparkPoolBalanceReady;
+}
+
 bool IsSparkSpendFormatAllowed(const CTransaction& tx, int height)
 {
     if (!tx.IsSparkSpend()) {
@@ -502,8 +592,9 @@ bool ConnectBlockSpark(
         }
 
         if (fJustCheck) {
-            if (isVerifyDB && activeVerifyDBContext) {
-                activeVerifyDBContext->AddBlock(pindexNew);
+            if (isVerifyDB && activeVerifyDBContext &&
+                    !activeVerifyDBContext->AddBlock(pindexNew)) {
+                return false;
             }
             return true;
         }
@@ -544,6 +635,9 @@ bool ConnectBlockSpark(
             pd.sparkTxHashContext.clear();
             pd.ltagTxhash.clear();
             pd.addedSparkNames.clear();
+            pd.sparkMintValue = 0;
+            pd.sparkSpendValue = 0;
+            pd.fSparkPoolTotals = false;
         }
 
         // Allocate privacy data only if this block has something to store.
@@ -698,9 +792,31 @@ bool ConnectBlockSpark(
             out_hash.clear();
             out_hash.insert(out_hash.begin(), std::begin(hash_result), std::end(hash_result));
         }
+
+        CAmount sparkMintValue = 0;
+        CAmount sparkSpendValue = 0;
+        try {
+            for (const CTransactionRef& tx : pblock->vtx) {
+                sparkMintValue += GetSparkMintValue(*tx);
+                if (tx->IsSparkSpend())
+                    sparkSpendValue += GetSparkSpendPoolOut(*tx);
+            }
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::exception&) {
+            return state.DoS(100, false, REJECT_INVALID, "bad-spark-pool-amount");
+        }
+        if (sparkMintValue != 0 || sparkSpendValue != 0 || pindexNew->hasPrivacyData()) {
+            auto& poolIndexData = pindexNew->ensurePrivacyData();
+            poolIndexData.sparkMintValue = sparkMintValue;
+            poolIndexData.sparkSpendValue = sparkSpendValue;
+            poolIndexData.fSparkPoolTotals = true;
+        }
+        sparkState.ApplyPoolDelta(sparkMintValue, sparkSpendValue, true);
     }
     else if (!fJustCheck) {
-        sparkState.AddBlock(pindexNew);
+        if (!sparkState.AddBlock(pindexNew))
+            return false;
     }
 
     CSparkNameManager *sparkNameManager = CSparkNameManager::GetInstance();
@@ -759,11 +875,12 @@ void RemoveSpendReferencingBlock(CTxMemPool& pool, CBlockIndex* blockIndex) {
     }
 }
 
-void DisconnectTipSpark(CBlock& block, CBlockIndex *pindexDelete) {
+bool DisconnectTipSpark(CBlock& block, CBlockIndex *pindexDelete) {
+    if (!sparkState.RemoveBlock(pindexDelete))
+        return false;
+
     CSparkNameManager *sparkNameManager = CSparkNameManager::GetInstance();
     sparkNameManager->RemoveBlock(pindexDelete);
-
-    sparkState.RemoveBlock(pindexDelete);
 
     // Spark verification depends on active-chain cover-set data. Refresh all
     // cached results after a disconnect so they use the current chain context.
@@ -772,6 +889,7 @@ void DisconnectTipSpark(CBlock& block, CBlockIndex *pindexDelete) {
     // Also remove from mempool spends that reference given block hash.
     RemoveSpendReferencingBlock(mempool, pindexDelete);
     RemoveSpendReferencingBlock(txpools.getStemTxPool(), pindexDelete);
+    return true;
 }
 
 bool CheckSparkBlock(CValidationState &state, const CBlock& block, int nBlockHeight) {
@@ -1622,7 +1740,8 @@ CSparkState::CSparkState(
         :
         maxCoinInGroup(maxCoinInGroup),
         startGroupSize(startGroupSize),
-        latestCoinId(0)
+        latestCoinId(0),
+        nPoolBalance(0)
 {
 }
 
@@ -1638,6 +1757,7 @@ void CSparkState::CopyFrom(const CSparkState& other)
     maxCoinInGroup = other.maxCoinInGroup;
     startGroupSize = other.startGroupSize;
     latestCoinId = other.latestCoinId;
+    nPoolBalance = other.nPoolBalance;
     coinGroups = other.coinGroups;
     mintedCoins = std::move(coins);
     usedLTags = other.usedLTags;
@@ -1653,6 +1773,8 @@ void CSparkState::Reset() {
     ShutdownWallet();
     coinGroups.clear();
     latestCoinId = 0;
+    nPoolBalance = 0;
+    fSparkPoolBalanceReady = true;
     {
         LOCK(cs_minted_coins);
         mintedCoins.clear();
@@ -1849,7 +1971,143 @@ void CSparkState::RemoveSpend(const GroupElement& lTag) {
     }
 }
 
-void CSparkState::AddBlock(CBlockIndex *index) {
+void CSparkState::ApplyPoolDelta(CAmount mintValue, CAmount spendValue, bool fAdd)
+{
+    if (fAdd) {
+        nPoolBalance += mintValue;
+        nPoolBalance -= spendValue;
+    } else {
+        nPoolBalance -= mintValue;
+        nPoolBalance += spendValue;
+    }
+}
+
+static bool EnsureSparkPoolTotals(CBlockIndex* index)
+{
+    if (index->nHeight < ::Params().GetConsensus().nSparkStartBlock)
+        return true;
+    if (!index->hasPrivacyData() || index->privacyData().fSparkPoolTotals)
+        return true;
+
+    const auto& existing = index->privacyData();
+    CAmount mintValue = 0;
+    CAmount spendValue = 0;
+
+    if (existing.spentLTags.empty()) {
+        for (const auto& group : existing.sparkMintedCoins) {
+            for (const spark::Coin& coin : group.second) {
+                if (coin.type != COIN_TYPE_MINT)
+                    continue;
+                if (coin.v > static_cast<uint64_t>(MAX_MONEY))
+                    return error("Spark pool: mint value out of range at height %d", index->nHeight);
+                mintValue += static_cast<CAmount>(coin.v);
+                if (!MoneyRange(mintValue))
+                    return error("Spark pool: mint totals out of range at height %d", index->nHeight);
+            }
+        }
+    } else {
+        if (!(index->nStatus & BLOCK_HAVE_DATA))
+            return false;
+
+        CBlock block;
+        if (!ReadBlockFromDisk(block, index, ::Params().GetConsensus()))
+            return error("Spark pool: failed to read block at height %d", index->nHeight);
+
+        try {
+            for (const CTransactionRef& tx : block.vtx) {
+                mintValue += GetSparkMintValue(*tx);
+                if (tx->IsSparkSpend())
+                    spendValue += GetSparkSpendPoolOut(*tx);
+            }
+        } catch (const std::exception&) {
+            return error("Spark pool: failed to compute totals at height %d", index->nHeight);
+        }
+        if (!MoneyRange(mintValue) || !MoneyRange(spendValue))
+            return error("Spark pool: totals out of range at height %d", index->nHeight);
+    }
+
+    auto& pd = index->ensurePrivacyData();
+    pd.sparkMintValue = mintValue;
+    pd.sparkSpendValue = spendValue;
+    pd.fSparkPoolTotals = true;
+    MarkBlockIndexDirty(index);
+    return true;
+}
+
+static bool ApplyPoolFromIndex(CSparkState& state, CBlockIndex* index, bool fAdd)
+{
+    if (!EnsureSparkPoolTotals(index))
+        return false;
+    const auto& pd = index->privacyData();
+    state.ApplyPoolDelta(pd.sparkMintValue, pd.sparkSpendValue, fAdd);
+    return true;
+}
+
+bool TryCompleteSparkPoolBalance()
+{
+    if (fSparkPoolBalanceReady)
+        return true;
+
+    sparkState.ResetPoolBalance();
+    for (CBlockIndex* index = chainActive.Genesis(); index; index = chainActive.Next(index)) {
+        if (!ApplyPoolFromIndex(sparkState, index, true))
+            return false;
+    }
+
+    fSparkPoolBalanceReady = true;
+    LogPrintf("Spark pool totals rebuild complete\n");
+    return true;
+}
+
+void ThreadFetchSparkPoolBlocks(CConnman& connman)
+{
+    RenameThread("spark-pool");
+    try {
+        while (!ShutdownRequested() && !IsSparkPoolBalanceReady()) {
+            boost::this_thread::interruption_point();
+
+            std::vector<uint256> hashes;
+            {
+                LOCK(cs_main);
+                if (TryCompleteSparkPoolBalance()) {
+                    FlushStateToDisk();
+                    break;
+                }
+                FlushStateToDisk();
+                for (CBlockIndex* index = chainActive.Genesis(); index; index = chainActive.Next(index)) {
+                    if (index->hasPrivacyData() &&
+                            !index->privacyData().fSparkPoolTotals &&
+                            !index->privacyData().spentLTags.empty() &&
+                            !(index->nStatus & BLOCK_HAVE_DATA))
+                        hashes.push_back(index->GetBlockHash());
+                }
+            }
+
+            if (!hashes.empty()) {
+                static size_t fetchOffset = 0;
+                if (fetchOffset >= hashes.size())
+                    fetchOffset = 0;
+                std::vector<CInv> vGetData;
+                for (size_t i = 0; i < hashes.size() && vGetData.size() < 16; ++i)
+                    vGetData.emplace_back(CInv(MSG_BLOCK, hashes[(fetchOffset + i) % hashes.size()]));
+                fetchOffset = (fetchOffset + 16) % hashes.size();
+
+                connman.ForEachNode([&](CNode* pnode) {
+                    if (pnode->fClient)
+                        return;
+                    const CNetMsgMaker msgMaker(pnode->GetSendVersion());
+                    connman.PushMessage(pnode, msgMaker.Make(NetMsgType::GETDATA, vGetData));
+                });
+            }
+
+            MilliSleep(1000);
+        }
+    } catch (const boost::thread_interrupted&) {
+    }
+}
+
+bool CSparkState::AddBlock(CBlockIndex *index) {
+    const bool poolUpdated = ApplyPoolFromIndex(*this, index, true);
     const auto& pd = index->privacyData();
     for (auto const& coins : pd.sparkMintedCoins) {
         if (coins.second.empty())
@@ -1883,9 +2141,12 @@ void CSparkState::AddBlock(CBlockIndex *index) {
             AddLTagTxHash(elem.first, elem.second);
         }
     }
+    return poolUpdated;
 }
 
-void CSparkState::RemoveBlock(CBlockIndex *index) {
+bool CSparkState::RemoveBlock(CBlockIndex *index) {
+    if (!ApplyPoolFromIndex(*this, index, false))
+        return false;
     // roll back coin group updates
     const auto& pd = index->privacyData();
     for (auto &coins : pd.sparkMintedCoins)
@@ -1952,6 +2213,7 @@ void CSparkState::RemoveBlock(CBlockIndex *index) {
     for (auto const& lTag : pd.spentLTags) {
         RemoveSpend(lTag.first);
     }
+    return true;
 }
 
 bool CSparkState::AddSpendToMempool(const std::vector<GroupElement>& lTags, uint256 txHash) {

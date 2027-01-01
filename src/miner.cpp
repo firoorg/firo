@@ -155,6 +155,7 @@ void BlockAssembler::resetBlock()
 
     nSparkSpendAmount = 0;
     nSparkSpendInputs = 0;
+    nSparkPoolBalance = 0;
 }
 
 std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn, bool fMineWitnessTx)
@@ -183,6 +184,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     LOCK(cs_main);
     CBlockIndex* pindexPrev = chainActive.Tip();
     nHeight = pindexPrev->nHeight + 1;
+    nSparkPoolBalance = spark::GetSparkPoolBalance();
 
     bool fDIP0003Active_context = nHeight >= chainparams.GetConsensus().DIP0003Height;
     bool fDIP0008Active_context = nHeight >= chainparams.GetConsensus().DIP0008Height;
@@ -446,6 +448,13 @@ bool BlockAssembler::TestForBlock(CTxMemPool::txiter iter)
 
         if (spendAmount + nSparkSpendAmount > params.GetMaxValueSparkSpendPerBlock(nHeight))
             return false;
+
+        try {
+            if (spark::GetSparkSpendPoolOut(tx) > nSparkPoolBalance)
+                return false;
+        } catch (const std::exception&) {
+            return false;
+        }
     }
 
     return true;
@@ -465,6 +474,9 @@ void BlockAssembler::AddToBlock(CTxMemPool::txiter iter)
         if ((nSparkSpendAmount += spendAmount) > params.GetMaxValueSparkSpendPerBlock(nHeight))
             return;
     }
+
+    if (!spark::ApplySparkTransactionToPool(nSparkPoolBalance, tx))
+        return;
 
     pblock->vtx.emplace_back(iter->GetSharedTx());
     pblocktemplate->vTxFees.push_back(iter->GetFee());
