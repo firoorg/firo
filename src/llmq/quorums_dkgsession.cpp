@@ -524,6 +524,11 @@ bool CDKGSession::PreVerifyMessage(const uint256& hash, const CDKGComplaint& qc,
         return false;
     }
 
+    if (qc.complainForMembers[member->idx]) {
+        logger.Batch("member complained about its own contribution");
+        return false;
+    }
+
     if (!qc.sig.IsValid()) {
         logger.Batch("invalid signature");
         retBan = true;
@@ -771,6 +776,10 @@ void CDKGSession::ReceiveMessage(const uint256& hash, const CDKGJustification& q
     logger.Batch("received justification from %s", qj.proTxHash.ToString());
 
     auto member = GetMember(qj.proTxHash);
+    if (!receivedVvecs[member->idx]) {
+        logger.Batch("missing verification vector for justification");
+        MarkBadMember(member->idx);
+    }
 
     {
         LOCK(invCs);
