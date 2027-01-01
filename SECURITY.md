@@ -14,11 +14,19 @@ discussions.
 
 ## Scope and submission requirements
 
-See the [Firo Vulnerability Bounty Program](https://firo.org/guide/bounty-program.html)
-for the current scope, submission requirements, severity criteria, disclosure
-guidelines, and bounty eligibility.
+See [Reporting a Vulnerability in Firo](https://firo.org/guide/bounty-program.html)
+for the current scope, submission requirements and disclosure guidelines.
 
 Reports should reproduce against the `master` branch of this repository and
 include the exact commit hash, affected files and line numbers, a working
 proof of concept, expected versus observed behavior, and demonstrated impact.
-Disclose any AI assistance as required by the program's submission policy.
+If you used AI tools at any stage, tell us which tools you used and how.
+Verify all claims and code references yourself before submitting.
+
+## Rewards
+
+Firo has discontinued its public vulnerability bounty program. **Researchers
+should submit reports without any expectation of payment.** In exceptional
+circumstances, Firo may choose to reward particularly valuable contributions.
+The decision to offer a reward and its amount remain entirely at the
+discretion of the Firo team.
