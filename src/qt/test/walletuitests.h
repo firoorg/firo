@@ -47,6 +47,7 @@ private Q_SLOTS:
     void localizedAddressTypesKeepCanonicalRoles();
     void localizedRequestTypesKeepFilters();
     void splashMessageDoesNotProcessEvents();
+    void startupDialogHidesSplash();
     void splashShutdownControls();
     void failedAbandonKeepsTransactionVisible();
     void themeChangePreservesWidgetState();

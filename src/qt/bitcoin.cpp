@@ -600,6 +600,7 @@ void BitcoinApplication::shutdownResult(int retval)
 
 void BitcoinApplication::handleRunawayException(const QString &message)
 {
+    Q_EMIT splashFinished(window); // it can cover the message
     QMessageBox::critical(0, tr("Runaway exception"), BitcoinGUI::tr("A fatal error occurred. Firo can no longer continue safely and will quit.") + QString("\n\n") + message);
     ::exit(EXIT_FAILURE);
 }

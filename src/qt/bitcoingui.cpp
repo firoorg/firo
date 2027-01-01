@@ -21,6 +21,7 @@
 #include "optionsmodel.h"
 #include "platformstyle.h"
 #include "rpcconsole.h"
+#include "splashscreen.h"
 #include "utilitydialog.h"
 
 #ifdef ENABLE_WALLET
@@ -63,6 +64,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointer>
 #include <QProgressDialog>
 #include <QProgressBar>
 #include <QPropertyAnimation>
@@ -1862,8 +1864,18 @@ void BitcoinGUI::message(const QString &title, const QString &message, unsigned 
             buttons = QMessageBox::Ok;
 
         showNormalIfMinimized();
+        // The splash screen can cover the dialog during startup, so hide it until the user answers
+        QPointer<QWidget> splash;
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            if (widget->isVisible() && qobject_cast<SplashScreen*>(widget))
+                splash = widget;
+        }
+        if (splash)
+            splash->hide();
         QMessageBox mBox((QMessageBox::Icon)nMBoxIcon, strTitle, message, buttons, this);
         int r = mBox.exec();
+        if (splash)
+            splash->show();
         if (ret != NULL)
             *ret = r == QMessageBox::Ok;
     }
