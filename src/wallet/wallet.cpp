@@ -1486,14 +1486,6 @@ void CWallet::MarkConflicted(const uint256& hashBlock, const uint256& hashTx)
             wtx.MarkDirty();
             walletdb.WriteTx(wtx);
             NotifyTransactionChanged(this, now, CT_UPDATED);
-            // Iterate over all its outputs, and mark transactions in the wallet that spend them conflicted too
-            TxSpends::const_iterator iter = mapTxSpends.lower_bound(COutPoint(now, 0));
-            while (iter != mapTxSpends.end() && iter->first.hash == now) {
-                 if (!done.count(iter->second)) {
-                     todo.insert(iter->second);
-                 }
-                 iter++;
-            }
             // If a transaction changes 'conflicted' state, that changes the balance
             // available of the outputs it spends. So force those to be recomputed
             BOOST_FOREACH(const CTxIn& txin, wtx.tx->vin)
@@ -1501,6 +1493,30 @@ void CWallet::MarkConflicted(const uint256& hashBlock, const uint256& hashTx)
                 if (mapWallet.count(txin.prevout.hash))
                     mapWallet[txin.prevout.hash].MarkDirty();
             }
+        }
+
+        if (conflictconfirms <= currentconfirm) {
+            // Iterate over all its outputs, and mark transactions in the wallet that spend them conflicted too.
+            // Equal depth is a rescan: nothing to mark, but the Spark mints of the descendants must go as well.
+            TxSpends::const_iterator iter = mapTxSpends.lower_bound(COutPoint(now, 0));
+            while (iter != mapTxSpends.end() && iter->first.hash == now) {
+                 if (!done.count(iter->second)) {
+                     todo.insert(iter->second);
+                 }
+                 iter++;
+            }
+        }
+
+        // The Spark wallet counts mints without a height as pending. A conflicted
+        // transaction can't confirm, so drop its mints. They are added again if a
+        // reorg brings the transaction back. Keep a mint that is in the chain: the
+        // transaction that won can contain the same one.
+        if (sparkWallet && wtx.tx->IsSparkTransaction()) {
+            std::vector<spark::Coin> coins = spark::GetSparkMintCoins(*wtx.tx);
+            coins.erase(std::remove_if(coins.begin(), coins.end(), [](const spark::Coin& coin) {
+                return spark::CSparkState::GetState()->HasCoin(coin);
+            }), coins.end());
+            sparkWallet->RemoveSparkMints(coins);
         }
     }
 }
