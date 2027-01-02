@@ -21,27 +21,24 @@ class MiningBlockSizeTest(BitcoinTestFramework):
 
     def run_test(self):
         node = self.nodes[0]
-        node.generate(130)
+        # Block 513 is empty. Block 514 needs two quorum commitments.
+        node.generate(513)
+        empty_weight = node.getmininginfo()['currentblockweight']
 
         # Each transaction is about 67.6 kB. Only 29 of the 30 fit in a block.
         fee = 100 * node.getnetworkinfo()['relayfee']
         create_lots_of_big_transactions(node, gen_return_txouts(), node.listunspent(), 30, fee)
         template = node.getblocktemplate()
+        weight = sum(tx['weight'] for tx in template['transactions'])
+        assert_equal(len(template['transactions']), 2 + 29)
+        assert_equal(node.getmininginfo()['currentblockweight'] - empty_weight, weight)
         assert_equal(template['weightlimit'], 4 * template['sizelimit'])
-        assert_equal(len(template['transactions']), 29)
-        assert sum(tx['weight'] for tx in template['transactions']) <= template['weightlimit']
+        assert weight <= template['weightlimit']
 
+        # The peer may time out downloading this block, so getblocktemplate can fail from here on.
         block = node.getblock(node.generate(1)[0])
         assert 1_900_000 < block['size'] <= 2_000_000, block['size']
         assert_equal(len(node.getrawmempool()), 1)
-
-        # Block 513 is empty. The template for 514 adds two quorum commitments.
-        node.generate(513 - node.getblockcount())
-        empty_weight = node.getmininginfo()['currentblockweight']
-        commitments = node.getblocktemplate()['transactions']
-        assert_equal(len(commitments), 2)
-        assert_equal(node.getmininginfo()['currentblockweight'] - empty_weight,
-                     sum(tx['weight'] for tx in commitments))
 
 
 if __name__ == '__main__':
