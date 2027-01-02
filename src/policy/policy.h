@@ -7,7 +7,6 @@
 #define BITCOIN_POLICY_POLICY_H
 
 #include "consensus/consensus.h"
-#include "primitives/transaction.h"
 #include "script/interpreter.h"
 #include "script/standard.h"
 
@@ -21,7 +20,7 @@ class CCoinsViewCache;
  */
 static const unsigned int MAX_BLOCK_TEMPLATE_WEIGHT = MAX_BLOCK_WEIGHT * WITNESS_SCALE_FACTOR;
 /** Default for -blockmaxsize, which controls the maximum size of block the mining code will create **/
-static const unsigned int DEFAULT_BLOCK_MAX_SIZE = MAX_BLOCK_BASE_SIZE;
+static const unsigned int DEFAULT_BLOCK_MAX_SIZE = 2000000;
 /** Default for -blockprioritysize, maximum space for zero/low-fee transactions **/
 static const unsigned int DEFAULT_BLOCK_PRIORITY_SIZE = 50000; // 50KB;
 /** Default for -blockmaxweight, which controls the range of block weights the mining code will create **/
