@@ -865,7 +865,9 @@ Submit a ProgPOW solution via RPC.
 
 ### Masternode RPCs
 
-#### `evoznode list [mode] [filter]`
+The former names still work: `evoznode` and `znode` for `masternode`, `evoznodelist` and `znodelist` for `masternodelist`, `evoznsync` and `znsync` for `mnsync`.
+
+#### `masternode list [mode] [filter]`
 Get a list of masternodes in different modes.
 
 **Arguments:**
@@ -885,13 +887,13 @@ Get a list of masternodes in different modes.
 
 **Example:**
 ```bash
-firo-cli evoznode list
-firo-cli evoznode list json "aXy123"
+firo-cli masternode list
+firo-cli masternode list json "aXy123"
 ```
 
 ---
 
-#### `evoznode count [mode]`
+#### `masternode count [mode]`
 Get information about number of masternodes.
 
 **Arguments:**
@@ -907,7 +909,7 @@ Get information about number of masternodes.
 
 ---
 
-#### `evoznode status`
+#### `masternode status`
 Print masternode status information (if running as masternode).
 
 **Result:**
@@ -926,7 +928,7 @@ Print masternode status information (if running as masternode).
 
 ---
 
-#### `evoznode current`
+#### `masternode current`
 Print info on current masternode winner.
 
 **Result:**
@@ -942,12 +944,12 @@ Print info on current masternode winner.
 
 ---
 
-#### `evoznode winner`
+#### `masternode winner`
 Print info on next masternode winner to vote for.
 
 ---
 
-#### `evoznode winners [count] [filter]`
+#### `masternode winners [count] [filter]`
 Print list of masternode winners.
 
 **Arguments:**
@@ -956,7 +958,7 @@ Print list of masternode winners.
 
 ---
 
-#### `evoznsync status`
+#### `mnsync status`
 Returns the masternode sync status.
 
 **Result:**
@@ -1360,7 +1362,7 @@ This index is derived from the RPC command registration tables in the current br
 
 #### `firo`
 
-`evoznode`, `evoznodelist`, `evoznsync`, `verifyprivatetxown`, `znode`, `znodelist`, `znsync`
+`evoznode`, `evoznodelist`, `evoznsync`, `masternode`, `masternodelist`, `mnsync`, `verifyprivatetxown`, `znode`, `znodelist`, `znsync`
 
 #### `hidden`
 
@@ -1808,16 +1810,16 @@ firo-cli spendspark "[{\"address\":\"sm1...\",\"amount\":5.0}]"
 
 ```bash
 # List all masternodes
-firo-cli evoznode list
+firo-cli masternode list
 
 # Get masternode count
-firo-cli evoznode count
+firo-cli masternode count
 
 # Check sync status
-firo-cli evoznsync status
+firo-cli mnsync status
 
 # Get current winner
-firo-cli evoznode current
+firo-cli masternode current
 ```
 
 ### Example 4: Mobile Wallet Integration

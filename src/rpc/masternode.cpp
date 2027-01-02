@@ -32,8 +32,8 @@ UniValue masternodelist(const JSONRPCRequest& request);
 void masternode_list_help()
 {
     throw std::runtime_error(
-            "evoznode list ( \"mode\" \"filter\" )\n"
-            "Get a list of evo znodes in different modes. This call is identical to evoznodelist call.\n"
+            "masternode list ( \"mode\" \"filter\" )\n"
+            "Get a list of masternodes in different modes. This call is identical to masternodelist call.\n"
             "\nArguments:\n"
             "1. \"mode\"      (string, optional/required to use filter, defaults = json) The mode to run list in\n"
             "2. \"filter\"    (string, optional) Filter results. Partial match by outpoint by default in all modes,\n"
@@ -73,7 +73,7 @@ UniValue masternode_list(const JSONRPCRequest& request)
 void masternode_connect_help()
 {
     throw std::runtime_error(
-            "znode connect \"address\"\n"
+            "masternode connect \"address\"\n"
             "Connect to given znode\n"
             "\nArguments:\n"
             "1. \"address\"      (string, required) The address of the znode to connect\n"
@@ -102,8 +102,8 @@ UniValue masternode_connect(const JSONRPCRequest& request)
 void masternode_count_help()
 {
     throw std::runtime_error(
-            "evoznode count (\"mode\")\n"
-            "  Get information about number of evo znodes. Mode\n"
+            "masternode count (\"mode\")\n"
+            "  Get information about number of masternodes. Mode\n"
             "  usage is depricated, call without mode params returns\n"
             "  all values in JSON format.\n"
             "\nArguments:\n"
@@ -177,7 +177,7 @@ UniValue GetNextMasternodeForPayment(int heightShift)
 void masternode_winner_help()
 {
     throw std::runtime_error(
-            "znode winner\n"
+            "masternode winner\n"
             "Print info on next znode winner to vote for\n"
         );
 }
@@ -193,7 +193,7 @@ UniValue masternode_winner(const JSONRPCRequest& request)
 void masternode_current_help()
 {
     throw std::runtime_error(
-            "znode current\n"
+            "masternode current\n"
             "Print info on current znode winner to be paid the next block (calculated locally)\n"
         );
 }
@@ -210,7 +210,7 @@ UniValue masternode_current(const JSONRPCRequest& request)
 void masternode_outputs_help()
 {
     throw std::runtime_error(
-            "znode outputs\n"
+            "masternode outputs\n"
             "Print znode compatible outputs\n"
         );
 }
@@ -243,7 +243,7 @@ UniValue masternode_outputs(const JSONRPCRequest& request)
 void masternode_status_help()
 {
     throw std::runtime_error(
-            "znode status\n"
+            "masternode status\n"
             "Print znode status information\n"
         );
 }
@@ -280,8 +280,8 @@ UniValue masternode_status(const JSONRPCRequest& request)
 void masternode_winners_help()
 {
     throw std::runtime_error(
-            "evoznode winners ( count \"filter\" )\n"
-            "Print list of evo znode winners\n"
+            "masternode winners ( count \"filter\" )\n"
+            "Print list of masternode winners\n"
             "\nArguments:\n"
             "1. count        (numeric, optional) number of last winners to return\n"
             "2. filter       (string, optional) filter for returned winners\n"
@@ -328,8 +328,8 @@ UniValue masternode_winners(const JSONRPCRequest& request)
 [[ noreturn ]] void masternode_help()
 {
     throw std::runtime_error(
-        "evoznode \"command\"...\n"
-        "Set of commands to execute evo znode related actions\n"
+        "masternode \"command\"...\n"
+        "Set of commands to execute masternode related actions\n"
         "\nArguments:\n"
         "1. \"command\"        (string or set of strings, required) The command to execute\n"
         "\nAvailable commands:\n"
@@ -339,7 +339,7 @@ UniValue masternode_winners(const JSONRPCRequest& request)
         "  outputs      - Print znode compatible outputs\n"
 #endif // ENABLE_WALLET
         "  status       - Print znode status information\n"
-        "  list         - Print list of all known znodes (see evoznodelist for more info)\n"
+        "  list         - Print list of all known masternodes (see masternodelist for more info)\n"
         "  winner       - Print info on next znode winner to vote for\n"
         "  winners      - Print list of znode winners\n"
         );
@@ -531,6 +531,9 @@ UniValue masternodelist(const JSONRPCRequest& request)
 static const CRPCCommand commands[] =
 { //  category              name                      actor (function)         okSafe argNames
   //  --------------------- ------------------------  -----------------------  ------ ----------
+    { "firo",               "masternode",            &masternode,             true,  {} },
+    { "firo",               "masternodelist",        &masternodelist,         true,  {} },
+    // Former names, kept as aliases
     { "firo",               "znode",                 &masternode,             true,  {} },
     { "firo",               "znodelist",             &masternodelist,         true,  {} },
     { "firo",               "evoznode",              &masternode,             true,  {} },

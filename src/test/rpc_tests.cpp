@@ -82,6 +82,22 @@ BOOST_AUTO_TEST_CASE(rpc_rawparams)
     BOOST_CHECK_THROW(CallRPC(std::string("sendrawtransaction ")+rawtx+" extra"), std::runtime_error);
 }
 
+BOOST_AUTO_TEST_CASE(rpc_masternode_aliases)
+{
+    const std::vector<std::vector<std::string>> names = {
+        {"masternode", "evoznode", "znode"},
+        {"masternodelist", "evoznodelist", "znodelist"},
+        {"mnsync", "evoznsync", "znsync"}};
+    for (const auto& aliases : names) {
+        BOOST_REQUIRE(tableRPC[aliases[0]]);
+        for (const auto& alias : aliases) {
+            BOOST_REQUIRE(tableRPC[alias]);
+            BOOST_CHECK(tableRPC[alias]->actor == tableRPC[aliases[0]]->actor);
+        }
+        BOOST_CHECK(boost::starts_with(tableRPC.help(aliases[0], JSONRPCRequest()), aliases[0].substr(0, 10)));
+    }
+}
+
 BOOST_AUTO_TEST_CASE(rpc_togglenetwork)
 {
     UniValue r;
