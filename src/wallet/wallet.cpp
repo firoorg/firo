@@ -1505,9 +1505,15 @@ void CWallet::MarkConflicted(const uint256& hashBlock, const uint256& hashTx)
 
         // The Spark wallet counts mints without a height as pending. A conflicted
         // transaction can't confirm, so drop its mints. They are added again if a
-        // reorg brings the transaction back.
-        if (sparkWallet && wtx.tx->IsSparkTransaction())
-            sparkWallet->RemoveSparkMints(spark::GetSparkMintCoins(*wtx.tx));
+        // reorg brings the transaction back. Keep a mint that is in the chain: the
+        // transaction that won can contain the same one.
+        if (sparkWallet && wtx.tx->IsSparkTransaction()) {
+            std::vector<spark::Coin> coins = spark::GetSparkMintCoins(*wtx.tx);
+            coins.erase(std::remove_if(coins.begin(), coins.end(), [](const spark::Coin& coin) {
+                return spark::CSparkState::GetState()->HasCoin(coin);
+            }), coins.end());
+            sparkWallet->RemoveSparkMints(coins);
+        }
     }
 }
 
