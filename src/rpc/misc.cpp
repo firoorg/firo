@@ -352,7 +352,7 @@ UniValue mnsync(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() != 1)
         throw std::runtime_error(
-            "evoznsync [status|next|reset]\n"
+            "mnsync [status|next|reset]\n"
             "Returns the sync status, updates to the next step or resets it entirely.\n"
         );
 
@@ -2096,6 +2096,7 @@ static const CRPCCommand commands[] =
     { "addressindex",       "getspentinfo",           &getspentinfo,           false,        {} },
 
     /* Znode features */
+    { "firo",              "mnsync",                 &mnsync,                 true,           {} },
     { "firo",              "znsync",                 &mnsync,                 true,           {} },
     { "firo",              "evoznsync",              &mnsync,                 true,           {} },
 
