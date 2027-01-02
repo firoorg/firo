@@ -343,4 +343,30 @@ BOOST_AUTO_TEST_CASE(rpc_convert_values_generatetoaddress)
     BOOST_CHECK_EQUAL(result[2].get_int(), 9);
 }
 
+BOOST_AUTO_TEST_CASE(rpc_convert_values_argument_types)
+{
+    UniValue result;
+
+    BOOST_CHECK_NO_THROW(result = RPCConvertValues("listunspent", {"1", "99", "[]", "true"}));
+    BOOST_CHECK(result[3].isBool());
+
+    BOOST_CHECK_NO_THROW(result = RPCConvertValues("setsparkmintstatus", {"00", "true"}));
+    BOOST_CHECK(result[0].isStr());
+    BOOST_CHECK(result[1].isBool());
+
+    BOOST_CHECK_NO_THROW(result = RPCConvertValues("getmempoolsparktxs", {"{\"txids\":[]}"}));
+    BOOST_CHECK(result[0].isObject());
+
+    BOOST_CHECK_NO_THROW(result = RPCConvertValues("sendtorapaddress", {"code", "0.1", "", "", "true"}));
+    BOOST_CHECK(result[2].isStr());
+    BOOST_CHECK(result[4].isBool());
+
+    // The fifth argument of sendfrom is a comment, not a flag.
+    BOOST_CHECK_NO_THROW(result = RPCConvertValues("sendfrom", {"", "address", "0.1", "1", "a comment"}));
+    BOOST_CHECK(result[4].isStr());
+
+    BOOST_CHECK_NO_THROW(result = RPCConvertNamedValues("getbalance", {"addlocked=true"}));
+    BOOST_CHECK(result["addlocked"].isBool());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
