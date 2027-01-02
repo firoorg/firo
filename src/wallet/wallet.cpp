@@ -1502,6 +1502,12 @@ void CWallet::MarkConflicted(const uint256& hashBlock, const uint256& hashTx)
                     mapWallet[txin.prevout.hash].MarkDirty();
             }
         }
+
+        // The Spark wallet counts mints without a height as pending. A conflicted
+        // transaction can't confirm, so drop its mints. They are added again if a
+        // reorg brings the transaction back.
+        if (sparkWallet && wtx.tx->IsSparkTransaction())
+            sparkWallet->RemoveSparkMints(spark::GetSparkMintCoins(*wtx.tx));
     }
 }
 
