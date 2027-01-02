@@ -131,7 +131,7 @@ testScripts = [
     'p2p-block-source.py',
     # 'sendheaders.py',
     # 'importmulti.py',
-    # 'mempool_limit.py',
+    'mempool_limit.py',
     # 'merkle_blocks.py',
     'receivedby.py',
     # 'abandonconflict.py',
@@ -189,6 +189,7 @@ testScripts = [
     'llmq-is-cl-conflicts.py',
     'llmq-is-retroactive.py',
     'llmq-is-dandelion.py',
+    'llmq-is-spark.py',
 
     # Unstable tests
     #, 'dip4-coinbasemerkleroots.py'
@@ -203,8 +204,8 @@ testScripts = [
     'sendspark.py',
     'sendsparkmany.py'
 ]
-# if ENABLE_ZMQ:
-#     testScripts.append('zmq_test.py')
+if ENABLE_ZMQ:
+    testScripts.append('zmq_test.py')
 
 testScriptsExt = [
     # 'pruning.py',
@@ -233,7 +234,7 @@ testScriptsExt = [
     'invalidateblock.py',
     'maxblocksinflight.py',
     'p2p-acceptblock.py',
-    # 'replace-by-fee.py',
+    'replace-by-fee.py',
 ]
 
 IGNORE_STDERR = [
