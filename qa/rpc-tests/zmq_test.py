@@ -18,13 +18,13 @@ class ZMQTest (BitcoinTestFramework):
         super().__init__()
         self.num_nodes = 4
 
-    port = 28332
-
     def setup_nodes(self):
+        self.port = p2p_port(self.num_nodes) # not used by a node
         self.zmqContext = zmq.Context()
         self.zmqSubSocket = self.zmqContext.socket(zmq.SUB)
         self.zmqSubSocket.setsockopt(zmq.SUBSCRIBE, b"hashblock")
         self.zmqSubSocket.setsockopt(zmq.SUBSCRIBE, b"hashtx")
+        self.zmqSubSocket.setsockopt(zmq.RCVTIMEO, 60000) # fail instead of waiting forever
         self.zmqSubSocket.connect("tcp://127.0.0.1:%i" % self.port)
         return start_nodes(self.num_nodes, self.options.tmpdir, extra_args=[
             ['-zmqpubhashtx=tcp://127.0.0.1:'+str(self.port), '-zmqpubhashblock=tcp://127.0.0.1:'+str(self.port)],
